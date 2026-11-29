@@ -1,0 +1,101 @@
+/* iOS: стили поверх public/css/app.css (подключает ios/tools/sync-web.mjs) */
+
+html {
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  overscroll-behavior: none;
+}
+
+/* Safe area (Dynamic Island / чёлка / индикатор «Домой») */
+.ios {
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+}
+
+.ios #viewport .screen .appbar {
+  padding-top: var(--safe-t);
+  min-height: calc(56px + var(--safe-t));
+}
+
+.ios #viewport {
+  --stick-top: calc(56px + var(--safe-t));
+  padding-left: var(--safe-l);
+  padding-right: var(--safe-r);
+}
+
+.ios #bottomnav {
+  padding-bottom: var(--safe-b);
+  height: calc(var(--bottomnav-h, 74px) + var(--safe-b));
+}
+
+.ios #toast {
+  bottom: calc(var(--bottomnav-h, 74px) + var(--safe-b) + 16px);
+}
+
+/* Увеличенные зоны касания для пальца */
+.ios .tools button, .ios .foot button, .ios button.badge { position: relative; }
+.ios .tools button::after, .ios .foot button::after, .ios button.badge::after { content: ''; position: absolute; inset: -6px -3px; }
+.ios .searchbar input { align-self: stretch; min-height: 40px; }
+
+/* Мини-плеер над нижним меню с постоянными кнопками */
+.ios .player-overlay.mini {
+  width: min(62vw, 300px);
+  right: calc(12px + var(--safe-r));
+  bottom: calc(var(--bottomnav-h, 74px) + var(--safe-b) + 10px);
+}
+.ios .player-overlay.mini .mini-bar { opacity: 1; padding-top: 14px; }
+
+/* Полноэкранный плеер с учётом safe-area и выреза */
+.ios .player-overlay:not(.mini) .player-top {
+  padding: calc(10px + var(--safe-t)) calc(14px + var(--safe-r)) 10px calc(14px + var(--safe-l));
+}
+.ios .player-overlay:not(.mini) .player-controls {
+  padding: 34px calc(16px + var(--safe-r)) calc(10px + var(--safe-b)) calc(16px + var(--safe-l));
+}
+.ios .player-overlay:not(.mini) .skip-row { right: calc(24px + var(--safe-r)); }
+.ios .seek-ind.left { left: calc(48px + var(--safe-l)); }
+.ios .seek-ind.right { right: calc(48px + var(--safe-r)); }
+.ios .player-overlay:not(.mini) .player-stage { touch-action: none; }
+.ios .player-overlay:not(.mini) .seek::before { content: ''; position: absolute; left: 0; right: 0; top: -12px; bottom: -12px; }
+
+/* Скрытие шапки при прокрутке */
+.ios.bar-hidden #viewport { --stick-top: var(--safe-t); }
+.ios.bar-hidden #viewport .screen .appbar { transform: translateY(-100%); }
+
+/* Вложенные экраны без нижнего меню */
+.ios body:is([data-screen="comments"], [data-screen="replies"], [data-screen="watching"], [data-screen="recommendations"], [data-screen="collection-editor"]) #bottomnav { display: none; }
+
+/* Клавиатура открыта — скрыть нижнее меню и мини-плеер */
+.kb-open #bottomnav, .kb-open .player-overlay.mini { display: none !important; }
+
+/* iPad / альбомная ориентация */
+@media (min-width: 900px) {
+  .ios #viewport .paged > .list { max-width: 760px; margin-inline: auto; }
+}
+
+@media (max-width: 980px) {
+  .ios .rel-body { row-gap: 16px; }
+  .ios .rel-body > :is(.rel-main, .rel-side) { display: contents; }
+  .ios .rel-body .card + .card { margin-top: 0; }
+  .ios .rel-body .rb-info { order: 1; } .ios .rel-body .rb-stats { order: 2; } .ios .rel-body .rb-rating { order: 3; }
+  .ios .rel-body .rb-collections { order: 4; } .ios .rel-body .rb-video { order: 5; } .ios .rel-body .rb-screens { order: 6; }
+  .ios .rel-body .rb-related { order: 7; } .ios .rel-body .rb-recommended { order: 8; } .ios .rel-body .rel-comments { order: 9; }
+}
+
+@media (orientation: landscape) and (max-height: 560px) {
+  .ios .player-overlay:not(.mini) .party-panel {
+    top: 0; right: 0; bottom: 0; height: auto; max-height: none;
+    width: min(440px, 50%); max-width: none;
+    border-radius: 20px 0 0 20px;
+    padding: calc(8px + var(--safe-t)) var(--safe-r) var(--safe-b) 0;
+    transform-origin: 100% 50%;
+    animation: ios-party-sheet-in .2s var(--ease-out);
+  }
+  .ios .player-overlay:not(.mini) .party-panel.closing { animation: ios-party-sheet-out .16s var(--ease-std) forwards; }
+  .ios .player-overlay:not(.mini) .party-panel .party-head { font-size: 17px; min-height: 48px; }
+  .ios .player-overlay:not(.mini) .party-panel .party-view > .party-chat { min-height: 160px; }
+}
+@keyframes ios-party-sheet-in { from { transform: translateX(100%); } }
+@keyframes ios-party-sheet-out { to { transform: translateX(100%); } }

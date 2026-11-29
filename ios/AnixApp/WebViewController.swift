@@ -1,0 +1,423 @@
+import UIKit
+import WebKit
+import SafariServices
+import AuthenticationServices
+import os
+
+final class WebViewController: UIViewController,
+  WKScriptMessageHandler,
+  WKNavigationDelegate,
+  WKUIDelegate,
+  ASWebAuthenticationPresentationContextProviding,
+  UIDocumentPickerDelegate
+{
+  private let logger = Logger(subsystem: "com.naviuki.anix", category: "WebView")
+  private var server: LocalServer?
+  private var webView: WKWebView!
+  private var isDarkTheme = true
+  private var isPlayerOpen = false
+  private var allowPortraitInPlayer = false
+  private var orientationLocked = false
+  private var lockedMask: UIInterfaceOrientationMask = .allButUpsideDown
+  private var authSession: ASWebAuthenticationSession?
+  private var pendingDeepLink: String?
+  private var webLoaded = false
+  private var exportTempURL: URL?
+
+  override var preferredStatusBarStyle: UIStatusBarStyle {
+    isDarkTheme ? .lightContent : .darkContent
+  }
+
+  override var prefersStatusBarHidden: Bool {
+    isPlayerOpen
+  }
+
+  override var prefersHomeIndicatorAutoHidden: Bool {
+    isPlayerOpen
+  }
+
+  override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+    if orientationLocked {
+      return lockedMask
+    }
+    if isPlayerOpen && UIDevice.current.userInterfaceIdiom == .phone && !allowPortraitInPlayer {
+      return .landscape
+    }
+    return UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = UIColor(red: 18/255, green: 18/255, blue: 18/255, alpha: 1)
+
+    guard let wwwRoot = Bundle.main.url(forResource: "www", withExtension: nil) else {
+      logger.error("Bundled www directory is missing")
+      return
+    }
+    let srv = LocalServer(wwwRoot: wwwRoot)
+    self.server = srv
+
+    setupWebView(relayKey: srv.relayKey)
+    observeKeyboard()
+
+    srv.start { [weak self] result in
+      guard let self = self else { return }
+      switch result {
+      case .success(let port):
+        if let url = URL(string: "http://127.0.0.1:\(port)/") {
+          self.webView.load(URLRequest(url: url))
+        }
+      case .failure(let err):
+        self.logger.error("LocalServer failed to start: \(err.localizedDescription)")
+      }
+    }
+  }
+
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+    server?.stop()
+  }
+
+  private func setupWebView(relayKey: String) {
+    let contentController = WKUserContentController()
+    contentController.add(self, name: "anixIOS")
+
+    let keyLiteral = relayKey.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+    let bootstrapJS = """
+      window.__ANIX_IOS_KEY__ = '\(keyLiteral)';
+      window.anixIOS = {
+        relayKey: function() { return window.__ANIX_IOS_KEY__; },
+        post: function(cmd, payload) {
+          try { window.webkit.messageHandlers.anixIOS.postMessage({ cmd: cmd, payload: payload || {} }); } catch (_) {}
+        }
+      };
+    """
+    let script = WKUserScript(source: bootstrapJS, injectionTime: .atDocumentStart, forMainFrameOnly: true)
+    contentController.addUserScript(script)
+
+    let config = WKWebViewConfiguration()
+    config.userContentController = contentController
+    config.allowsInlineMediaPlayback = true
+    config.allowsPictureInPictureMediaPlayback = true
+    config.allowsAirPlayForMediaPlayback = true
+    config.mediaTypesRequiringUserActionForPlayback = []
+    config.applicationNameForUserAgent = "AnixIOS/2.0"
+
+    let wv = WKWebView(frame: view.bounds, configuration: config)
+    wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+    wv.navigationDelegate = self
+    wv.uiDelegate = self
+    wv.isOpaque = false
+    wv.backgroundColor = .clear
+    wv.scrollView.backgroundColor = .clear
+    wv.scrollView.contentInsetAdjustmentBehavior = .never
+    wv.scrollView.bounces = false
+    wv.allowsBackForwardNavigationGestures = true
+    view.addSubview(wv)
+    self.webView = wv
+  }
+
+  private func observeKeyboard() {
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onKeyboardShow),
+      name: UIResponder.keyboardWillShowNotification,
+      object: nil
+    )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onKeyboardHide),
+      name: UIResponder.keyboardWillHideNotification,
+      object: nil
+    )
+  }
+
+  @objc private func onKeyboardShow() {
+    evalJS("window.__anixIme && window.__anixIme(true)")
+  }
+
+  @objc private func onKeyboardHide() {
+    evalJS("window.__anixIme && window.__anixIme(false)")
+  }
+
+  // MARK: - Deep Links
+
+  func receiveDeepLink(_ urlString: String) {
+    pendingDeepLink = urlString
+    if webLoaded {
+      let escaped = jsString(urlString)
+      evalJS("window.__anixDeepLink && window.__anixDeepLink(\(escaped))")
+    }
+  }
+
+  // MARK: - WKNavigationDelegate
+
+  func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    webLoaded = true
+    if let link = pendingDeepLink {
+      let escaped = jsString(link)
+      evalJS("window.__anixPendingLink = \(escaped); window.__anixDeepLink && window.__anixDeepLink(\(escaped));")
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = navigationAction.request.url else {
+      decisionHandler(.allow)
+      return
+    }
+    if url.host == "127.0.0.1" || url.host == "localhost" || url.scheme == "about" || url.scheme == "blob" {
+      decisionHandler(.allow)
+      return
+    }
+    if navigationAction.navigationType == .linkActivated || navigationAction.targetFrame == nil {
+      openExternalURL(url)
+      decisionHandler(.cancel)
+      return
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction,
+    windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    if let url = navigationAction.request.url {
+      openExternalURL(url)
+    }
+    return nil
+  }
+
+  // MARK: - WKScriptMessageHandler
+
+  func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+    guard
+      let body = message.body as? [String: Any],
+      let cmd = body["cmd"] as? String
+    else { return }
+    let payload = (body["payload"] as? [String: Any]) ?? [:]
+
+    switch cmd {
+    case "haptic":
+      triggerHaptic(payload["kind"] as? String ?? "tap")
+    case "openExternal":
+      if let s = payload["url"] as? String, let u = URL(string: s) {
+        openExternalURL(u)
+      }
+    case "share":
+      let text = payload["text"] as? String ?? ""
+      shareText(text)
+    case "saveFile":
+      let name = payload["name"] as? String ?? "anix-export.json"
+      let text = payload["text"] as? String ?? ""
+      saveFile(name: name, text: text)
+    case "clearWebCache":
+      clearWebCache()
+    case "socialAuth":
+      let id = payload["id"] as? Int ?? 0
+      let req = (payload["req"] as? [String: Any]) ?? [:]
+      startSocialAuth(id: id, req: req)
+    case "cancelSocialAuth":
+      authSession?.cancel()
+      authSession = nil
+    case "setPlayer":
+      let open = payload["open"] as? Bool ?? false
+      let rotate = payload["rotate"] as? Bool ?? false
+      updatePlayerMode(open: open, allowRotate: rotate)
+    case "setPlaying":
+      let playing = payload["playing"] as? Bool ?? false
+      UIApplication.shared.isIdleTimerDisabled = playing
+    case "lockOrientation":
+      let locked = payload["locked"] as? Bool ?? false
+      updateOrientationLock(locked)
+    case "setTheme":
+      let dark = payload["dark"] as? Bool ?? true
+      isDarkTheme = dark
+      view.backgroundColor = dark
+        ? UIColor(red: 18/255, green: 18/255, blue: 18/255, alpha: 1)
+        : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 1)
+      setNeedsStatusBarAppearanceUpdate()
+    case "consumeDeepLink":
+      if let link = pendingDeepLink {
+        pendingDeepLink = nil
+        evalJS("window.__anixResolveDeepLink && window.__anixResolveDeepLink(\(jsString(link)))")
+      } else {
+        evalJS("window.__anixResolveDeepLink && window.__anixResolveDeepLink(null)")
+      }
+    case "log":
+      if let msg = payload["msg"] as? String {
+        logger.debug("\(msg, privacy: .public)")
+      }
+    default:
+      break
+    }
+  }
+
+  // MARK: - Native Capabilities
+
+  private func triggerHaptic(_ kind: String) {
+    switch kind {
+    case "tick", "select":
+      let gen = UISelectionFeedbackGenerator()
+      gen.selectionChanged()
+    case "success":
+      let gen = UINotificationFeedbackGenerator()
+      gen.notificationOccurred(.success)
+    case "error", "reject":
+      let gen = UINotificationFeedbackGenerator()
+      gen.notificationOccurred(.error)
+    case "heavy", "long":
+      let gen = UIImpactFeedbackGenerator(style: .medium)
+      gen.impactOccurred()
+    default:
+      let gen = UIImpactFeedbackGenerator(style: .light)
+      gen.impactOccurred()
+    }
+  }
+
+  private func openExternalURL(_ url: URL) {
+    if let scheme = url.scheme?.lowercased(), scheme == "http" || scheme == "https" {
+      let safari = SFSafariViewController(url: url)
+      safari.preferredBarTintColor = isDarkTheme ? UIColor(red: 18/255, green: 18/255, blue: 18/255, alpha: 1) : .white
+      safari.preferredControlTintColor = UIColor(red: 240/255, green: 78/255, blue: 92/255, alpha: 1)
+      present(safari, animated: true)
+    } else {
+      UIApplication.shared.open(url)
+    }
+  }
+
+  private func shareText(_ text: String) {
+    guard !text.isEmpty else { return }
+    let ac = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+    if let pop = ac.popoverPresentationController {
+      pop.sourceView = view
+      pop.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
+    }
+    present(ac, animated: true)
+  }
+
+  private func saveFile(name: String, text: String) {
+    let safeName = name.replacingOccurrences(of: "/", with: "_")
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+    do {
+      try text.write(to: tmp, atomically: true, encoding: .utf8)
+      exportTempURL = tmp
+      let picker = UIDocumentPickerViewController(forExporting: [tmp], asCopy: true)
+      picker.delegate = self
+      present(picker, animated: true)
+    } catch {
+      evalJS("window.__anixSaved && window.__anixSaved(false)")
+    }
+  }
+
+  func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+    cleanupExportTemp()
+    evalJS("window.__anixSaved && window.__anixSaved(true)")
+  }
+
+  func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+    cleanupExportTemp()
+    evalJS("window.__anixSaved && window.__anixSaved(false)")
+  }
+
+  private func cleanupExportTemp() {
+    if let url = exportTempURL {
+      try? FileManager.default.removeItem(at: url)
+      exportTempURL = nil
+    }
+  }
+
+  private func clearWebCache() {
+    let types: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeFetchCache]
+    WKWebsiteDataStore.default().removeData(ofTypes: types, modifiedSince: .distantPast) { [weak self] in
+      self?.evalJS("window.__anixCacheCleared && window.__anixCacheCleared(0)")
+    }
+  }
+
+  private func startSocialAuth(id: Int, req: [String: Any]) {
+    guard let urlStr = req["url"] as? String, let url = URL(string: urlStr) else {
+      evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), { error: 'Некорректный адрес авторизации' })")
+      return
+    }
+    let callbackScheme = (req["redirectScheme"] as? String) ?? "anixdesktop"
+    authSession?.cancel()
+    let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callbackURL, error in
+      guard let self = self else { return }
+      self.authSession = nil
+      if let callbackURL = callbackURL {
+        let escaped = self.jsString(callbackURL.absoluteString)
+        self.evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), { ok: true, url: \(escaped) })")
+      } else {
+        let msg = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+          ? "Вход отменён"
+          : (error?.localizedDescription ?? "Ошибка входа")
+        self.evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), { error: \(self.jsString(msg)) })")
+      }
+    }
+    session.presentationContextProvider = self
+    session.prefersEphemeralWebBrowserSession = false
+    self.authSession = session
+    session.start()
+  }
+
+  func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+    view.window ?? ASPresentationAnchor()
+  }
+
+  private func updatePlayerMode(open: Bool, allowRotate: Bool) {
+    isPlayerOpen = open
+    allowPortraitInPlayer = allowRotate
+    if !open {
+      orientationLocked = false
+      UIApplication.shared.isIdleTimerDisabled = false
+    }
+    setNeedsStatusBarAppearanceUpdate()
+    setNeedsUpdateOfHomeIndicatorAutoHidden()
+    applyOrientationUpdate()
+  }
+
+  private func updateOrientationLock(_ locked: Bool) {
+    orientationLocked = locked
+    if locked {
+      switch view.window?.windowScene?.interfaceOrientation {
+      case .landscapeLeft: lockedMask = .landscapeLeft
+      case .landscapeRight: lockedMask = .landscapeRight
+      case .portraitUpsideDown: lockedMask = .portraitUpsideDown
+      default: lockedMask = .portrait
+      }
+    }
+    applyOrientationUpdate()
+  }
+
+  private func applyOrientationUpdate() {
+    if #available(iOS 16.0, *) {
+      setNeedsUpdateOfSupportedInterfaceOrientations()
+      if let ws = view.window?.windowScene {
+        let prefs = UIWindowScene.GeometryPreferences.iOS(interfaceOrientations: supportedInterfaceOrientations)
+        ws.requestGeometryUpdate(prefs) { _ in }
+      }
+    } else {
+      UIViewController.attemptRotationToDeviceOrientation()
+    }
+  }
+
+  private func evalJS(_ code: String) {
+    DispatchQueue.main.async { [weak self] in
+      self?.webView?.evaluateJavaScript(code, completionHandler: nil)
+    }
+  }
+
+  private func jsString(_ str: String) -> String {
+    guard let data = try? JSONSerialization.data(withJSONObject: [str]),
+          let arr = String(data: data, encoding: .utf8),
+          arr.count >= 2 else {
+      return "\"\""
+    }
+    return String(arr.dropFirst().dropLast())
+  }
+}

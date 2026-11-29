@@ -2,7 +2,7 @@
 // Следит за фактическими размерами панелей (--bottomnav-h, --topnav-h), чтобы тосты, мини-плеер и липкие шапки
 // никогда не перекрывали навигацию и системные кнопки окна Windows.
 import { prefs } from './store.js';
-import { ANDROID, allowedNavLayouts, defaultNavLayout, resolveTvMode } from './platform.js';
+import { ANDROID, MOBILE, allowedNavLayouts, defaultNavLayout, resolveTvMode } from './platform.js';
 
 export const NAV_LABELS = {
   side: 'Боковая панель',
@@ -71,7 +71,7 @@ export function applyLayout() {
     localStorage.setItem('anixart.tv.resolved', tv ? '1' : '0');
   } catch { /* ignore */ }
   requestAnimationFrame(measureBars);
-  const detail = { nav, tv, android: ANDROID };
+  const detail = { nav, tv, android: ANDROID, mobile: MOBILE };
   listeners.forEach((fn) => { try { fn(detail); } catch { /* ignore */ } });
   window.dispatchEvent(new CustomEvent('layout-changed', { detail }));
   return detail;

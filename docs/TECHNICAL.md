@@ -14,7 +14,7 @@
 
 ## Сборки
 
-Готовые файлы — в разделе [Releases](https://github.com/arigandores/anix/releases/latest):
+Готовые файлы — в разделе [Releases](https://github.com/Naviuki/anix/releases/latest):
 
 | Файл | Что это |
 |---|---|

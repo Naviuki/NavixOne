@@ -1,30 +1,40 @@
 'use strict';
-// Windows-приложение: поднимает локальный сервер (прокси к бекенду Anixart) внутри процесса
-// и открывает фронтенд в окне Chromium.
+// Десктопное приложение (Windows / macOS / Linux): поднимает локальный сервер (прокси к бекенду Anixart)
+// внутри процесса и открывает фронтенд в окне Chromium.
 const { app, BrowserWindow, shell, Menu, nativeImage, session, ipcMain } = require('electron');
 const path = require('path');
+const fs = require('fs');
 const { start } = require('../server');
-const trt = require('./trt'); // ускорение апскейла на тензорных ядрах NVIDIA
+const trt = require('./trt'); // ускорение апскейла на тензорных ядрах NVIDIA (Windows)
 const { attachWebQuality } = require('./web-quality'); // веб-плеер: качество по «Приоритету качества»
 const updater = require('./updater'); // автообновление из GitHub Releases
 
-// Папка данных — прежняя «Anix Desktop» (вход, настройки, история, кэш TensorRT): с 1.7 приложение называется «Anix»,
-// и без этого Electron завёл бы пустую %APPDATA%\Anix. Папку, заданную заранее (тесты, свой профиль), не трогаем.
-if (app.getPath('userData') === path.join(app.getPath('appData'), app.getName())) {
+const IS_WIN = process.platform === 'win32';
+const IS_MAC = process.platform === 'darwin';
+const IS_LINUX = process.platform === 'linux';
+
+// Папка данных на Windows — прежняя «Anix Desktop» (совместимость со старыми версиями); на macOS/Linux — «Anix».
+if (IS_WIN && app.getPath('userData') === path.join(app.getPath('appData'), app.getName())) {
   app.setPath('userData', path.join(app.getPath('appData'), 'Anix Desktop'));
+}
+
+// На Linux включаем аппаратное ускорение видео / WebGL / WebGPU (Vulkan/EGL при наличии)
+if (IS_LINUX) {
+  app.commandLine.appendSwitch('enable-features', 'VaapiVideoDecoder,Vulkan');
+  app.commandLine.appendSwitch('ignore-gpu-blocklist');
 }
 
 let win;
 let serverInfo;
 
-// Своя шапка окна: системную полосу с названием убираем, кнопки окна — системные (меню раскладок Windows и
-// перетаскивание за край остаются), но в цветах приложения. Где и какой высоты кнопки, решает страница
-// (js/titlebar.js): в строке шапки экрана или над плеером полосой; она же перекрашивает их под экран.
+// Своя шапка окна: Windows — hidden + overlay (кнопки справа); macOS — hiddenInset (светофор слева); Linux — системная рамка.
 const TITLEBAR_H = 63; // в строке шапки экрана (64 px) — без её нижней линии
-const TITLEBAR_ARG = '--anix-titlebar'; // preload.js: окно со своей шапкой (в тестах и окне входа её нет)
+const TITLEBAR_ARG = '--anix-titlebar'; // preload.js: окно со своей шапкой (в тестах и на Linux её нет)
 ipcMain.handle('titlebar-colors', (e, { color, symbolColor, height = TITLEBAR_H } = {}) => {
+  if (!IS_WIN) return false;
   const w = BrowserWindow.fromWebContents(e.sender);
-  if (!w || w.isDestroyed() || !/^#[0-9a-f]{6}$/i.test(color) || !/^#[0-9a-f]{6}$/i.test(symbolColor)) return false;
+  if (!w || w.isDestroyed() || typeof w.setTitleBarOverlay !== 'function') return false;
+  if (!/^#[0-9a-f]{6}$/i.test(color) || !/^#[0-9a-f]{6}$/i.test(symbolColor)) return false;
   w.setTitleBarOverlay({ color, symbolColor, height: Math.max(24, Math.min(80, Math.round(height) || TITLEBAR_H)) });
   return true;
 });
@@ -39,10 +49,67 @@ async function startServer() {
   throw new Error('no free port');
 }
 
+function resolveAppIcon() {
+  const candidates = [
+    path.join(__dirname, '..', 'build', 'icon.png'),
+    path.join(__dirname, '..', 'public', 'icon.png'),
+  ];
+  for (const p of candidates) {
+    if (fs.existsSync(p)) return nativeImage.createFromPath(p);
+  }
+  return undefined;
+}
+
+function setupMenu() {
+  if (!IS_MAC) {
+    Menu.setApplicationMenu(null);
+    return;
+  }
+  // На macOS стандартное меню Edit обязательно, иначе не работают Cmd+C / Cmd+V / Cmd+A / Cmd+Q
+  const template = [
+    {
+      label: app.name,
+      submenu: [
+        { role: 'about', label: 'О приложении Anix' },
+        { type: 'separator' },
+        { role: 'services' },
+        { type: 'separator' },
+        { role: 'hide', label: 'Скрыть Anix' },
+        { role: 'hideOthers' },
+        { role: 'unhide' },
+        { type: 'separator' },
+        { role: 'quit', label: 'Завершить Anix' },
+      ],
+    },
+    {
+      label: 'Правка',
+      submenu: [
+        { role: 'undo' }, { role: 'redo' }, { type: 'separator' },
+        { role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'Вид',
+      submenu: [
+        { role: 'reload' }, { role: 'forceReload' }, { role: 'toggleDevTools' },
+        { type: 'separator' }, { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Окно',
+      submenu: [
+        { role: 'minimize' }, { role: 'zoom' }, { type: 'separator' }, { role: 'front' },
+      ],
+    },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
 async function createWindow() {
   if (!serverInfo) serverInfo = await startServer();
-  const icon = nativeImage.createFromPath(path.join(__dirname, '..', 'public', 'icon.png'));
-  win = new BrowserWindow({
+  const icon = resolveAppIcon();
+  const customTitlebar = IS_WIN || IS_MAC;
+  const winOpts = {
     width: 1280,
     height: 860,
     minWidth: 380,
@@ -51,19 +118,24 @@ async function createWindow() {
     icon,
     backgroundColor: '#121212',
     autoHideMenuBar: true,
-    titleBarStyle: 'hidden',
-    titleBarOverlay: { color: '#121212', symbolColor: '#9e9e9e', height: TITLEBAR_H },
     webPreferences: {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: [TITLEBAR_ARG],
+      additionalArguments: customTitlebar ? [TITLEBAR_ARG] : [],
     },
-  });
-  Menu.setApplicationMenu(null);
+  };
+  if (IS_WIN) {
+    winOpts.titleBarStyle = 'hidden';
+    winOpts.titleBarOverlay = { color: '#121212', symbolColor: '#9e9e9e', height: TITLEBAR_H };
+  } else if (IS_MAC) {
+    winOpts.titleBarStyle = 'hiddenInset';
+    winOpts.trafficLightPosition = { x: 14, y: 14 };
+  }
+  win = new BrowserWindow(winOpts);
+  setupMenu();
   // во весь экран (F11, плеер) кнопок окна нет — полоса под них не нужна
-  // (isFullScreen() в момент события ещё прежний — состояние берём из самого события)
   const sendFull = (on) => () => { if (!win.isDestroyed()) win.webContents.send('fullscreen', on); };
   for (const ev of ['enter-full-screen', 'enter-html-full-screen']) win.on(ev, sendFull(true));
   for (const ev of ['leave-full-screen', 'leave-html-full-screen']) win.on(ev, sendFull(false));
@@ -85,7 +157,7 @@ async function createWindow() {
       new Promise((ok) => setTimeout(ok, 3000)),
     ]).catch(() => {}).finally(done);
   });
-  // Кнопки «назад/вперёд» мыши → история, F11 → полноэкранный режим, Ctrl+Shift+I → DevTools
+  // Кнопки «назад/вперёд» мыши → история, F11 → полноэкранный режим, Ctrl+Shift+I / Cmd+Opt+I → DevTools
   win.on('app-command', (_e, cmd) => {
     if (cmd === 'browser-backward' && win.webContents.navigationHistory.canGoBack()) win.webContents.navigationHistory.goBack();
     if (cmd === 'browser-forward' && win.webContents.navigationHistory.canGoForward()) win.webContents.navigationHistory.goForward();
@@ -93,8 +165,8 @@ async function createWindow() {
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
-    if (input.key === 'I' && input.control && input.shift) { win.webContents.toggleDevTools(); e.preventDefault(); }
-    if (input.key === 'F5') { win.webContents.reload(); e.preventDefault(); }
+    if (input.key === 'I' && ((input.control && input.shift) || (IS_MAC && input.meta && input.alt))) { win.webContents.toggleDevTools(); e.preventDefault(); }
+    if (input.key === 'F5' || (IS_MAC && input.meta && input.key.toLowerCase() === 'r')) { win.webContents.reload(); e.preventDefault(); }
   });
   await win.loadURL(serverInfo.url);
 }
@@ -110,11 +182,12 @@ ipcMain.handle('clear-web-cache', async () => {
   return size;
 });
 
-// Вход через соцсети: открываем официальную страницу провайдера в модальном окне и ловим redirect_uri
-// (обычный способ для встроенных браузеров). Возвращаем перехваченные параметры фронтенду.
-// Google во встроенных окнах вход запрещает — он идёт через системный браузер (open-external, social.js).
-// UA без «Electron»: с ним провайдеры показывают упрощённые или ошибочные страницы.
-const AUTH_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
+// Вход через соцсети: UA без «Electron», адаптированный под текущую ОС.
+const AUTH_UA = IS_MAC
+  ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+  : IS_LINUX
+    ? 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36'
+    : 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36';
 
 trt.register(ipcMain);
 updater.register(ipcMain);
@@ -145,7 +218,6 @@ ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
     webPreferences: { contextIsolation: true, sandbox: true, partition: authSession.partition, nodeIntegration: false },
   });
   w.webContents.setUserAgent(AUTH_UA);
-  // Страницы входа (VK ID) вешают beforeunload — Electron тогда молча отменяет закрытие окна. Закрываем всегда.
   w.webContents.on('will-prevent-unload', (e) => e.preventDefault());
   let done = false;
   const finish = (value) => { if (done) return; done = true; cancelAuth = null; if (!w.isDestroyed()) w.destroy(); resolve(value); };
@@ -172,8 +244,6 @@ ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
     return false;
   };
 
-  // Ссылки на приложения (tg://resolve… — «Open in Telegram») окно Electron само не открывает — отдаём системе;
-  // страница провайдера тем временем ждёт подтверждения и потом сама уходит на redirect_uri
   const openApp = (u) => {
     if (!/^tg:/i.test(String(u))) return false;
     shell.openExternal(u).catch(() => {});
@@ -183,8 +253,6 @@ ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
   for (const ev of ['will-redirect', 'will-navigate']) {
     w.webContents.on(ev, (e, u) => { if (openApp(u) || check(u)) e.preventDefault(); });
   }
-  // Редирект на кастомную схему (vk<clientId>://) ловят will-redirect/will-navigate выше; фильтр webRequest
-  // такую схему не принимает («Wrong scheme type»), поэтому здесь — только запасной перехват blank.html
   if (req.redirectScheme) {
     authSession.webRequest.onBeforeRequest({ urls: ['*://*/blank.html*'] }, (d, cb) => {
       if (check(d.url)) { cb({ cancel: true }); return; }
@@ -196,14 +264,11 @@ ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
   w.loadURL(req.url, { userAgent: AUTH_UA }).catch((err) => finish({ ok: false, error: String(err && err.message || err) }));
 }));
 
-// Один экземпляр: второй запуск занял бы запасной порт (другой origin — «пустые» настройки) — вместо этого
-// показываем уже открытое окно.
+// Один экземпляр: второй запуск занял бы запасной порт — вместо этого показываем уже открытое окно.
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', (_e, argv) => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } openLink(linkIn(argv)); });
 
-// Приглашение в совместный просмотр: ссылка anixdesktop://watch/<код> открывает приложение (или уже открытое окно)
-// и предлагает войти в комнату (party/ui.js). Схему регистрирует установщик (build.protocols в package.json);
-// запуск из исходников реестр не трогает.
+// Приглашение в совместный просмотр: ссылка anixdesktop://watch/<код>
 const PROTOCOL = 'anixdesktop';
 if (app.isPackaged) app.setAsDefaultProtocolClient(PROTOCOL);
 const linkIn = (argv) => (argv || []).find((a) => String(a).startsWith(`${PROTOCOL}://`)) || null;
@@ -213,13 +278,18 @@ function openLink(url) {
   if (win && !win.isDestroyed() && !win.webContents.isLoading()) win.webContents.send('deep-link', url);
   else pendingLink = url;
 }
+app.on('open-url', (e, url) => {
+  e.preventDefault();
+  if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); }
+  openLink(url);
+});
 ipcMain.handle('deep-link-pending', () => { const u = pendingLink; pendingLink = null; return u; });
 
 app.whenReady().then(() => {
-  // Разрешаем полноэкранный режим для плеера (iframe/HTML5 video)
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(['fullscreen', 'clipboard-sanitized-write'].includes(permission)));
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
 
-app.on('window-all-closed', () => { app.quit(); });
+app.on('window-all-closed', () => { if (!IS_MAC) app.quit(); });
+

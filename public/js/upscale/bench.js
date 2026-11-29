@@ -7,7 +7,7 @@
 import { getGpu, loadModel, createUpscaler, submitLatency } from './engine.js';
 import { MODELS, CLASS_SIZE, sizeClass, modelName } from './catalog.js';
 import { prefs } from '../store.js';
-import { ANDROID } from '../platform.js';
+import { MOBILE } from '../platform.js';
 import { h, dialog } from '../ui.js';
 
 // --- Ускорение NVIDIA (TensorRT, electron/trt.js) ---
@@ -70,7 +70,7 @@ export async function runBenchmark({ onProgress = () => {}, cancelled = () => fa
   const tasks = [];
   for (const [arch, id] of Object.entries(reps)) {
     for (const backend of ['gpu', ...(withTrt && MODELS[id].trt ? ['trt'] : [])]) {
-      tasks.push({ arch, id, backend, cls: ANDROID ? 'sd' : 'hd' }); // телефон — на 480p: меньше держим видеокарту
+      tasks.push({ arch, id, backend, cls: MOBILE ? 'sd' : 'hd' }); // телефон — на 480p: меньше держим видеокарту
     }
   }
   const ms = {};
@@ -81,15 +81,15 @@ export async function runBenchmark({ onProgress = () => {}, cancelled = () => fa
     const [w, h] = CLASS_SIZE[t.cls];
     onProgress(i, tasks.length, `${modelName(t.id).replace(/ Sharp1| DN| DS/, '')} · ${t.backend === 'trt' ? 'TensorRT' : 'WebGPU'}`);
     let v;
-    if (ANDROID) await new Promise((ok) => setTimeout(ok, 150));
+    if (MOBILE) await new Promise((ok) => setTimeout(ok, 150));
     try {
       v = t.backend === 'trt' ? await benchTrt(t.id, w, h) : await benchGpu(device, t.id, w, h);
-      if (ANDROID && v > 0) v = Math.max(0.5, v - await submitLatency(device)); // без задержки отправки (engine.js)
+      if (MOBILE && v > 0) v = Math.max(0.5, v - await submitLatency(device)); // без задержки отправки (engine.js)
     } catch (e) {
       console.warn('[upscale] бенчмарк', t.arch, t.backend, e && e.message);
       v = -1;
     }
-    window.__anixLog?.(`bench ${t.arch} ${w}x${h} ${t.backend}: ${v < 0 ? 'не тянет' : `${v.toFixed(1)} мс`}`); // телефон: в журнал (adb logcat -s AnixWeb)
+    window.__anixLog?.(`bench ${t.arch} ${w}x${h} ${t.backend}: ${v < 0 ? 'не тянет' : `${v.toFixed(1)} мс`}`);
     // 480p и 1080p — по числу пикселей; у TensorRT часть времени — передача кадра, она тоже растёт с размером
     for (const cls of ['sd', 'hd', 'fhd']) {
       const [cw, chh] = CLASS_SIZE[cls];
@@ -114,8 +114,6 @@ function testFrame(w, h) {
 }
 const median = (a) => { const s = a.slice().sort((x, y) => x - y); return s[s.length >> 1]; };
 
-// телефон: кадр — текстурой (кадр VideoFrame из холста во WebView на Android как внешняя текстура не принимался —
-// проход отбрасывался с ошибкой, и бенчмарк мерил пустоту: 1 мс вместо секунд на настоящем видео)
 function testTexture(device, w, h) {
   const cv = new OffscreenCanvas(w, h); const cx = cv.getContext('2d');
   const g = cx.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#f2c49b'); g.addColorStop(1, '#2b4c7e');
@@ -126,8 +124,8 @@ function testTexture(device, w, h) {
 }
 
 async function benchGpu(device, id, w, h) {
-  const up = await createUpscaler(await loadModel(id), ANDROID ? { input: 'texture' } : {});
-  const src = ANDROID ? testTexture(device, w, h) : null;
+  const up = await createUpscaler(await loadModel(id), MOBILE ? { input: 'texture' } : {});
+  const src = MOBILE ? testTexture(device, w, h) : null;
   const frame = src ? src.tex : testFrame(w, h);
   try {
     up.setSize(w, h);
@@ -137,13 +135,10 @@ async function benchGpu(device, id, w, h) {
       await device.queue.onSubmittedWorkDone();
       return performance.now() - t0;
     };
-    // телефон: видеокарта не прерывает тяжёлую работу ради экрана — между прогонами даём ей нарисовать кадр, а сеть,
-    // которая и первый прогон считает дольше 120 мс, дальше не гоняем (раньше бенчмарк вешал приложение — ANR)
-    const breathe = () => (ANDROID ? new Promise((ok) => setTimeout(ok, 120)) : null);
-    // первый прогон — с компиляцией шейдеров (на телефоне — сотни мс): только прогрев, в оценку не идёт
-    if (ANDROID) { await once(); await breathe(); }
+    const breathe = () => (MOBILE ? new Promise((ok) => setTimeout(ok, 120)) : null);
+    if (MOBILE) { await once(); await breathe(); }
     const first = await once();
-    if (first > (ANDROID ? TOO_SLOW : TOO_SLOW * 3)) return -1;
+    if (first > (MOBILE ? TOO_SLOW : TOO_SLOW * 3)) return -1;
     const ts = []; for (let i = 0; i < RUNS; i++) { await breathe(); ts.push(await once()); }
     return median(ts);
   } finally { if (src) src.close(); else frame.close(); up.destroy(); }
@@ -152,7 +147,6 @@ async function benchGpu(device, id, w, h) {
 async function benchTrt(id, w, h) {
   const r = await native().open({ model: id, w, h });
   if (!r.ok) throw new Error(r.error || 'TensorRT не запустился');
-  // кадр как от декодера (NV12) — весь путь: копия, передача в anix-trt, расчёт, текстура обратно
   const buf = new Uint8Array(w * h * 3 / 2);
   for (let i = 0; i < buf.length; i++) buf[i] = (i * 2654435761) >>> 24;
   const frame = new VideoFrame(buf, { format: 'NV12', codedWidth: w, codedHeight: h, timestamp: 0 });
@@ -187,15 +181,25 @@ export function benchPrompt(withTrt) {
     });
   });
 }
+
+let benchRunning = null;
 // бенчмарк с окном прогресса и «Отмена»; результат или null (отменён / ошибка)
 export function benchRunDialog() {
-  return new Promise((resolve) => {
+  if (benchRunning) return benchRunning;
+  benchRunning = new Promise((resolve) => {
     let cancel = false;
+    let settled = false;
     // серия на паузе, пока идёт проверка: видеокарта нужна бенчмарку целиком, а кадры серии ему мешают
     const v = document.querySelector('.player-overlay video');
     const resume = v && !v.paused;
     if (resume) v.pause();
-    const done = (r) => { if (resume) v.play().catch(() => {}); resolve(r); };
+    const done = (r) => {
+      if (settled) return;
+      settled = true;
+      benchRunning = null;
+      if (resume && v && v.isConnected) v.play().catch(() => {});
+      resolve(r);
+    };
     const fill = h('div', { class: 'bench-fill' });
     const label = h('div', { class: 'bench-label' }, 'Подготовка…');
     const d = dialog({
@@ -206,10 +210,16 @@ export function benchRunDialog() {
     });
     runBenchmark({
       cancelled: () => cancel,
-      onProgress: (i, n, text) => { fill.style.width = `${Math.round((i / n) * 100)}%`; label.textContent = `${text} (${Math.min(i + 1, n)} из ${n})`; },
+      onProgress: (i, n, text) => {
+        const pct = Math.max(0, Math.min(100, Math.round((i / Math.max(1, n)) * 100)));
+        fill.style.width = `${pct}%`;
+        label.textContent = n > 0 ? `${text} (${Math.min(i + 1, n)} из ${n})` : text;
+      },
     }).then((r) => { d.close(); done(r); }, (e) => { console.warn('[upscale] бенчмарк', e); d.close(); done(null); });
   });
+  return benchRunning;
 }
+
 // таблица результатов: сеть × класс -> мс (WebGPU / TensorRT)
 export function benchResultsDialog() {
   const b = load();
@@ -224,8 +234,10 @@ export function benchResultsDialog() {
   dialog({
     title: 'Результаты проверки', cls: 'bench-results',
     content: h('div', null,
-      h('table', { class: 'bench-table' }, h('tr', null, h('th', null, 'Сеть'), ...['480p', '720p', '1080p'].map((x) => h('th', null, x))), ...rows),
+      h('div', { class: 'bench-table-wrap' },
+        h('table', { class: 'bench-table' }, h('tr', null, h('th', null, 'Сеть'), ...['480p', '720p', '1080p'].map((x) => h('th', null, x))), ...rows)),
       h('p', { class: 'muted3' }, `Время на кадр: WebGPU${b.trt ? ', ниже зелёным — с ускорением NVIDIA (TensorRT)' : ''}. Проверено ${new Date(b.at).toLocaleDateString('ru-RU')}.`)),
     actions: [{ label: 'OK', primary: true }],
   });
 }
+

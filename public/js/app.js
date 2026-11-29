@@ -7,7 +7,7 @@ import { initDragScroll } from './dragscroll.js';
 import { preloadLottie, navIcon } from './lottie.js';
 import { startupUpdateCheck } from './update.js';
 import { initTitlebar } from './titlebar.js';
-import { has, touch, haptic, ANDROID, launchLink } from './platform.js';
+import { has, touch, haptic, MOBILE, launchLink } from './platform.js';
 import { pullToRefresh } from './pull.js';
 import { initLinks } from './links.js';
 import { initPush } from './push.js';
@@ -92,7 +92,7 @@ async function main() {
   initRouter(document.getElementById('viewport'), onTabChange);
   window.__anixTabBack = backTab; // системная «Назад» на корне вкладки (android/web/shim.js)
   if (touch) pullToRefresh(document.getElementById('viewport')); // обновление свайпом вниз (телефон)
-  if (ANDROID) window.addEventListener('screen-shown', hideBarOnScroll(document.getElementById('viewport'))); // шапка прячется при прокрутке
+  if (MOBILE) window.addEventListener('screen-shown', hideBarOnScroll(document.getElementById('viewport'))); // шапка прячется при прокрутке
   // долгое нажатие открыло меню (обработчик отменил системное) — отклик вибрацией. С перехватом и после обработки:
   // меню комментария останавливает всплытие
   document.addEventListener('contextmenu', (e) => setTimeout(() => { if (e.defaultPrevented) haptic('long'); }), true);
@@ -102,7 +102,7 @@ async function main() {
   switchTab(TABS[0]);
   initLinks(); // ссылки на Anixart — в приложении (links.js)
   // телефон: тянет ли он нейросеть Anime4K — проверка один раз в фоне, когда плеер закрыт (upscale/phone-check.js)
-  if (ANDROID) {
+  if (MOBILE) {
     const later = () => setTimeout(async () => {
       const pc = await import('./upscale/phone-check.js');
       if (!pc.checkDue()) return;
@@ -111,8 +111,8 @@ async function main() {
     }, 40000); // в простое: на старте приложение грузит главную, и замер ловил её нагрузку
     later();
   }
-  // телефон: диагностика апскейла по ссылке anixdesktop://upscale-diag (adb shell am start -d …) — замеры в журнал
-  if (ANDROID && window.anixartNative?.onDeepLink) {
+  // телефон: диагностика апскейла по ссылке anixdesktop://upscale-diag — замеры в журнал
+  if (MOBILE && window.anixartNative?.onDeepLink) {
     const diag = (u) => { if (/^anixdesktop:\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
     window.anixartNative.onDeepLink(diag); launchLink().then(diag);
   }

@@ -5,10 +5,10 @@
 import { h, toast, dialog } from './ui.js';
 import { prefs } from './store.js';
 import { markdown } from './screens/ai.js';
-import { ANDROID, APP_NAME } from './platform.js';
+import { ANDROID, IOS, PLATFORM_ID, APP_NAME } from './platform.js';
 
 const U = () => window.anixartNative?.update || null;
-const RELEASES = 'https://github.com/arigandores/anix/releases/latest';
+const RELEASES = 'https://github.com/Naviuki/anix/releases/latest';
 export const canUpdate = () => !!U();
 
 let last = null; // последняя проверка: { supported, current, version?, notes? }
@@ -19,17 +19,17 @@ export const releaseNotes = (version) => U().notes(version);
 
 // Из текста релиза — первая строка (о чём версия) и список «Что нового»; «Как установить», SmartScreen и версия
 // для браузера обновляющемуся не нужны. Нет раздела «Что нового» — текст целиком. У платформ бывают свои разделы
-// после общего списка — «**Windows**» и «**Android**» (docs/RELEASE.md): показываются общий и свой, чужой — нет.
+// после общего списка — «**Windows**», «**macOS**», «**Linux**», «**Android**», «**iOS**».
 // Строка «Платформы: …» — для сборки (какие платформы выпускать), не для людей
-const PLATFORM_HEAD = /^\s*(#{1,4}\s*)?(\*\*)?\s*(?:Для\s+|На\s+)?(Windows|Android)\s*:?\s*(\*\*)?\s*:?\s*$/i;
+const PLATFORM_HEAD = /^\s*(#{1,4}\s*)?(\*\*)?\s*(?:Для\s+|На\s+)?(Windows|macOS|Linux|Android|iOS)\s*:?\s*(\*\*)?\s*:?\s*$/i;
 const PLATFORMS_LINE = /^\s*(Платформы|Platforms)\s*:/i;
-export function whatsNew(md, platform = ANDROID ? 'android' : 'windows') {
+export function whatsNew(md, platform = PLATFORM_ID) {
   const lines = String(md || '').replace(/\r/g, '').split('\n').filter((l) => !PLATFORMS_LINE.test(l));
   const at = lines.findIndex((l) => /^\s*(#{1,4}\s*)?(\*\*)?\s*Что нового/i.test(l));
   if (at < 0) return lines.join('\n').trim();
   const lead = lines.slice(0, at).find((l) => l.trim() && !/^\s*>/.test(l) && !/Как установить/i.test(l));
   const out = lead ? [lead, ''] : [];
-  let list = false; let section = null; // null — общий список, иначе 'windows' | 'android'
+  let list = false; let section = null;
   for (const l of lines.slice(at + 1)) {
     const head = PLATFORM_HEAD.exec(l);
     if (head) { section = head[3].toLowerCase(); continue; }
@@ -74,6 +74,14 @@ export function updateDialog(info) {
     },
   });
   const download = async () => {
+    if (IOS || info.manualOnly) {
+      started = true;
+      const targetUrl = info.url || RELEASES;
+      if (window.anixartNative?.openExternal) window.anixartNative.openExternal(targetUrl);
+      else window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      d.close();
+      return;
+    }
     started = true; downloading = true;
     d.box.querySelector('.dialog-title').textContent = `Обновление до ${info.version}`;
     const fill = h('div', { class: 'bench-fill' });
@@ -83,8 +91,9 @@ export function updateDialog(info) {
       h('div', { class: 'bench-bar' }, fill), label);
     actions.replaceChildren(button('Отмена', () => U().cancel()));
     off = U().onProgress((p) => {
-      fill.style.width = `${p.percent}%`;
-      label.textContent = `${Math.floor(p.percent)}% · ${mb(p.transferred)} из ${mb(p.total)} МБ${p.speed ? ` · ${mb(p.speed)} МБ/с` : ''}`;
+      const pct = Math.max(0, Math.min(100, Number(p.percent) || 0));
+      fill.style.width = `${pct}%`;
+      label.textContent = `${Math.floor(pct)}% · ${mb(p.transferred)} из ${mb(p.total)} МБ${p.speed ? ` · ${mb(p.speed)} МБ/с` : ''}`;
     });
     const r = await U().download().catch((e) => ({ ok: false, error: e.message }));
     off(); off = null; downloading = false;
@@ -93,7 +102,7 @@ export function updateDialog(info) {
       // Android: отказались в системном окне или установка не прошла — сказать и дать повторить (на ПК приложение уже закрылось)
       const installNow = async () => {
         actions.replaceChildren();
-        body.replaceChildren(h('div', { class: 'bench-bar' }, fill), label); // повтор — снова «подтвердите…», а не прошлая ошибка
+        body.replaceChildren(h('div', { class: 'bench-bar' }, fill), label);
         const ir = await U().install();
         if (!ir || ir.ok !== false) return;
         body.replaceChildren(h('p', null, `Обновление не установлено${ir.error ? `: ${ir.error}` : ''}.`));
@@ -105,11 +114,15 @@ export function updateDialog(info) {
     if (r.canceled) { d.close(); toast('Обновление отменено'); return; }
     console.warn('[update] скачивание', r.error);
     body.replaceChildren(h('p', null, `${failReason(r.error)} Попробуйте ещё раз или скачайте установщик со страницы релиза.`));
-    actions.replaceChildren(button('Скачать вручную', () => { window.open(RELEASES, '_blank'); d.close(); }), button('Закрыть', () => d.close()), button('Повторить', download, true));
+    actions.replaceChildren(button('Скачать вручную', () => {
+      if (window.anixartNative?.openExternal) window.anixartNative.openExternal(RELEASES);
+      else window.open(RELEASES, '_blank', 'noopener,noreferrer');
+      d.close();
+    }), button('Закрыть', () => d.close()), button('Повторить', download, true));
   };
   body.append(h('div', { class: 'update-ver' }, `${APP_NAME} ${info.version} · у вас ${info.current}`), notesView(info.notes),
     h('label', { class: 'row update-skip' }, skip, 'Пропустить эту версию'));
-  actions.append(button('Позже', () => d.close()), button('Обновить', download, true));
+  actions.append(button('Позже', () => d.close()), button(IOS || info.manualOnly ? 'Скачать IPA' : 'Обновить', download, true));
   return d;
 }
 

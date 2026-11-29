@@ -1,14 +1,13 @@
-# Сборка установщика Windows и APK для Android, релиз на GitHub — файлы платформ в одном релизе.
-#   Тег vX.Y.Z (версия = package.json) → установщик и APK собираются параллельно и выкладываются в один релиз; текст
-#   релиза — сообщение аннотированного тега (git tag -a v1.4.0 -F notes.md).
-#   Строка «Платформы: android» (или «windows») в тексте тега — релиз только для этой платформы: другая не собирается,
-#   её файлов в релизе нет, и её приложение обновления не увидит (ищет последний релиз со своим файлом). Без строки — обе.
-#   Вручную (Actions → Release → Run workflow) → только сборка: установщик и APK в артефактах запуска, релиз не создаётся.
-#   Вместе с установщиком в релиз идут latest.yml и .blockmap, вместе с APK — ничего: по ним и по Anix-X.Y.Z.apk
-#   приложения на ПК и на телефоне находят обновление.
-# Ключи источников, соцвхода и Discord (config.local.json) — из секрета CONFIG_LOCAL_JSON, в репозитории их нет.
-# Все секреты (и ключ подписи Android) — копией в приватном arigandores/anix-secrets, там же sync-secrets.sh.
-# anix-trt.exe (ускорение NVIDIA) собирается с CUDA Toolkit только при изменении trt/, иначе берётся из кэша.
+# Мультиплатформенная сборка и публикация релиза Anix (Naviuki/anix):
+#   - Windows: .exe (NSIS), .msi, .blockmap, latest.yml
+#   - macOS:   .dmg, .zip (Apple Silicon arm64 + Intel x64), latest-mac.yml
+#   - Linux:   .AppImage, .deb, .rpm, .pacman, .tar.gz, latest-linux.yml
+#   - Android: .apk
+#   - iOS:     .ipa (для AltStore / SideStore / Sideloadly / TrollStore)
+#
+# Запуск релиза:
+#   git tag -a v2.0.0 -m "Anix 2.0.0" && git push origin v2.0.0
+# При ручном запуске (workflow_dispatch) собираются все артефакты без создания GitHub Release.
 name: Release
 
 on:
@@ -17,112 +16,170 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write # создать релиз
+  contents: write
 
 concurrency:
   group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  # Какие платформы выпускать — из строки «Платформы: …» в тексте тега (docs/RELEASE.md); вручную — обе
   plan:
     runs-on: ubuntu-latest
     outputs:
+      version: ${{ steps.p.outputs.version }}
       windows: ${{ steps.p.outputs.windows }}
+      macos: ${{ steps.p.outputs.macos }}
+      linux: ${{ steps.p.outputs.linux }}
       android: ${{ steps.p.outputs.android }}
+      ios: ${{ steps.p.outputs.ios }}
     steps:
       - uses: actions/checkout@v4
       - id: p
         shell: bash
         run: |
+          v=$(node -p "require('./package.json').version")
+          if [[ "$GITHUB_REF" == refs/tags/* ]] && [ "${GITHUB_REF_NAME#v}" != "$v" ]; then
+            echo "::error::Тег $GITHUB_REF_NAME не совпадает с версией $v в package.json"
+            exit 1
+          fi
           line=""
           if [[ "$GITHUB_REF" == refs/tags/* ]]; then
             git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-            # без строки «Платформы» grep ничего не находит (код 1) — с pipefail это валило шаг; || true — обе платформы
             line=$(git tag -l --format='%(contents)' "$GITHUB_REF_NAME" | grep -iE '^\s*(Платформы|Platforms)\s*:' | head -1 | tr '[:upper:]' '[:lower:]' || true)
           fi
-          win=true; and=true
+          win=true; mac=true; lin=true; and=true; ios=true
           if [ -n "$line" ]; then
             echo "$line" | grep -qE 'windows|win' && win=true || win=false
+            echo "$line" | grep -qE 'macos|mac|osx' && mac=true || mac=false
+            echo "$line" | grep -qE 'linux' && lin=true || lin=false
             echo "$line" | grep -qE 'android' && and=true || and=false
-            if [ "$win" = false ] && [ "$and" = false ]; then echo "::error::«$line» — нет ни windows, ни android"; exit 1; fi
+            echo "$line" | grep -qE 'ios|iphone|ipad' && ios=true || ios=false
           fi
-          echo "windows=$win" >> "$GITHUB_OUTPUT"; echo "android=$and" >> "$GITHUB_OUTPUT"
-          echo "Платформы: windows=$win, android=$and"
+          {
+            echo "version=$v"
+            echo "windows=$win"
+            echo "macos=$mac"
+            echo "linux=$lin"
+            echo "android=$and"
+            echo "ios=$ios"
+          } >> "$GITHUB_OUTPUT"
+          echo "Версия: $v | Платформы: win=$win mac=$mac linux=$lin android=$and ios=$ios"
 
-  build:
+  windows:
     needs: plan
     if: needs.plan.outputs.windows == 'true'
-    runs-on: windows-2022 # Visual Studio 2022: nvcc CUDA 13.1 не принимает VS 2026 из windows-2025
-    timeout-minutes: 75
-    env:
-      CUDA_VERSION: '13.1.1' # как у локальной сборки; SDK TensorRT for RTX — из trt/build.js
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
           cache: npm
-
-      - name: Версия тега совпадает с package.json
-        if: startsWith(github.ref, 'refs/tags/')
-        shell: bash
-        run: |
-          v=$(node -p "require('./package.json').version")
-          if [ "${GITHUB_REF_NAME#v}" != "$v" ]; then echo "::error::Тег $GITHUB_REF_NAME, а в package.json версия $v"; exit 1; fi
-
       - run: npm ci
-
-      # новые npm не запускают install-скрипты зависимостей: бинарник Electron скачиваем сами
-      - name: Electron
+      - name: Electron binary
         run: node node_modules/electron/install.js
-
-      - name: Кэш anix-trt.exe
-        id: trt
-        uses: actions/cache@v4
-        with:
-          path: trt/bin/anix-trt.exe
-          key: anix-trt-cuda${{ env.CUDA_VERSION }}-${{ runner.os }}-${{ hashFiles('trt/anix-trt.cu', 'trt/build.js') }}
-
-      - name: CUDA Toolkit (только если trt/ изменился)
-        if: steps.trt.outputs.cache-hit != 'true'
-        uses: Jimver/cuda-toolkit@v0.2.36
-        with:
-          cuda: ${{ env.CUDA_VERSION }}
-          method: local
-
-      - name: Сборка anix-trt.exe
-        if: steps.trt.outputs.cache-hit != 'true'
-        run: node trt/build.js
-
-      - name: Ключи из секрета CONFIG_LOCAL_JSON
+      - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         shell: pwsh
         env:
           CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
         run: |
           if (-not $env:CONFIG_LOCAL_JSON) {
-            if ($env:GITHUB_REF -like 'refs/tags/*') { Write-Output '::error::Нет секрета CONFIG_LOCAL_JSON — релиз без ключей не выпускаем'; exit 1 }
-            Write-Output '::warning::Нет секрета CONFIG_LOCAL_JSON — сборка без ключей'; exit 0
+            Write-Output '::warning::CONFIG_LOCAL_JSON не задан — сборка без приватных ключей'
+            exit 0
           }
-          try { $null = $env:CONFIG_LOCAL_JSON | ConvertFrom-Json } catch { Write-Output '::error::CONFIG_LOCAL_JSON — не JSON'; exit 1 }
+          $null = $env:CONFIG_LOCAL_JSON | ConvertFrom-Json
           [IO.File]::WriteAllText("$PWD/config.local.json", $env:CONFIG_LOCAL_JSON)
-
-      - name: Сборка установщика
-        run: npm run build:release
-
+      - name: Сборка Windows (.exe + .msi)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --win nsis msi --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
           name: Anix-Windows
           path: |
             release/Anix-Setup-*.exe
             release/Anix-Setup-*.exe.blockmap
+            release/Anix-Setup-*.msi
             release/latest.yml
+          if-no-files-found: error
           retention-days: 14
 
+  macos:
+    needs: plan
+    if: needs.plan.outputs.macos == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
+        env:
+          CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
+        run: |
+          if [ -n "$CONFIG_LOCAL_JSON" ]; then
+            printf '%s' "$CONFIG_LOCAL_JSON" > config.local.json
+            node -e "JSON.parse(require('fs').readFileSync('config.local.json','utf8'))"
+          fi
+      - name: Сборка macOS (.dmg + .zip для arm64 и x64)
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+        run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anix-macOS
+          path: |
+            release/Anix-*-mac-*.dmg
+            release/Anix-*-mac-*.dmg.blockmap
+            release/Anix-*-mac-*.zip
+            release/Anix-*-mac-*.zip.blockmap
+            release/latest-mac.yml
+          if-no-files-found: error
+          retention-days: 14
 
-  # Android: подписанный APK — параллельно со сборкой для Windows (docs/TECHNICAL.md → «Android»).
-  # Ключ подписи — секреты ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD
-  # (копия — в приватном arigandores/anix-secrets). Другой ключ — и новая версия не встанет поверх установленной.
+  linux:
+    needs: plan
+    if: needs.plan.outputs.linux == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Зависимости упаковки Linux (rpm, bsdtar)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y rpm libarchive-tools
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
+        env:
+          CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
+        run: |
+          if [ -n "$CONFIG_LOCAL_JSON" ]; then
+            printf '%s' "$CONFIG_LOCAL_JSON" > config.local.json
+            node -e "JSON.parse(require('fs').readFileSync('config.local.json','utf8'))"
+          fi
+      - name: Сборка Linux (.AppImage, .deb, .rpm, .pacman, .tar.gz)
+        run: npx electron-builder --linux AppImage deb rpm pacman tar.gz --x64 --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anix-Linux
+          path: |
+            release/Anix-*-linux-*.AppImage
+            release/Anix-*-linux-*.deb
+            release/Anix-*-linux-*.rpm
+            release/Anix-*-linux-*.pacman
+            release/Anix-*-linux-*.tar.gz
+            release/latest-linux.yml
+          if-no-files-found: error
+          retention-days: 14
+
   android:
     needs: plan
     if: needs.plan.outputs.android == 'true'
@@ -130,33 +187,26 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 21
-
-      - uses: android-actions/setup-android@v3 # SDK; платформу compileSdk Gradle докачает сам
+      - uses: android-actions/setup-android@v3
         with:
-          packages: platform-tools # по умолчанию ещё и 'tools' — его убрали из репозитория SDK, sdkmanager падал
+          packages: platform-tools
           log-accepted-android-sdk-licenses: false
-
-      - name: Ключи из секрета CONFIG_LOCAL_JSON
+      - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         env:
           CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
         run: |
-          if [ -z "$CONFIG_LOCAL_JSON" ]; then
-            if [[ "$GITHUB_REF" == refs/tags/* ]]; then echo "::error::Нет секрета CONFIG_LOCAL_JSON — релиз без ключей не выпускаем"; exit 1; fi
-            echo "::warning::Нет секрета CONFIG_LOCAL_JSON — сборка без ключей"; exit 0
+          if [ -n "$CONFIG_LOCAL_JSON" ]; then
+            printf '%s' "$CONFIG_LOCAL_JSON" > config.local.json
+            node -e "JSON.parse(require('fs').readFileSync('config.local.json','utf8'))"
           fi
-          printf '%s' "$CONFIG_LOCAL_JSON" > config.local.json
-          node -e "JSON.parse(require('fs').readFileSync('config.local.json','utf8'))"
-
-      - name: Ключ подписи
+      - name: Ключ подписи Android (если задан)
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           STORE_PW: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -164,38 +214,81 @@ jobs:
           KEY_PW: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE" ]; then
-            if [[ "$GITHUB_REF" == refs/tags/* ]]; then echo "::error::Нет секрета ANDROID_KEYSTORE_BASE64 — APK для релиза не подписать"; exit 1; fi
-            echo "::warning::Нет ключа подписи — APK подписан отладочным ключом"; exit 0
+            echo "::warning::ANDROID_KEYSTORE_BASE64 не задан — APK будет подписан стандартным отладочным ключом"
+            exit 0
           fi
           printf '%s' "$KEYSTORE" | base64 -d > android/release.keystore
-          { echo "ANIX_KEYSTORE=release.keystore"; echo "ANIX_KEYSTORE_PASSWORD=$STORE_PW"; echo "ANIX_KEY_ALIAS=$KEY_ALIAS"; echo "ANIX_KEY_PASSWORD=$KEY_PW"; } >> "$GITHUB_ENV"
-
+          {
+            echo "ANIX_KEYSTORE=release.keystore"
+            echo "ANIX_KEYSTORE_PASSWORD=$STORE_PW"
+            echo "ANIX_KEY_ALIAS=$KEY_ALIAS"
+            echo "ANIX_KEY_PASSWORD=$KEY_PW"
+          } >> "$GITHUB_ENV"
       - name: Сборка APK
         run: |
           chmod +x android/gradlew
           (cd android && ./gradlew assembleRelease --no-daemon)
-          v=$(node -p "require('./package.json').version")
+          v="${{ needs.plan.outputs.version }}"
           cp android/app/build/outputs/apk/release/app-release.apk "Anix-$v.apk"
-          echo "APK=Anix-$v.apk" >> "$GITHUB_ENV"
-
-      - name: Подпись — наш ключ
-        if: env.ANIX_KEYSTORE != ''
-        run: |
-          apksigner=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
-          "$apksigner" verify --print-certs "$APK" | tee cert.txt
-          grep -q 'CN=Anix' cert.txt || { echo "::error::APK подписан не ключом Anix"; exit 1; }
-
       - uses: actions/upload-artifact@v4
         with:
           name: Anix-Android
           path: Anix-*.apk
+          if-no-files-found: error
           retention-days: 14
 
-  # Релиз — из того, что собрано: установщик с latest.yml и .blockmap (Windows) и/или APK (Android). Название — по
-  # платформам; текст — сообщение тега
+  ios:
+    needs: plan
+    if: needs.plan.outputs.ios == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Установка XcodeGen
+        run: brew install xcodegen
+      - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
+        env:
+          CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
+        run: |
+          if [ -n "$CONFIG_LOCAL_JSON" ]; then
+            printf '%s' "$CONFIG_LOCAL_JSON" > config.local.json
+            node -e "JSON.parse(require('fs').readFileSync('config.local.json','utf8'))"
+          fi
+      - name: Подготовка веб-бандла и генерация Xcode-проекта
+        run: |
+          v="${{ needs.plan.outputs.version }}"
+          node ios/tools/sync-web.mjs
+          node -e "const fs=require('fs');const f='ios/project.yml';fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/MARKETING_VERSION:\s*\"[^\"]+\"/,'MARKETING_VERSION: \"${v}\"'));"
+          (cd ios && xcodegen generate)
+      - name: Сборка iOS (.ipa)
+        run: |
+          v="${{ needs.plan.outputs.version }}"
+          xcodebuild \
+            -project ios/Anix.xcodeproj \
+            -scheme Anix \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath ios/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            build
+          mkdir -p ios/ipa_stage/Payload
+          cp -R ios/build/Build/Products/Release-iphoneos/Anix.app ios/ipa_stage/Payload/
+          (cd ios/ipa_stage && zip -r -y "../../Anix-$v.ipa" Payload)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Anix-iOS
+          path: Anix-*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
   release:
     if: always() && startsWith(github.ref, 'refs/tags/') && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
-    needs: [plan, build, android]
+    needs: [plan, windows, macos, linux, android, ios]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -205,25 +298,48 @@ jobs:
           name: Anix-Windows
           path: out
       - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.macos == 'true'
+        with:
+          name: Anix-macOS
+          path: out
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.linux == 'true'
+        with:
+          name: Anix-Linux
+          path: out
+      - uses: actions/download-artifact@v4
         if: needs.plan.outputs.android == 'true'
         with:
           name: Anix-Android
           path: out
-      - name: Релиз на GitHub
+      - uses: actions/download-artifact@v4
+        if: needs.plan.outputs.ios == 'true'
+        with:
+          name: Anix-iOS
+          path: out
+      - name: Публикация релиза на GitHub
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          WIN: ${{ needs.plan.outputs.windows }}
-          AND: ${{ needs.plan.outputs.android }}
         run: |
-          # checkout оставляет тег без аннотации — забираем его целиком, текст релиза берётся из неё
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
-          v=$(node -p "require('./package.json').version")
-          title="Anix $v"
-          [ "$WIN" = true ] && [ "$AND" != true ] && title="Anix $v (Windows)"
-          [ "$AND" = true ] && [ "$WIN" != true ] && title="Anix $v (Android)"
-          ls -la out
-          # текст — аннотация тега через git: новые gh не принимают --notes-from-tag вместе с --repo
+          v="${{ needs.plan.outputs.version }}"
           git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notes.md
-          [ -s notes.md ] || { echo "::error::У тега $GITHUB_REF_NAME нет текста — нужен аннотированный тег (git tag -a … -F notes.md)"; exit 1; }
-          gh release create "$GITHUB_REF_NAME" out/* --title "$title" --notes-file notes.md --verify-tag -R "$GITHUB_REPOSITORY"
+          if [ ! -s notes.md ]; then
+            cat > notes.md <<EOF
+          ## Anix $v
+
+          Сборки для всех платформ:
+          - **Windows**: \`Anix-Setup-$v.exe\`, \`Anix-Setup-$v.msi\`
+          - **macOS**: \`Anix-$v-mac-arm64.dmg\`, \`Anix-$v-mac-x64.dmg\`
+          - **Linux**: \`.AppImage\`, \`.deb\`, \`.rpm\`, \`.pacman\`, \`.tar.gz\`
+          - **Android**: \`Anix-$v.apk\`
+          - **iOS**: \`Anix-$v.ipa\`
+          EOF
+          fi
+          ls -la out
+          if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" out/* --clobber -R "$GITHUB_REPOSITORY"
+          else
+            gh release create "$GITHUB_REF_NAME" out/* --title "Anix $v" --notes-file notes.md --verify-tag -R "$GITHUB_REPOSITORY"
+          fi

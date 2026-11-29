@@ -17,6 +17,7 @@ try {
 const releaseTextures = () => { for (const t of textures.values()) t.release(); textures.clear(); };
 
 contextBridge.exposeInMainWorld('anixartNative', {
+  platform: process.platform,
   socialAuth: (req) => ipcRenderer.invoke('social-auth', req),
   cancelSocialAuth: () => ipcRenderer.invoke('social-auth-cancel'),
   // Открыть ссылку в системном браузере (вход через Google)

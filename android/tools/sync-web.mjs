@@ -19,7 +19,7 @@ for (const name of fs.readdirSync(path.join(root, 'public'))) {
 {
   const f = path.join(out, 'index.html');
   const html = fs.readFileSync(f, 'utf8');
-  const fixed = html.replace('content="width=device-width, initial-scale=1"', 'content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no"');
+  const fixed = html.replace(/content="width=device-width[^"]*"/, 'content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"');
   if (fixed === html) throw new Error('sync-web: в index.html не найден метатег viewport');
   fs.writeFileSync(f, fixed);
 }

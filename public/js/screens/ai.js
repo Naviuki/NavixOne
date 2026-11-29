@@ -6,7 +6,7 @@ import { registerScreen, navigate } from '../router.js';
 import { openRelease, gradeText } from './common.js';
 import { toolSpecs, runTool, describeTool, releaseCache } from '../ai-tools.js';
 import { prefs } from '../store.js';
-import { ANDROID } from '../platform.js';
+import { MOBILE } from '../platform.js';
 
 // Модели Google Gemini (по умолчанию — бесплатный встроенный провайдер)
 export const AI_GEMINI_MODELS = [
@@ -68,7 +68,7 @@ export function getProviders(status = state.serverStatus) {
     model: geminiModel,
     sub: `${gmLabel} · по умолчанию`,
     builtin: true,
-    available: status ? !!status.geminiAvailable : !ANDROID,
+    available: status ? !!status.geminiAvailable : !MOBILE,
   });
   for (const cp of getCustomProviders()) {
     list.push({
@@ -78,7 +78,7 @@ export function getProviders(status = state.serverStatus) {
       sub: [cp.model || 'модель не задана', cp.type === 'gemini-custom' ? 'Gemini API' : hostOf(cp.baseUrl)].filter(Boolean).join(' · '),
     });
   }
-  if (!ANDROID && (!status || status.claudeAvailable !== false)) {
+  if (!MOBILE && (!status || status.claudeAvailable !== false)) {
     const cm = AI_MODELS.find((x) => x[0] === prefs.get('AI_MODEL'))?.[1] || 'Sonnet 5.5';
     list.push({
       id: 'claude',
@@ -708,8 +708,8 @@ function setupProviderGate(st, onReady) {
   if (st && st.claudeAvailable) {
     btns.push(h('button', { class: 'btn btn-text', onclick: () => { setActiveProvider('claude'); onReady(); } }, 'Использовать Claude'));
   }
-  const msg = ANDROID
-    ? 'В автономном Android-приложении подключите своего провайдера — например бесплатный ключ Google Gemini API, OpenRouter, Groq, DeepSeek или локальный сервер.'
+  const msg = MOBILE
+    ? 'В автономном мобильном приложении подключите своего провайдера — например бесплатный ключ Google Gemini API, OpenRouter, Groq, DeepSeek или локальный сервер.'
     : 'На сервере не задан встроенный ключ Google Gemini.\nДобавьте любого своего провайдера (OpenRouter, Groq, DeepSeek, Ollama, LM Studio или свой Gemini API) — или переключитесь на Claude.';
   return h('div', null, gate('ic_ai', 'Настройте AI-помощника', msg, btns));
 }
@@ -790,7 +790,7 @@ function chatView(onProviderSwitched) {
   const onState = (what) => { if (disposed) return; if (what === 'update') { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => paint('update')); } else { cancelAnimationFrame(raf); paint(what); } };
   state.listeners.add(onState);
   paint('reset');
-  if (!ANDROID) setTimeout(() => input.focus(), 50);
+  if (!MOBILE) setTimeout(() => input.focus(), 50);
   let saved = { top: 0, bottom: true };
   scroller.addEventListener('scroll', () => { if (scroller.isConnected && scroller.clientHeight) saved = { top: scroller.scrollTop, bottom: atBottom() }; }, { passive: true });
   const restoreScrollPos = () => { if (saved.bottom) scrollDown(); else scroller.scrollTop = saved.top; };

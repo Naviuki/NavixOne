@@ -1,21 +1,25 @@
 {
   "name": "anix-desktop",
   "productName": "Anix",
-  "version": "1.8.2",
-  "description": "Anix — неофициальный клиент Anixart для Windows, Android и браузера",
-  "author": "arigandores",
+  "version": "2.0.0",
+  "description": "Anix — неофициальный клиент Anixart для Windows, macOS, Linux, Android, iOS и браузера",
+  "author": "Naviuki",
   "main": "electron/main.js",
   "license": "MIT",
   "private": true,
   "scripts": {
     "start": "node server/index.js --open",
     "serve": "node server/index.js",
-    "build": "node android/tools/sync-web.mjs",
-    "lint": "node -e \"const fs=require('fs'),p=require('path'),cp=require('child_process');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(p.join(d,e.name)):e.name.endsWith('.js')?[p.join(d,e.name)]:[]);for(const f of [...walk('public/js'),...walk('server'),'android/web/shim.js']){const r=cp.spawnSync(process.execPath,['--check',f],{stdio:'inherit'});if(r.status)process.exit(r.status);}console.log('lint ok');\"",
+    "build": "node android/tools/sync-web.mjs && node ios/tools/sync-web.mjs",
+    "lint": "node -e \"const fs=require('fs'),p=require('path'),cp=require('child_process');const walk=d=>fs.readdirSync(d,{withFileTypes:true}).flatMap(e=>e.isDirectory()?walk(p.join(d,e.name)):e.name.endsWith('.js')?[p.join(d,e.name)]:[]);for(const f of [...walk('public/js'),...walk('server'),...walk('electron'),'android/web/shim.js','ios/web/shim.js','tools/build-icons.mjs']){const r=cp.spawnSync(process.execPath,['--check',f],{stdio:'inherit'});if(r.status)process.exit(r.status);}console.log('lint ok');\"",
     "app": "electron .",
-    "build:win": "electron-builder --win dir --x64",
+    "build:icons": "node tools/build-icons.mjs",
+    "build:ios-web": "node ios/tools/sync-web.mjs",
+    "build:win": "electron-builder --win nsis msi --x64",
+    "build:win:msi": "electron-builder --win msi --x64",
     "build:installer": "electron-builder --win nsis --x64",
-    "build:release": "node build/release.js",
+    "build:mac": "electron-builder --mac dmg zip --arm64 --x64",
+    "build:linux": "electron-builder --linux AppImage deb rpm pacman tar.gz --x64",
     "test": "node test/smoke.js",
     "test:all": "node test/run-all.js",
     "test:e2e": "electron test/e2e.js",
@@ -25,9 +29,8 @@
     "test:ai": "electron test/ai-chat.js && electron test/ai-stream.js && electron test/ai-actions.js && electron test/ai-memory.js && electron test/ai-config.js && electron test/ai-scroll.js && electron test/ai-away.js && electron test/ai-stop.js"
   },
   "build": {
-    "appId": "com.arigandores.anixdesktop",
+    "appId": "com.naviuki.anix",
     "productName": "Anix",
-    "electronDist": "node_modules/electron/dist",
     "electronVersion": "45.0.0",
     "directories": {
       "output": "release",
@@ -37,12 +40,17 @@
       "electron/**",
       "server/**",
       "public/**",
+      "!public/assets/aistudio/**",
       "!**/.impeccable/**",
       "package.json",
       "config.local.json"
     ],
     "win": {
       "icon": "build/icon.ico",
+      "target": [
+        { "target": "nsis", "arch": ["x64"] },
+        { "target": "msi", "arch": ["x64"] }
+      ],
       "artifactName": "Anix-${version}-${arch}-${target}.${ext}"
     },
     "nsis": {
@@ -54,10 +62,50 @@
       "shortcutName": "Anix",
       "artifactName": "Anix-Setup-${version}.${ext}"
     },
+    "msi": {
+      "oneClick": false,
+      "perMachine": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Anix",
+      "artifactName": "Anix-Setup-${version}.msi"
+    },
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.entertainment",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "target": [
+        { "target": "dmg", "arch": ["arm64", "x64"] },
+        { "target": "zip", "arch": ["arm64", "x64"] }
+      ],
+      "artifactName": "Anix-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "icon": "build/icons",
+      "category": "AudioVideo",
+      "maintainer": "Naviuki <https://github.com/Naviuki/anix>",
+      "synopsis": "Неофициальный клиент Anixart",
+      "desktop": {
+        "entry": {
+          "Name": "Anix",
+          "Comment": "Неофициальный клиент Anixart",
+          "MimeType": "x-scheme-handler/anixdesktop;x-scheme-handler/anixart;"
+        }
+      },
+      "target": [
+        { "target": "AppImage", "arch": ["x64"] },
+        { "target": "deb", "arch": ["x64"] },
+        { "target": "rpm", "arch": ["x64"] },
+        { "target": "pacman", "arch": ["x64"] },
+        { "target": "tar.gz", "arch": ["x64"] }
+      ],
+      "artifactName": "Anix-${version}-linux-${arch}.${ext}"
+    },
     "publish": [
       {
         "provider": "github",
-        "owner": "arigandores",
+        "owner": "Naviuki",
         "repo": "anix"
       }
     ],
@@ -65,18 +113,13 @@
       {
         "name": "Anix",
         "schemes": [
-          "anixdesktop"
+          "anixdesktop",
+          "anixart"
         ]
       }
     ],
     "asarUnpack": [
       "node_modules/**"
-    ],
-    "extraResources": [
-      {
-        "from": "trt/bin/anix-trt.exe",
-        "to": "anix-trt.exe"
-      }
     ]
   },
   "devDependencies": {

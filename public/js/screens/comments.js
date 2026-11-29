@@ -5,7 +5,7 @@ import { t, tp } from '../store.js';
 import { registerScreen } from '../router.js';
 import { backToolbar, commentItem, commentComposer } from './common.js';
 import { commentAddError } from './release.js';
-import { ANDROID } from '../platform.js';
+import { MOBILE } from '../platform.js';
 
 const LOADERS = {
   release: { list: A.releaseComments, add: A.releaseCommentAdd, replies: A.releaseCommentReplies, one: (id) => api.get(`release/comment/${id}`) },
@@ -43,7 +43,7 @@ registerScreen('comments', ({ kind = 'release', id, release }) => {
   composer = commentComposer({
     // над списком и закреплено под шапкой: написать, не листая наверх. Телефон — внизу, под большим пальцем и над
     // клавиатурой (как в Anixart)
-    top: !ANDROID, sticky: !ANDROID,
+    top: !MOBILE, sticky: !MOBILE,
     onSend: async (body) => {
       const r = await L.add(id, body);
       if (r.code === 0) { build(); return true; }
@@ -53,7 +53,7 @@ registerScreen('comments', ({ kind = 'release', id, release }) => {
   });
   build();
   return h('div', { style: { display: 'flex', flexDirection: 'column', minHeight: '100%' } }, backToolbar('Комментарии'),
-    ANDROID ? null : composer, h('div', { style: { flex: 1 } }, holder), ANDROID ? composer : null);
+    MOBILE ? null : composer, h('div', { style: { flex: 1 } }, holder), MOBILE ? composer : null);
 });
 
 // «Ответы» (переход из уведомлений): исходный комментарий с открытой веткой — те же ответы и поле ответа,

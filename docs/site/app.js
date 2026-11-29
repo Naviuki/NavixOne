@@ -2,7 +2,7 @@
 // Без JS и при ошибке API кнопки ведут на страницу последнего релиза — там всегда актуальные файлы.
 (() => {
   'use strict';
-  const REPO = 'arigandores/anix';
+  const REPO = 'Naviuki/anix';
   const API = 'https://api.github.com/repos/' + REPO;
   const CACHE_KEY = 'anix-site-release-v2'; // v2 — файл платформы из последнего релиза, где он есть
   const CACHE_MS = 30 * 60 * 1000; // без входа GitHub отвечает одному адресу до 60 раз в час

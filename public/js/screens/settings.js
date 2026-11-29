@@ -13,7 +13,7 @@ import { FG_MODES, FG_MODE_LABEL, FG_SMOOTH, FG_SMOOTH_LABEL } from '../framegen
 import { AUDIO_OPTS } from '../audio.js';
 import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
-import { has, APP_NAME, touch, ANDROID, allowedNavLayouts } from '../platform.js';
+import { has, APP_NAME, touch, MOBILE, allowedNavLayouts } from '../platform.js';
 import { NAV_LABELS, applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive } from '../layout.js';
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
@@ -138,7 +138,7 @@ function playbackSection() {
     choice('ic_player_forward_10', 'Шаг перемотки', SEEK_STEPS.map((s) => [s, `${s} секунд`]),
       () => getSeekStep(), (v) => setSeekStep(v)),
     item('ic_tune', 'Горячие клавиши плеера',
-      ANDROID ? 'Работают при подключённой клавиатуре — можно переназначить любую клавишу' : 'Перемотка, пауза, пропуск опенинга, скорость, апскейл — можно переназначить',
+      MOBILE ? 'Работают при подключённой клавиатуре — можно переназначить любую клавишу' : 'Перемотка, пауза, пропуск опенинга, скорость, апскейл — можно переназначить',
       () => hotkeyEditorDialog()),
     cat('Серии и пропуски'),
     toggle('ic_player_next', t('pref_autoplay_title'), t('pref_autoplay_summary'), 'AUTO_PLAY'),
@@ -147,7 +147,7 @@ function playbackSection() {
     // серия без меток опенинга — кнопка «⏩» в плеере перематывает на это время (как в Anixart)
     choice('ic_player_rewind_fast', 'Перемотка опенинга без меток', [[60, '1:00'], [75, '1:15'], [85, '1:25 — рекомендуется'], [90, '1:30'], [105, '1:45'], [120, '2:00']],
       () => prefs.get('PLAYER_REWIND_TIME'), (v) => prefs.set('PLAYER_REWIND_TIME', v)),
-    ANDROID ? toggle('ic_player_fill', 'Только горизонтально', 'Выключите — плеер поворачивается вместе с телефоном', 'PLAYER_LANDSCAPE_ONLY') : null,
+    MOBILE ? toggle('ic_player_fill', 'Только горизонтально', 'Выключите — плеер поворачивается вместе с телефоном', 'PLAYER_LANDSCAPE_ONLY') : null,
     toggle('ic_player_next', 'Пропускать филлеры', '«Следующая серия» перескакивает филлеры; в плеере покажем, сколько пропущено', 'SKIP_FILLERS'),
   ];
 }
@@ -250,7 +250,7 @@ function aiSection() {
     choice('ic_ai', 'Модель Google Gemini', AI_GEMINI_MODELS.map(([v, l, d]) => [v, `${l} — ${d}`]),
       () => prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen', (v) => { prefs.set('AI_GEMINI_MODEL', v); paintAiSubs(); }),
     customItem,
-    ...(!ANDROID ? [
+    ...(!MOBILE ? [
       cat('Claude (подписка)'),
       choice('ic_ai', 'Модель Claude', AI_MODELS.map(([v, l, d]) => [v, `${l} — ${d}`]), () => prefs.get('AI_MODEL'), (v) => { prefs.set('AI_MODEL', v); paintAiSubs(); }),
       choice('ic_tune', 'Глубина рассуждений (effort)', AI_EFFORTS.map(([v, l]) => [v, v === 'medium' ? `${l} — по умолчанию` : v === 'low' ? `${l} — быстрее всего` : v === 'max' ? `${l} — медленно, расходует больше лимитов` : l]), () => prefs.get('AI_EFFORT'), (v) => prefs.set('AI_EFFORT', v)),
@@ -301,7 +301,7 @@ function aboutSection() {
     about.querySelector('.sub').textContent = `Версия ${i.appVersion} • неофициальный клиент Anixart`;
   }).catch(() => {});
   return [about, ...updateItems(),
-    item('ic_open_in_new', 'Исходный код', 'github.com/arigandores/anix', () => window.open('https://github.com/arigandores/anix', '_blank')),
+    item('ic_open_in_new', 'Исходный код', 'github.com/Naviuki/anix', () => window.open('https://github.com/Naviuki/anix', '_blank')),
     // правила сообщества Anixart (комментарии, коллекции) — страница на сайте, как в его настройках
     item('ic_info_outline', 'Правила сообщества', 'Комментарии, коллекции, профиль — на сайте Anixart',
       () => window.open(`${(window.__toggles && window.__toggles.baseUrl) || 'https://anixart-app.com/'}rules`, '_blank')),

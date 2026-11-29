@@ -136,6 +136,14 @@ img { display: block; }
 :root.tb.tb-over #titlebar { left: 0; }
 :root.tb #main { padding-top: var(--tb-h); }
 :root.tb:not(.tb-over):not(.tb-dialog) #rail .logo { -webkit-app-region: drag; }
+/* macOS: светофор слева (hiddenInset), кнопки справа не нужны */
+:root.tb-mac.tb-inline:not(.fs):not([data-nav="top"]) #viewport .appbar { padding-right: 16px; }
+:root.tb-mac.tb-inline:not(.fs):not([data-nav="top"]) #viewport .appbar::after { display: none; }
+:root.tb-mac:not(.fs) #rail { padding-top: 42px; }
+:root.tb-mac[data-nav="top"]:not(.fs) #topnav { padding-left: calc(var(--wc-w, 78px) + 12px); -webkit-app-region: drag; }
+:root.tb-mac[data-nav="top"]:not(.fs) #topnav * { -webkit-app-region: no-drag; }
+:root.tb-mac:not([data-nav="side"]):not([data-nav="top"]):not(.fs) #viewport .appbar { padding-left: calc(var(--wc-w, 78px) + 12px); }
+:root.tb-mac #titlebar { left: 0; }
 
 /* ---------- Стили навигации: сбоку (side), снизу (bottom), плавающий док (dock), сверху (top) ---------- */
 /* Нижняя панель (на ПК и телефоне) */
@@ -615,13 +623,13 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 /* ---------- Диалоги / bottom sheet / toast ---------- */
 .backdrop { position: fixed; inset: 0; z-index: 130; background: rgba(0,0,0,.45); display: grid; place-items: center; padding: 20px; animation: fade .15s; }
 @keyframes fade { from { opacity: 0; } }
-.dialog { width: min(440px, 100%); max-height: 86vh; overflow: auto; background: var(--bg2); border-radius: 26px; padding: 24px; box-shadow: 0 12px 40px rgba(0,0,0,.3); animation: pop .18s ease-out; }
+.dialog { width: min(440px, 100%); max-height: 86vh; overflow-y: auto; overflow-x: hidden; background: var(--bg2); border-radius: 26px; padding: 24px; box-shadow: 0 12px 40px rgba(0,0,0,.3); animation: pop .18s ease-out; }
 :root[data-theme="dark"] .dialog { background: #2b2b2b; }
 @keyframes pop { from { transform: scale(.96); opacity: 0; } }
 .dialog.wide { width: min(720px, 100%); }
-.dialog-title { font-family: 'Google Sans','Roboto',sans-serif; font-size: 22px; margin-bottom: 14px; }
-.dialog-content { color: var(--text); }
-.dialog-content p { margin: 0 0 8px; color: var(--text2); white-space: pre-line; }
+.dialog-title { font-family: 'Google Sans','Roboto',sans-serif; font-size: 22px; margin-bottom: 14px; overflow-wrap: anywhere; }
+.dialog-content { color: var(--text); min-width: 0; max-width: 100%; }
+.dialog-content p { margin: 0 0 8px; color: var(--text2); white-space: pre-line; overflow-wrap: break-word; }
 .dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; margin-top: 20px; }
 /* Длинная подпись кнопки переносится внутри карточки, а не выталкивает ряд за её край */
 .dialog-actions .btn { max-width: 100%; min-width: 0; height: auto; min-height: 40px; padding-top: 9px; padding-bottom: 9px; white-space: normal; text-align: center; line-height: 1.3; }
@@ -783,9 +791,10 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .speed-ic { width: 20px; height: 20px; color: #fff; }
 /* Меню-шестерёнка: строки «Качество / Скорость» со значением и переключатели автопропуска;
    выбор качества и скорости — список внутри меню с «назад» */
-.player-menu { position: absolute; right: 16px; bottom: 76px; z-index: 6; width: 300px; max-height: calc(100% - 140px); overflow: auto; padding: 6px 0;
+.player-menu { position: absolute; right: 16px; bottom: 76px; z-index: 6; width: min(300px, calc(100vw - 32px)); max-height: calc(100% - 140px); overflow-y: auto; overflow-x: hidden; padding: 6px 0;
   border-radius: 14px; background: rgba(26,26,26,.93); backdrop-filter: blur(14px); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.45);
   transform-origin: 100% 100%; animation: pm-in .16s var(--ease-out); }
+@media (max-height: 480px) { .player-menu { bottom: 64px; max-height: calc(100% - 92px); } }
 @keyframes pm-in { from { opacity: 0; transform: translateY(6px) scale(.97); } }
 .player-menu .pm-row, .player-menu .pm-head { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 16px; text-align: left; font-size: 14px; color: #fff; cursor: pointer; }
 .player-menu .pm-row:hover, .player-menu .pm-head:hover { background: rgba(255,255,255,.08); }
@@ -810,7 +819,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .player-menu .pm-note b { display: block; margin-bottom: 2px; font-weight: 500; color: rgba(255,255,255,.88); }
 .player-menu .pm-note.err b { color: #ff8a80; }
 /* Холст апскейла — ровно над картинкой видео (object-fit: contain), клики проходят к плееру */
-.up-canvas { position: absolute; pointer-events: none; }
+.up-canvas { position: absolute; pointer-events: none; z-index: 1; }
 /* Шторка сравнения: линия с ручкой, слева «Оригинал», справа «Улучшено» */
 .up-split { position: absolute; width: 0; z-index: 2; touch-action: none; }
 .up-split::before { content: ''; position: absolute; top: 0; bottom: 0; left: -14px; width: 28px; cursor: ew-resize; }
@@ -822,22 +831,23 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .up-split .lbl.l { right: 12px; }
 .up-split .lbl.r { left: 12px; }
 .player-overlay.idle .up-split .lbl { opacity: 0; }
-/* Бенчмарк улучшения: полоса прогресса и таблица результатов */
-.bench { min-width: min(420px, 80vw); }
-.bench-bar { height: 8px; border-radius: 4px; overflow: hidden; background: var(--progress-back); margin: 4px 0 10px; }
-.bench-fill { width: 0; height: 100%; border-radius: 4px; background: var(--carmine); transition: width .3s; }
-.bench-label { font-size: 13px; color: var(--muted, inherit); opacity: .8; }
+/* Бенчмарк улучшения: полоса прогресса и таблица результатов (строго внутри .dialog без горизонтального скролла) */
+.bench { width: 100%; max-width: 100%; min-width: 0; }
+.bench-bar { width: 100%; max-width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--progress-back); margin: 4px 0 10px; }
+.bench-fill { width: 0; max-width: 100%; height: 100%; border-radius: 4px; background: var(--carmine); transition: width .25s ease-out; }
+.bench-label { font-size: 13px; color: var(--muted, inherit); opacity: .82; overflow-wrap: anywhere; }
 .bench-results { max-width: min(640px, 94vw); }
+.bench-table-wrap { width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
 /* Обновление приложения (update.js): «Что нового» листается внутри окна, кнопки остаются на виду; прогресс — .bench-bar */
 .update-ver { color: var(--text2); font-size: 14px; margin: -8px 0 14px; }
 .update-notes { max-height: min(50vh, 440px); min-height: 96px; overflow: auto; padding-right: 8px; color: var(--text); overflow-wrap: anywhere; }
 /* маленькое окно: сжимается только список, заголовок, галочка и кнопки остаются на виду без прокрутки окна */
-.update-dialog, .update-dialog > .dialog-content, .update-wrap, .update { display: flex; flex-direction: column; min-height: 0; }
+.update-dialog, .update-dialog > .dialog-content, .update-wrap, .update { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .update-notes .ai-md p:first-child { color: var(--text); }
 .update-skip { margin-top: 16px; font-size: 14px; color: var(--text2); cursor: pointer; width: fit-content; }
 .bench-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-bottom: 10px; }
-.bench-table th, .bench-table td { padding: 6px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid var(--divider, rgba(127,127,127,.2)); }
-.bench-table th:first-child, .bench-table td:first-child { text-align: left; }
+.bench-table th, .bench-table td { padding: 6px 8px; text-align: right; vertical-align: top; border-bottom: 1px solid var(--divider, rgba(127,127,127,.2)); white-space: nowrap; }
+.bench-table th:first-child, .bench-table td:first-child { text-align: left; white-space: normal; }
 .bench-table .trt { color: #3fae2a; font-size: 12px; }
 
 /* ---------- Статьи ленты ---------- */
@@ -1429,7 +1439,7 @@ button:focus-visible, a:focus-visible, .menu-item:focus-visible, .release-card:f
 .sharpen-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; background: #000; }
 
 /* Холст генератора кадров (framegen.js): располагается точно над видео/апскейлом */
-.fg-canvas { position: absolute; pointer-events: none; }
+.fg-canvas { position: absolute; pointer-events: none; z-index: 1; }
 
 /* Редактор горячих клавиш плеера (hotkeys.js) */
 .hk-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }

@@ -20,3 +20,9 @@ android/keystore.properties
 android/*.keystore
 android/*.jks
 android/test/shots/
+ios/AnixApp/www/
+ios/*.xcodeproj/
+ios/build/
+ios/DerivedData/
+ios/*.ipa
+

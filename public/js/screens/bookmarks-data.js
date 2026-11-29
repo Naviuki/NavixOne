@@ -3,7 +3,7 @@
 import { h, icon, dialog, toast } from '../ui.js';
 import { bookmarksExport, bookmarksImportStatus, bookmarksImport } from '../api.js';
 import { t } from '../store.js';
-import { ANDROID } from '../platform.js';
+import { MOBILE } from '../platform.js';
 import { requireAuth, LIST_NAMES } from './common.js';
 
 // profile_lists_values: 0 — избранное, 1–5 — статусы
@@ -69,7 +69,7 @@ async function saveExport(text, format, n) {
     if (ok) toast('Файл с закладками сохранён', { ok: true });
     return;
   }
-  if (!ANDROID) {
+  if (!MOBILE) {
     const url = URL.createObjectURL(new Blob(['﻿', text], { type: format === 0 ? 'text/csv;charset=utf-8' : 'text/plain;charset=utf-8' }));
     const a = h('a', { href: url, download: fileName(format), style: { display: 'none' } });
     document.body.append(a); a.click(); a.remove();

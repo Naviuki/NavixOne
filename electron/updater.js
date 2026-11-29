@@ -8,18 +8,16 @@
 const { app, net } = require('electron');
 const { autoUpdater, CancellationToken } = require('electron-updater');
 
-const REPO = 'arigandores/anix';
+const REPO = 'Naviuki/anix';
 const FEED = process.env.ANIX_UPDATE_FEED || null;
+const MANIFEST = process.platform === 'darwin' ? 'latest-mac.yml' : process.platform === 'linux' ? 'latest-linux.yml' : 'latest.yml';
+const IS_LINUX_NON_APPIMAGE = process.platform === 'linux' && !process.env.APPIMAGE;
 
 autoUpdater.autoDownload = false;
 autoUpdater.autoInstallOnAppQuit = false; // ставим только по «Обновить»
 autoUpdater.disableWebInstaller = true;
-autoUpdater.allowPrerelease = false; // только обычные релизы, даже у сборки с версией вида 1.5.0-test.1
-// (иначе electron-updater у такой сборки ищет на GitHub лишь предварительные выпуски того же канала)
+autoUpdater.allowPrerelease = false;
 autoUpdater.logger = null;
-// Докачка по .blockmap — по одному диапазону за запрос: хранилище файлов релизов GitHub на запрос нескольких
-// диапазонов сразу отвечает 501 (провайдер github в electron-updater так и делает сам), так же — с прогрессом.
-// Свой сервер (generic) по умолчанию просил бы несколько сразу — для него то же явно.
 if (FEED) {
   autoUpdater.forceDevUpdateConfig = true;
   autoUpdater.setFeedURL({ provider: 'generic', url: FEED, useMultipleRangeRequest: false });
@@ -28,24 +26,34 @@ if (FEED) {
   autoUpdater.setFeedURL({ provider: 'github', owner, repo });
 }
 
-// Релизы бывают только для одной платформы (docs/RELEASE.md → «Платформы»): последний релиз GitHub может быть только
-// для Android — без latest.yml, и провайдер github (смотрит только на последний) падал бы или прятал более ранний
-// релиз для Windows. Поэтому — последний релиз, в котором есть latest.yml, и его файлы — как свой сервер (generic):
-// там же установщик и .blockmap. Не удалось спросить GitHub — как было, провайдер github
-async function pointToWindowsRelease() {
-  if (FEED) return;
+const cmpVer = (a, b) => {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const pb = String(b || '').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
+  }
+  return 0;
+};
+
+// Последний релиз, в котором есть манифест для текущей ОС (latest.yml / latest-mac.yml / latest-linux.yml)
+async function findPlatformRelease() {
+  if (FEED) return null;
   try {
     const r = await net.fetch(`https://api.github.com/repos/${REPO}/releases?per_page=20`, { headers: { Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(10000) });
-    if (!r.ok) return;
-    const rel = (await r.json()).find((x) => !x.draft && !x.prerelease && (x.assets || []).some((a) => a.name === 'latest.yml'));
-    if (rel) autoUpdater.setFeedURL({ provider: 'generic', url: `https://github.com/${REPO}/releases/download/${rel.tag_name}/`, useMultipleRangeRequest: false });
-  } catch { /* как было */ }
+    if (!r.ok) return null;
+    const list = await r.json();
+    const rel = list.find((x) => !x.draft && !x.prerelease && (x.assets || []).some((a) => a.name === MANIFEST))
+      || list.find((x) => !x.draft && !x.prerelease);
+    if (rel && (rel.assets || []).some((a) => a.name === MANIFEST)) {
+      autoUpdater.setFeedURL({ provider: 'generic', url: `https://github.com/${REPO}/releases/download/${rel.tag_name}/`, useMultipleRangeRequest: false });
+    }
+    return rel || null;
+  } catch { return null; }
 }
 
-// Обновления — только у установленного приложения: запуск из исходников (electron .) обновлять нечего
 const supported = () => app.isPackaged || !!FEED;
 
-// Текст релиза vX.Y.Z (Markdown); '' — нет или не загрузился
 async function notes(version) {
   const url = FEED ? new URL('release.json', FEED.replace(/\/?$/, '/')).href : `https://api.github.com/repos/${REPO}/releases/tags/v${version}`;
   try {
@@ -54,18 +62,34 @@ async function notes(version) {
   } catch { return ''; }
 }
 
-let token = null; // идёт скачивание — его можно отменить
+let token = null;
 
 function register(ipcMain) {
-  // { supported, current, version?, notes? } — version есть, только если вышла новее
   ipcMain.handle('update-check', async () => {
     const current = app.getVersion();
     if (!supported()) return { supported: false, current };
-    await pointToWindowsRelease();
-    const r = await autoUpdater.checkForUpdates();
-    if (!r || !r.cancellationToken) return { supported: true, current }; // токен есть, только если версия новее
-    const { version } = r.updateInfo;
-    return { supported: true, current, version, notes: await notes(version) };
+    const rel = await findPlatformRelease();
+    if (IS_LINUX_NON_APPIMAGE && rel) {
+      const latestVer = String(rel.tag_name || '').replace(/^v/i, '');
+      if (latestVer && cmpVer(latestVer, current) > 0) {
+        return { supported: true, current, version: latestVer, notes: String(rel.body || ''), manualOnly: true, url: rel.html_url };
+      }
+      return { supported: true, current };
+    }
+    try {
+      const r = await autoUpdater.checkForUpdates();
+      if (!r || !r.cancellationToken) return { supported: true, current };
+      const { version } = r.updateInfo;
+      return { supported: true, current, version, notes: await notes(version) };
+    } catch {
+      if (rel) {
+        const latestVer = String(rel.tag_name || '').replace(/^v/i, '');
+        if (latestVer && cmpVer(latestVer, current) > 0) {
+          return { supported: true, current, version: latestVer, notes: String(rel.body || ''), manualOnly: true, url: rel.html_url };
+        }
+      }
+      return { supported: true, current };
+    }
   });
   ipcMain.handle('update-notes', (_e, version) => notes(version || app.getVersion()));
   ipcMain.handle('update-download', async (e) => {
@@ -78,8 +102,8 @@ function register(ipcMain) {
     } finally { autoUpdater.removeListener('download-progress', onProgress); if (token === my) token = null; }
   });
   ipcMain.handle('update-cancel', () => { if (token) token.cancel(); return true; });
-  // тихая установка (/S --updated) в ту же папку и запуск новой версии (--force-run)
   ipcMain.handle('update-install', () => { setImmediate(() => module.exports.quitAndInstall()); return true; });
 }
 
 module.exports = { register, quitAndInstall: () => autoUpdater.quitAndInstall(true, true) };
+

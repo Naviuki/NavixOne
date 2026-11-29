@@ -2,9 +2,13 @@
 <html lang="ru">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Anix</title>
+  <meta name="description" content="Неофициальный клиент Anixart с кастомизацией интерфейса, апскейлером, генератором кадров, AI-помощником и поддержкой всех платформ">
+  <meta property="og:title" content="Anix">
+  <meta property="og:description" content="Неофициальный клиент Anixart с кастомизацией интерфейса, апскейлером, генератором кадров, AI-помощником и поддержкой всех платформ">
   <link rel="icon" href="/icon.png">
+  <link rel="apple-touch-icon" href="/icon.png">
   <link rel="stylesheet" href="/css/app.css">
   <script>
     // Тема и раскладка навигации до отрисовки, чтобы не мигало (store.js / layout.js)
@@ -21,6 +25,7 @@
       // своя шапка окна (electron/main.js, js/titlebar.js): место под кнопки окна — с первого кадра, без сдвига
       if (window.anixartNative && window.anixartNative.titlebar) {
         document.documentElement.classList.add('tb');
+        if (window.anixartNative.platform === 'darwin') document.documentElement.classList.add('tb-mac');
         if (!matchMedia('(max-width: 720px)').matches) document.documentElement.classList.add('tb-inline');
       }
     })();

@@ -267,17 +267,29 @@ function findPlayer(custom) {
   const { execFileSync } = require('child_process');
   const candidates = [];
   if (custom) candidates.push(custom);
+  const lookup = process.platform === 'win32' ? 'where' : 'which';
   for (const name of ['mpv', 'vlc']) {
     try {
-      const out = execFileSync('where', [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+      const out = execFileSync(lookup, [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
       candidates.push(...out.split(/\r?\n/).filter(Boolean));
     } catch (_) { /* нет в PATH */ }
   }
-  candidates.push(
-    'C:\\Program Files\\VideoLAN\\VLC\\vlc.exe',
-    'C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe',
-    'C:\\Program Files\\mpv\\mpv.exe',
-  );
+  if (process.platform === 'win32') {
+    candidates.push(
+      'C:\\Program Files\\VideoLAN\\VLC\\vlc.exe',
+      'C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe',
+      'C:\\Program Files\\mpv\\mpv.exe',
+    );
+  } else if (process.platform === 'darwin') {
+    candidates.push(
+      '/Applications/mpv.app/Contents/MacOS/mpv',
+      '/Applications/VLC.app/Contents/MacOS/VLC',
+      '/opt/homebrew/bin/mpv',
+      '/usr/local/bin/mpv',
+    );
+  } else {
+    candidates.push('/usr/bin/mpv', '/usr/local/bin/mpv', '/usr/bin/vlc', '/snap/bin/vlc');
+  }
   return candidates.find((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } }) || null;
 }
 

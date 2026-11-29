@@ -1,5 +1,22 @@
-// Где запущено приложение: Windows (Electron) / браузер или Android (android/: WebView, мост window.anixAndroid).
+// Где запущено приложение: Windows / macOS / Linux (Electron), браузер, Android (window.anixAndroid) или iOS (window.anixIOS).
 export const ANDROID = !!window.anixAndroid;
+export const IOS = !!window.anixIOS;
+export const MOBILE = ANDROID || IOS;
+
+const _nativePlatform = (typeof window !== 'undefined' && window.anixartNative && window.anixartNative.platform) || '';
+const _ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
+export const MAC = !MOBILE && (_nativePlatform === 'darwin' || /Mac OS X|Macintosh/i.test(_ua));
+export const LINUX = !MOBILE && !MAC && (_nativePlatform === 'linux' || /Linux/i.test(_ua));
+export const WINDOWS = !MOBILE && !MAC && !LINUX;
+export const PLATFORM_ID = IOS ? 'ios' : ANDROID ? 'android' : MAC ? 'macos' : LINUX ? 'linux' : 'windows';
+
+if (typeof document !== 'undefined') {
+  const cl = document.documentElement.classList;
+  if (IOS) cl.add('ios', 'mobile');
+  if (ANDROID) cl.add('android', 'mobile');
+  if (MAC && window.anixartNative) cl.add('mac');
+  if (LINUX && window.anixartNative) cl.add('linux');
+}
 
 function hasFrameGenGpu() {
   if (typeof navigator === 'undefined' || typeof document === 'undefined') return false;
@@ -8,12 +25,12 @@ function hasFrameGenGpu() {
 }
 
 export const has = {
-  upscale: !ANDROID,
-  ai: true, // AI-помощник доступен везде: ПК, веб и Android
-  discord: !ANDROID,
-  externalPlayer: !ANDROID,
-  sharpen: ANDROID, // улучшение картинки на телефоне: резкость и Anime4K (player.js)
-  framegen: hasFrameGenGpu(), // генератор кадров (WebGPU / WebGL2)
+  upscale: !MOBILE,
+  ai: true, // AI-помощник доступен везде: ПК, веб, Android и iOS
+  discord: !MOBILE,
+  externalPlayer: !MOBILE,
+  sharpen: MOBILE, // улучшение картинки на телефоне: резкость и Anime4K (player.js)
+  framegen: hasFrameGenGpu(), // генератор кадров (WebGL2)
 };
 
 // Название приложения в «О приложении» и подсказках
@@ -21,7 +38,7 @@ export const APP_NAME = 'Anix';
 
 // Палец, а не мышь (телефон, сенсорный экран): поле в выпадающем меню не получает фокус само — иначе
 // клавиатура закрывает половину экрана вместе со списком
-export const touch = matchMedia('(pointer: coarse)').matches;
+export const touch = IOS || ANDROID || matchMedia('(pointer: coarse)').matches;
 
 // Android TV: системное определение (мост Android Leanback/UI_MODE_TYPE_TELEVISION или User-Agent)
 export function isTvDevice() {
@@ -38,7 +55,7 @@ export function resolveTvMode(pref = 'auto') {
   return isTvDevice();
 }
 
-// Подключённая аппаратная клавиатура: на ПК всегда есть; на Android — через мост или при первом нажатии реальной клавиши
+// Подключённая аппаратная клавиатура: на ПК всегда есть; на мобильных — через мост или при первом нажатии реальной клавиши
 let hwKeySeen = false;
 export function markHardwareKeyboard() {
   if (hwKeySeen) return;
@@ -46,7 +63,7 @@ export function markHardwareKeyboard() {
   window.dispatchEvent(new CustomEvent('hw-keyboard-changed', { detail: { connected: true } }));
 }
 export function hasKeyboard() {
-  if (!ANDROID) return true;
+  if (!MOBILE) return true;
   if (hwKeySeen) return true;
   try {
     if (window.anixartNative?.hasHardwareKeyboard?.()) return true;
@@ -58,12 +75,12 @@ export function hasKeyboard() {
 // Доступные стили панели навигации: ПК — все 4, телефон — низ/док/верх, Android TV — боковая или верхняя
 export function allowedNavLayouts(tvActive = false) {
   if (tvActive) return ['side', 'top'];
-  return ANDROID ? ['bottom', 'dock', 'top'] : ['side', 'bottom', 'dock', 'top'];
+  return MOBILE ? ['bottom', 'dock', 'top'] : ['side', 'bottom', 'dock', 'top'];
 }
 
 export function defaultNavLayout(tvActive = false) {
   if (tvActive) return 'side';
-  return ANDROID ? 'bottom' : 'side';
+  return MOBILE ? 'bottom' : 'side';
 }
 
 // Ссылка, которой открыли приложение (приглашение anixdesktop://, ссылка на Anixart): мост отдаёт её один раз —
@@ -73,4 +90,5 @@ export const launchLink = () => (launch ??= Promise.resolve(window.anixartNative
 
 // Отклик вибрацией (телефон, как в Anixart): 'long' — открылось меню по долгому нажатию, 'tap' — голос, оценка
 export const haptic = (kind = 'tap') => window.anixartNative?.haptic?.(kind);
+
 

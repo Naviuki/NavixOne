@@ -1,13 +1,11 @@
-// Шапка окна в приложении для Windows (electron/main.js). Системные кнопки окна стоят:
-//  · на обычном экране — в строке шапки экрана (.appbar), на одной линии с её кнопками; за пустое место шапки
-//    окно перетаскивают (класс .tb-inline, отдельной полосы нет);
-//  · над плеером и просмотром картинки, в узком окне и на экране без шапки — на полосе 32 px сверху (её рисует
-//    #titlebar): у плеера свои кнопки справа сверху, в узком окне шапке не хватает ширины, а без шапки не за что тянуть.
-// Кнопки — в цвет того, что под ними: фон темы, тёмный фон плеера и просмотра; открыт диалог — темнеют, как экран
-// под затемнением. Во весь экран кнопок окна нет — и места под них нет (класс .fs). В браузере шапки нет вовсе.
+// Шапка окна в приложении для Windows / macOS (electron/main.js). На Linux используется системная рамка окна.
+//  · Windows: системные кнопки справа (Window Controls Overlay), цвет подстраивается под тему, плеер и диалоги.
+//  · macOS: светофор слева (hiddenInset), в .tb-mac резервируется отступ слева, цвета кнопок управляет сама macOS.
 const nat = window.anixartNative && window.anixartNative.titlebar;
+const plat = (window.anixartNative && window.anixartNative.platform) || 'win32';
+const isMac = plat === 'darwin';
 
-const STRIP_H = 32; // полоса над плеером, просмотром и в узком окне (--tb-h в app.css)
+const STRIP_H = isMac ? 38 : 32; // полоса над плеером, просмотром и в узком окне (--tb-h в app.css)
 const INLINE_H = 63; // в строке шапки экрана: 64 px без её нижней линии (у .appbar.bordered она видна и под кнопками)
 const TOPNAV_H = 55; // в строке верхней панели навигации (data-nav="top")
 const NARROW = '(max-width: 720px)'; // как в app.css: узкое окно
@@ -21,6 +19,7 @@ const narrow = matchMedia(NARROW);
 
 // ширина кнопок окна — из Window Controls Overlay (зависит от системы), иначе три по 46 px
 function controlsWidth() {
+  if (isMac) return 78;
   const r = navigator.windowControlsOverlay && navigator.windowControlsOverlay.getTitlebarAreaRect();
   const w = r && r.width ? Math.round(innerWidth - r.x - r.width) : 0;
   return w > 40 && w < 400 ? w : 138;
@@ -44,19 +43,24 @@ function paint() {
   root.classList.toggle('tb-dialog', dialog);
   root.style.setProperty('--tb-bg', bg);
   root.style.setProperty('--wc-w', `${controlsWidth()}px`);
+  if (isMac) {
+    root.style.setProperty('--tb-h', `${STRIP_H}px`);
+    return;
+  }
   const height = !inline ? STRIP_H : topNav ? TOPNAV_H : INLINE_H;
   const o = { color: dialog ? dim(bg) : bg, symbolColor: dialog ? dim(symbol) : symbol, height };
   const key = `${o.color}${o.symbolColor}${o.height}`;
   if (key === last || !/^#[0-9a-f]{6}$/.test(bg)) return;
   last = key;
-  nat.setColors(o).catch(() => {});
+  nat.setColors?.(o)?.catch?.(() => {});
 }
 
 export function initTitlebar() {
   if (!nat) return;
   const root = document.documentElement;
   root.classList.add('tb'); // index.html ставит его до отрисовки; здесь — на случай, если тот скрипт не сработал
-  nat.onFullscreen((on) => root.classList.toggle('fs', !!on));
+  if (isMac) root.classList.add('tb-mac');
+  nat.onFullscreen?.((on) => root.classList.toggle('fs', !!on));
   // плеер, мини-плеер, диалоги и просмотр картинки появляются и меняют вид где угодно в документе
   new MutationObserver(paint).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
   new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-nav'] });
@@ -65,3 +69,4 @@ export function initTitlebar() {
   if (navigator.windowControlsOverlay) navigator.windowControlsOverlay.addEventListener('geometrychange', paint);
   paint();
 }
+

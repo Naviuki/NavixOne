@@ -1,7 +1,7 @@
 // Управление AI-провайдерами (Google Gemini по умолчанию, Claude ACP на ПК и любые кастомные провайдеры)
 // + клиентский движок для Android (работает через LocalServer /__relay без CORS и без отдельного Node-сервера).
 import { prefs } from './store.js';
-import { ANDROID } from './platform.js';
+import { MOBILE } from './platform.js';
 import { h, icon, dialog, toast, confirmDialog } from './ui.js';
 
 export const GEMINI_MODELS = [
@@ -81,7 +81,7 @@ export function saveCustomProviders(list) {
 export function getActiveProviderId() {
   const saved = prefs.get('AI_PROVIDER_ID') || 'gemini';
   if (saved === 'gemini') return 'gemini';
-  if (saved === 'claude' && !ANDROID) return 'claude';
+  if (saved === 'claude' && !MOBILE) return 'claude';
   if (getCustomProviders().some((p) => p.id === saved)) return saved;
   return 'gemini';
 }
@@ -127,7 +127,7 @@ export function listAllProviders({ claudeAvailable = false } = {}) {
       sub: `${(GEMINI_MODELS.find((x) => x.id === getGeminiModel()) || GEMINI_MODELS[0]).label} · встроенный бесплатный`,
     },
   ];
-  if (!ANDROID && claudeAvailable) {
+  if (!MOBILE && claudeAvailable) {
     list.push({
       id: 'claude',
       type: 'claude',

@@ -1,20 +1,18 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Светлый значок: буква «A» с тёмным треугольником (на белом фоне). Видимая часть адаптивной иконки (72 dp из 108) = квадрат 512 из SVG:
-     область 768×768 со сдвигом 128 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp" android:viewportWidth="768" android:viewportHeight="768">
-    <group android:translateX="204" android:translateY="204" android:scaleX="0.703" android:scaleY="0.703">
-        <path android:pathData="M108,444 L256,76 L404,444" android:strokeWidth="76"
-            android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000">
-            <aapt:attr name="android:strokeColor">
-                <gradient android:type="linear" android:startX="108" android:startY="76" android:endX="404" android:endY="444">
-                    <item android:offset="0" android:color="#FFFF7A59" />
-                    <item android:offset="0.55" android:color="#FFF04E5C" />
-                    <item android:offset="1" android:color="#FFB9387E" />
+    <group android:translateX="128" android:translateY="128">
+        <path android:fillColor="#FF26232E"
+            android:pathData="M132,98 C118,98 110,108 112,124 L118,168 C120,183 133,189 146,181 L190,154 C203,146 204,133 191,125 L147,103 C142,100 137,98 132,98 Z M380,98 C375,98 370,100 365,103 L321,125 C308,133 309,146 322,154 L366,181 C379,189 392,183 394,168 L400,124 C402,108 394,98 380,98 Z" />
+        <path android:fillType="evenOdd"
+            android:pathData="M256,138 C170,138 102,205 102,290 C102,341 126,386 164,414 C178,424 192,418 194,401 L197,377 C199,365 207,361 217,365 C229,370 242,373 256,373 C270,373 283,370 295,365 C305,361 313,365 315,377 L318,401 C320,418 334,424 348,414 C386,386 410,341 410,290 C410,205 342,138 256,138 Z M256,224 A66,66 0 1,0 256,356 A66,66 0 1,0 256,224 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="140" android:startY="140" android:endX="375" android:endY="420">
+                    <item android:offset="0" android:color="#FFFF5C75" />
+                    <item android:offset="0.5" android:color="#FFE32945" />
+                    <item android:offset="1" android:color="#FF9E1329" />
                 </gradient>
             </aapt:attr>
         </path>
-        <path android:pathData="M226,300 L226,386 L296,343 Z" android:fillColor="#FF26232E"
-            android:strokeColor="#FF26232E" android:strokeWidth="28" android:strokeLineJoin="round" />
     </group>
 </vector>
