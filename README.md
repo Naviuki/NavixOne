@@ -6,13 +6,12 @@
 
 **Неофициальный клиент [Anixart](https://anixart.tv) для Windows, Android и браузера — с улучшением картинки нейросетью и AI-помощником на Claude**
 
-[![Release](https://img.shields.io/github/v/release/arigandores/anix?style=flat-square&color=f04e5c)](https://github.com/arigandores/anix/releases/latest)
-[![Downloads](https://img.shields.io/github/downloads/arigandores/anix/total?style=flat-square&color=8b5cf6)](https://github.com/arigandores/anix/releases)
+[![Release](https://img.shields.io/github/v/release/Naviuki/anix?style=flat-square&color=f04e5c)](https://github.com/Naviuki/anix/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/Naviuki/anix/total?style=flat-square&color=8b5cf6)](https://github.com/Naviuki/anix/releases)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Android%20%7C%20Browser-0ea5e9?style=flat-square)](#скачать)
-[![License](https://img.shields.io/github/license/arigandores/anix?style=flat-square&color=22c55e)](LICENSE)
-[![Site](https://img.shields.io/badge/сайт-arigandores.github.io%2Fanix-f04e5c?style=flat-square)](https://arigandores.github.io/anix/)
+[![License](https://img.shields.io/github/license/Naviuki/anix?style=flat-square&color=22c55e)](LICENSE)
 
-[**Сайт**](https://arigandores.github.io/anix/) · [**Скачать для Windows**](https://arigandores.github.io/anix/#download) · [**Скачать для Android**](https://arigandores.github.io/anix/#download) · [Возможности](#возможности) · [Улучшение картинки](#улучшение-картинки) · [AI-помощник](#ai-помощник) · [Запуск из исходников](docs/TECHNICAL.md#запуск-из-исходников)
+[**Скачать для Windows**](https://github.com/Naviuki/anix/releases/latest) · [**Скачать для Android**](https://github.com/Naviuki/anix/releases/latest) · [Возможности](#возможности) · [Улучшение картинки](#улучшение-картинки) · [AI-помощник](#ai-помощник) · [Запуск из исходников](docs/TECHNICAL.md#запуск-из-исходников)
 
 <img src="docs/screenshots/release.jpg" alt="Страница аниме: «Продолжить · 5 серия», рядом — следующая серия и «Смотреть вместе»">
 
@@ -28,15 +27,17 @@ Anix — приложение для компьютера и телефона, �
 
 ## Скачать
 
-Обе версии бесплатные: кнопки на [сайте](https://arigandores.github.io/anix/#download) скачивают последнюю версию для вашей платформы. Файлы лежат и
-на [странице релизов](https://github.com/arigandores/anix/releases) (раздел **Assets**; релиз бывает только для одной
+Обе версии бесплатные: последняя версия для вашей платформы лежит
+на [странице релизов](https://github.com/Naviuki/anix/releases) (раздел **Assets**; релиз бывает только для одной
 платформы — тогда файл другой — в предыдущем). Обновляются сами: когда выйдет новая версия, приложение покажет, что
 в ней нового, и обновится по кнопке «Обновить». Вход и настройки сохранятся.
 
 ### Windows
 
-1. Скачайте установщик `Anix-Setup-….exe` [на сайте](https://arigandores.github.io/anix/#download).
-2. Запустите его и следуйте шагам установщика. Права администратора не нужны.
+1. Скачайте установщик `Anix-Setup-….exe` [со страницы релизов](https://github.com/Naviuki/anix/releases/latest). В том
+   же релизе есть `Anix-….msi` — то же приложение, установка для всех пользователей компьютера (Windows спросит
+   подтверждение администратора).
+2. Запустите скачанный файл и следуйте шагам установщика.
 3. Если Windows покажет синее окно «Система Windows защитила ваш компьютер» — нажмите **«Подробнее»** →
    **«Выполнить в любом случае»**. Так бывает со всеми программами без платной цифровой подписи.
 4. Откройте Anix с ярлыка на рабочем столе. Войдите в аккаунт Anixart (или смотрите без входа).
@@ -45,7 +46,7 @@ Anix — приложение для компьютера и телефона, �
 
 ### Android
 
-1. На телефоне скачайте `Anix-….apk` [на сайте](https://arigandores.github.io/anix/#download).
+1. На телефоне скачайте `Anix-….apk` [со страницы релизов](https://github.com/Naviuki/anix/releases/latest).
 2. Откройте скачанный файл. Если Android спросит, разрешить ли установку из браузера, — разрешите (один раз).
 3. Откройте **Anix** и войдите в аккаунт Anixart — те же закладки, история и отметки серий, что на компьютере.
 
@@ -206,7 +207,7 @@ Claude, если она вам нужна.
 **Раньше приложение называлось Anix Desktop?** Да. С версии 1.7, когда появилась версия для Android, оно
 называется просто Anix. Обновление ставится поверх, вход, настройки и история сохраняются.
 
-**Нашёл ошибку или есть идея.** Напишите в [Issues](https://github.com/arigandores/anix/issues).
+**Нашёл ошибку или есть идея.** Напишите в [Issues](https://github.com/Naviuki/anix/issues).
 
 ## Для разработчиков
 
@@ -215,10 +216,10 @@ Claude, если она вам нужна.
 
 ## Star History
 
-<a href="https://star-history.com/#arigandores/anix&Date">
+<a href="https://star-history.com/#Naviuki/anix&Date">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=arigandores/anix&type=Date&theme=dark">
-    <img alt="Star History" src="https://api.star-history.com/svg?repos=arigandores/anix&type=Date">
+    <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=Naviuki/anix&type=Date&theme=dark">
+    <img alt="Star History" src="https://api.star-history.com/svg?repos=Naviuki/anix&type=Date">
   </picture>
 </a>
 
