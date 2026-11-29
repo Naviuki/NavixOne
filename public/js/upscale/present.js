@@ -68,7 +68,12 @@ export function createPresenter(device, canvas) {
   const format = navigator.gpu.getPreferredCanvasFormat();
   // не 'opaque': непрозрачный слой поверх <video> Chromium считает перекрытием и перестаёт выводить кадры видео
   // (requestVideoFrameCallback срабатывает раз в секунду). Альфа в шейдере всё равно 1 — выглядит так же.
-  ctx.configure({ device, format, alphaMode: 'premultiplied' });
+  ctx.configure({
+    device,
+    format,
+    alphaMode: 'premultiplied',
+    usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.COPY_SRC,
+  });
   const module = device.createShaderModule({ code: SHADER });
   const pipe = device.createRenderPipeline({
     layout: 'auto',

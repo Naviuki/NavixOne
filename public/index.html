@@ -7,12 +7,17 @@
   <link rel="icon" href="/icon.png">
   <link rel="stylesheet" href="/css/app.css">
   <script>
-    // Тема до отрисовки, чтобы не мигало (Prefs: системная/светлая/тёмная; по умолчанию — тёмная, как store.js DEFAULT_THEME)
+    // Тема и раскладка навигации до отрисовки, чтобы не мигало (store.js / layout.js)
     (function () {
       var t = 'dark';
       try { t = localStorage.getItem('anixart.theme') || 'dark'; } catch (e) {}
       var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+      try {
+        var nav = localStorage.getItem('anixart.nav.resolved');
+        if (nav) document.documentElement.dataset.nav = nav;
+        if (localStorage.getItem('anixart.tv.resolved') === '1') document.documentElement.classList.add('tv-mode');
+      } catch (e) {}
       // своя шапка окна (electron/main.js, js/titlebar.js): место под кнопки окна — с первого кадра, без сдвига
       if (window.anixartNative && window.anixartNative.titlebar) {
         document.documentElement.classList.add('tb');
@@ -26,6 +31,7 @@
   <div id="app">
     <nav id="rail" aria-label="Навигация"></nav>
     <div id="main">
+      <nav id="topnav" aria-label="Навигация"></nav>
       <div id="viewport"></div>
       <nav id="bottomnav" aria-label="Навигация"></nav>
     </div>

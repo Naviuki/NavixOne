@@ -80,7 +80,7 @@ function calibrate(device) {
   return calibrating;
 }
 
-export function createUpscale({ video, stage, onChange = () => {}, onNotice = () => {}, onBenchPrompt = () => {} }) {
+export function createUpscale({ video, stage, onChange = () => {}, onNotice = () => {}, onBenchPrompt = () => {}, onFrameDrawn = null }) {
   const canvas = document.createElement('canvas');
   canvas.className = 'up-canvas';
   canvas.hidden = true;
@@ -357,6 +357,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       inflight++;
       device.queue.submit([enc.finish()]); if (fromFrame) drawn++;
       reveal();
+      if (fromFrame && onFrameDrawn) onFrameDrawn(canvas, video.currentTime);
       device.queue.onSubmittedWorkDone().then(() => {
         inflight--;
         if (fromFrame && solo) measure(performance.now() - t0 - lat, t0);
@@ -401,6 +402,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       presenter.draw(enc, video, { color, colorFrame, luma, split });
       device.queue.submit([enc.finish()]);
       reveal();
+      if (after && onFrameDrawn) onFrameDrawn(canvas, video.currentTime);
       if (after) device.queue.onSubmittedWorkDone().then(after);
     } catch (e) { if (!noFrame(e)) fail(e); }
   }
@@ -530,6 +532,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     get status() { return status; },
     get tier() { return tier; },
     get sharpness() { return sharpness(); },
+    get activeCanvas() { return stages.length && !canvas.hidden ? canvas : null; },
     displayHeight,
     setMode(m) {
       if (!has.upscale) return;

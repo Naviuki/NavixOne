@@ -1,17 +1,44 @@
-// Вкладка «AI»: помощник на Claude (ACP → claude-agent-acp, см. server/ai.js).
-// Порядок: вход в Anixart → вход в Claude → чат. Без аккаунта приложения помощнику не с чем работать.
-import { h, icon, iconButton, img, dialog, confirmDialog, timeAgo, skeletonSettled } from '../ui.js';
+// Вкладка «AI»: мультипровайдерный помощник (Google Gemini по умолчанию,
+// любые кастомные OpenAI-совместимые / Gemini провайдеры и Claude на ПК).
+import { h, icon, iconButton, img, dialog, confirmDialog, sheet, toast, timeAgo, skeletonSettled } from '../ui.js';
 import { auth, A } from '../api.js';
 import { registerScreen, navigate } from '../router.js';
 import { openRelease, gradeText } from './common.js';
 import { toolSpecs, runTool, describeTool, releaseCache } from '../ai-tools.js';
 import { prefs } from '../store.js';
+import { ANDROID } from '../platform.js';
 
-// Модель и effort из настроек (по умолчанию Sonnet 5.5 / medium); меняются в «Настройки → AI-помощник»
-export const AI_MODELS = [['sonnet', 'Sonnet 5.5', 'быстрая и экономная — по умолчанию'], ['opus', 'Opus 5.5', 'точнее, но медленнее и тратит больше лимитов'], ['haiku', 'Haiku 5.5', 'самая быстрая, для простых вопросов'], ['fable', 'Fable 5.1', 'самая мощная и самая затратная']];
-export const AI_EFFORTS = [['low', 'Низкая'], ['medium', 'Средняя'], ['high', 'Высокая'], ['xhigh', 'Очень высокая'], ['max', 'Максимальная']];
-const aiConfig = () => ({ model: prefs.get('AI_MODEL'), effort: prefs.get('AI_EFFORT') });
-const configLabel = () => { const m = AI_MODELS.find((x) => x[0] === prefs.get('AI_MODEL')); const e = AI_EFFORTS.find((x) => x[0] === prefs.get('AI_EFFORT')); return [state.authLabel, m && m[1], e && `глубина: ${e[1].toLowerCase()}`].filter(Boolean).join(' · '); };
+// Модели Google Gemini (по умолчанию — бесплатный встроенный провайдер)
+export const AI_GEMINI_MODELS = [
+  ['gemini-4-hydrogen', 'Gemini 4 Hydrogen', 'умная и бесплатная — по умолчанию'],
+  ['gemini-3.1-flash-lite', 'Gemini 3.1 Flash Lite', 'максимально быстрая'],
+];
+
+// Модели и effort для Claude (ПК)
+export const AI_MODELS = [
+  ['sonnet', 'Sonnet 5.5', 'быстрая и экономная — по умолчанию'],
+  ['opus', 'Opus 5.5', 'точнее, но медленнее и тратит больше лимитов'],
+  ['haiku', 'Haiku 5.5', 'самая быстрая, для простых вопросов'],
+  ['fable', 'Fable 5.1', 'самая мощная и самая затратная'],
+];
+export const AI_EFFORTS = [
+  ['low', 'Низкая'],
+  ['medium', 'Средняя'],
+  ['high', 'Высокая'],
+  ['xhigh', 'Очень высокая'],
+  ['max', 'Максимальная'],
+];
+
+// Пресеты для быстрого добавления кастомного провайдера
+export const AI_PROVIDER_PRESETS = [
+  { id: 'openrouter', name: 'OpenRouter', type: 'openai', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash', keyHint: 'sk-or-v1-…' },
+  { id: 'groq', name: 'Groq', type: 'openai', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', keyHint: 'gsk_…' },
+  { id: 'deepseek', name: 'DeepSeek', type: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', keyHint: 'sk-…' },
+  { id: 'ollama', name: 'Ollama (локально)', type: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', keyHint: 'не нужен' },
+  { id: 'lmstudio', name: 'LM Studio (локально)', type: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model', keyHint: 'не нужен' },
+  { id: 'gemini-custom', name: 'Свой Gemini API', type: 'gemini-custom', baseUrl: '', model: 'gemini-4-hydrogen', keyHint: 'AIza…' },
+  { id: 'custom-openai', name: 'Свой OpenAI API', type: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', keyHint: 'sk-…' },
+];
 
 const post = async (p, body) => {
   const r = await fetch(p, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) });
@@ -20,12 +47,310 @@ const post = async (p, body) => {
   return j;
 };
 
+// ---------- управление провайдерами ----------
+export function getCustomProviders() {
+  const raw = prefs.get('AI_CUSTOM_PROVIDERS');
+  return Array.isArray(raw) ? raw.filter((p) => p && typeof p === 'object' && p.id && p.name) : [];
+}
+export function saveCustomProviders(list) {
+  prefs.set('AI_CUSTOM_PROVIDERS', list);
+  window.dispatchEvent(new CustomEvent('ai-provider-changed'));
+}
+
+export function getProviders(status = state.serverStatus) {
+  const list = [];
+  const geminiModel = prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen';
+  const gmLabel = AI_GEMINI_MODELS.find((x) => x[0] === geminiModel)?.[1] || geminiModel;
+  list.push({
+    id: 'gemini',
+    type: 'gemini',
+    name: 'Google Gemini',
+    model: geminiModel,
+    sub: `${gmLabel} · по умолчанию`,
+    builtin: true,
+    available: status ? !!status.geminiAvailable : !ANDROID,
+  });
+  for (const cp of getCustomProviders()) {
+    list.push({
+      ...cp,
+      builtin: false,
+      available: true,
+      sub: [cp.model || 'модель не задана', cp.type === 'gemini-custom' ? 'Gemini API' : hostOf(cp.baseUrl)].filter(Boolean).join(' · '),
+    });
+  }
+  if (!ANDROID && (!status || status.claudeAvailable !== false)) {
+    const cm = AI_MODELS.find((x) => x[0] === prefs.get('AI_MODEL'))?.[1] || 'Sonnet 5.5';
+    list.push({
+      id: 'claude',
+      type: 'claude',
+      name: 'Claude',
+      model: prefs.get('AI_MODEL') || 'sonnet',
+      sub: `${cm} · подписка Claude`,
+      builtin: true,
+      available: status ? !!status.claudeAvailable : true,
+    });
+  }
+  return list;
+}
+
+function hostOf(url) {
+  try { return new URL(url).host; } catch { return ''; }
+}
+
+export function getActiveProvider(status = state.serverStatus) {
+  const all = getProviders(status);
+  const want = prefs.get('AI_PROVIDER_ID') || 'gemini';
+  const found = all.find((p) => p.id === want);
+  if (found) return found;
+  return all[0];
+}
+
+export function setActiveProvider(id) {
+  const prev = prefs.get('AI_PROVIDER_ID');
+  prefs.set('AI_PROVIDER_ID', id);
+  if (prev !== id) {
+    stopRunning();
+    state.sessionId = null;
+    state.loadedHere = false;
+    window.dispatchEvent(new CustomEvent('ai-provider-changed'));
+    notify('provider');
+  }
+}
+
+function providerPayload(p = getActiveProvider()) {
+  if (!p) return { id: 'gemini', type: 'gemini', model: prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen' };
+  if (p.type === 'gemini') return { id: 'gemini', type: 'gemini', model: prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen' };
+  if (p.type === 'claude') return { id: 'claude', type: 'claude' };
+  return {
+    id: p.id,
+    type: p.type === 'gemini-custom' ? 'gemini-custom' : 'openai',
+    name: p.name,
+    baseUrl: p.baseUrl || '',
+    apiKey: p.apiKey || '',
+    model: p.model || '',
+  };
+}
+
+const aiConfig = () => {
+  const p = getActiveProvider();
+  return {
+    provider: providerPayload(p),
+    providerId: p.id,
+    geminiModel: prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen',
+    model: prefs.get('AI_MODEL'),
+    effort: prefs.get('AI_EFFORT'),
+  };
+};
+
+const configLabel = () => {
+  const p = getActiveProvider();
+  if (p.type === 'claude') {
+    const m = AI_MODELS.find((x) => x[0] === prefs.get('AI_MODEL'));
+    const e = AI_EFFORTS.find((x) => x[0] === prefs.get('AI_EFFORT'));
+    return [state.authLabel || 'Claude', m && m[1], e && `глубина: ${e[1].toLowerCase()}`].filter(Boolean).join(' · ');
+  }
+  if (p.type === 'gemini') {
+    const gm = AI_GEMINI_MODELS.find((x) => x[0] === (prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen'));
+    return `Google Gemini · ${gm ? gm[1] : p.model}`;
+  }
+  return [p.name, p.model].filter(Boolean).join(' · ');
+};
+
+// ---------- диалог управления кастомными провайдерами ----------
+function providerEditorDialog(existing, onSaved) {
+  const isEdit = !!existing;
+  const draft = existing
+    ? { ...existing }
+    : { id: `cp-${Date.now().toString(36)}`, name: '', type: 'openai', baseUrl: 'https://openrouter.ai/api/v1', apiKey: '', model: '' };
+
+  const nameIn = h('input', { class: 'input', type: 'text', placeholder: 'Например: OpenRouter или мой Ollama', value: draft.name });
+  const typeSel = h('select', { class: 'input' },
+    h('option', { value: 'openai', selected: draft.type !== 'gemini-custom' }, 'OpenAI-совместимый API (OpenRouter, Groq, DeepSeek, Ollama, LM Studio…)'),
+    h('option', { value: 'gemini-custom', selected: draft.type === 'gemini-custom' }, 'Google Gemini API (со своим ключом / прокси)'));
+  const urlIn = h('input', { class: 'input', type: 'url', placeholder: 'https://api.openai.com/v1', value: draft.baseUrl || '' });
+  const keyIn = h('input', { class: 'input', type: 'password', placeholder: 'API-ключ (для локального Ollama можно оставить пустым)', value: draft.apiKey || '', autocomplete: 'off' });
+  const modelIn = h('input', { class: 'input', type: 'text', placeholder: 'Название модели (например: gpt-4o-mini, deepseek-chat)', value: draft.model || '' });
+  const statusEl = h('div', { class: 'muted', style: { fontSize: '12px', minHeight: '16px' } });
+  const urlWrap = h('div', { class: 'ai-prov-field' }, h('label', null, 'Адрес API (Base URL)'), urlIn);
+
+  const syncTypeUi = () => {
+    const isGem = typeSel.value === 'gemini-custom';
+    urlIn.placeholder = isGem ? 'Оставьте пустым для стандартного Gemini API или укажите прокси URL' : 'https://openrouter.ai/api/v1';
+    modelIn.placeholder = isGem ? 'gemini-4-hydrogen или gemini-3.1-flash-lite' : 'Название модели (например: deepseek-chat)';
+  };
+  typeSel.onchange = syncTypeUi;
+  syncTypeUi();
+
+  const presetsRow = !isEdit ? h('div', { class: 'ai-prov-presets' },
+    ...AI_PROVIDER_PRESETS.map((pr) => h('button', {
+      type: 'button',
+      class: 'chip',
+      onclick: () => {
+        nameIn.value = pr.name;
+        typeSel.value = pr.type;
+        urlIn.value = pr.baseUrl;
+        modelIn.value = pr.model;
+        keyIn.placeholder = pr.keyHint ? `API-ключ (${pr.keyHint})` : 'API-ключ';
+        syncTypeUi();
+      },
+    }, pr.name))) : null;
+
+  const currentPayload = () => ({
+    id: draft.id,
+    name: nameIn.value.trim(),
+    type: typeSel.value === 'gemini-custom' ? 'gemini-custom' : 'openai',
+    baseUrl: urlIn.value.trim(),
+    apiKey: keyIn.value.trim(),
+    model: modelIn.value.trim(),
+  });
+
+  const fetchModelsBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-tonal sm',
+    onclick: async () => {
+      const p = currentPayload();
+      statusEl.textContent = 'Загружаем список моделей…';
+      try {
+        const r = await post('/ai/models', { provider: p });
+        const list = r.models || [];
+        if (!list.length) { statusEl.textContent = 'Список моделей пуст — введите модель вручную.'; return; }
+        statusEl.textContent = `Найдено моделей: ${list.length}`;
+        sheet('Выберите модель', list.slice(0, 60).map((m) => ({
+          label: m,
+          checked: m === modelIn.value.trim(),
+          onClick: () => { modelIn.value = m; },
+        })));
+      } catch (e) {
+        statusEl.textContent = `Не удалось получить модели: ${e.message}`;
+      }
+    },
+  }, 'Выбрать из списка');
+
+  const testBtn = h('button', {
+    type: 'button',
+    class: 'btn btn-tonal sm',
+    onclick: async () => {
+      const p = currentPayload();
+      if (p.type === 'openai' && !p.baseUrl) { statusEl.textContent = 'Укажите Base URL'; return; }
+      if (!p.model) { statusEl.textContent = 'Укажите модель'; return; }
+      statusEl.textContent = 'Проверяем подключение…';
+      try {
+        const r = await post('/ai/test-provider', { provider: p });
+        statusEl.textContent = r.ok ? `Подключение успешно (${r.model || p.model})` : `Ошибка: ${r.error || 'нет ответа'}`;
+      } catch (e) {
+        statusEl.textContent = `Ошибка: ${e.message}`;
+      }
+    },
+  }, 'Проверить');
+
+  const form = h('div', { class: 'ai-prov-form' },
+    presetsRow ? h('div', { class: 'ai-prov-field' }, h('label', null, 'Быстрые пресеты'), presetsRow) : null,
+    h('div', { class: 'ai-prov-field' }, h('label', null, 'Название'), nameIn),
+    h('div', { class: 'ai-prov-field' }, h('label', null, 'Формат API'), typeSel),
+    urlWrap,
+    h('div', { class: 'ai-prov-field' }, h('label', null, 'API-ключ'), keyIn),
+    h('div', { class: 'ai-prov-field' },
+      h('div', { class: 'row', style: { alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' } },
+        h('label', { style: { margin: 0 } }, 'Модель'),
+        fetchModelsBtn),
+      modelIn),
+    h('div', { class: 'row', style: { alignItems: 'center', gap: '10px', marginTop: '4px' } }, testBtn, statusEl));
+
+  dialog({
+    title: isEdit ? 'Редактировать провайдера' : 'Добавить AI-провайдера',
+    content: form,
+    cls: 'wide',
+    actions: [
+      { label: 'Отмена' },
+      {
+        label: 'Сохранить',
+        primary: true,
+        onClick: () => {
+          const p = currentPayload();
+          if (!p.name) { toast('Укажите название провайдера'); return true; }
+          if (p.type === 'openai' && !p.baseUrl) { toast('Укажите адрес API (Base URL)'); return true; }
+          if (p.baseUrl && !/^https?:\/\//i.test(p.baseUrl)) { toast('URL должен начинаться с http:// или https://'); return true; }
+          if (!p.model) { toast('Укажите название модели'); return true; }
+          const list = getCustomProviders();
+          const idx = list.findIndex((x) => x.id === p.id);
+          if (idx >= 0) list[idx] = p; else list.push(p);
+          saveCustomProviders(list);
+          setActiveProvider(p.id);
+          toast(`Провайдер «${p.name}» сохранён`, { ok: true });
+          onSaved?.(p);
+          return false;
+        },
+      },
+    ],
+  });
+}
+
+export function providersDialog(onChanged) {
+  const box = h('div', { class: 'ai-prov-list' });
+  const paint = () => {
+    const activeId = getActiveProvider().id;
+    const all = getProviders();
+    box.replaceChildren(
+      h('p', { class: 'muted', style: { margin: '0 0 10px', fontSize: '13px' } },
+        'Выберите активного провайдера для AI-помощника или добавьте любой OpenAI-совместимый / Gemini API (OpenRouter, Groq, DeepSeek, Ollama, LM Studio и др.).'),
+      ...all.map((p) => {
+        const isAct = p.id === activeId;
+        return h('div', {
+          class: `ai-prov-row ${isAct ? 'active' : ''}`,
+          onclick: () => { setActiveProvider(p.id); paint(); onChanged?.(p); },
+        },
+        icon(isAct ? 'ic_check' : 'ic_ai', 'sm'),
+        h('div', { class: 'grow' },
+          h('div', { class: 'ai-prov-name' }, p.name, !p.builtin ? h('span', { class: 'ai-prov-tag' }, p.type === 'gemini-custom' ? 'Gemini' : 'OpenAI') : null),
+          h('div', { class: 'muted', style: { fontSize: '12px' } }, p.sub)),
+        !p.builtin ? h('div', { class: 'row', style: { gap: '2px' } },
+          iconButton('ic_edit_outline', 'Редактировать', (e) => { e.stopPropagation(); providerEditorDialog(p, () => { paint(); onChanged?.(); }); }, 'sm'),
+          iconButton('ic_trash_outline', 'Удалить', async (e) => {
+            e.stopPropagation();
+            if (!(await confirmDialog('Удалить провайдера', `Удалить «${p.name}»?`, 'Удалить'))) return;
+            const next = getCustomProviders().filter((x) => x.id !== p.id);
+            saveCustomProviders(next);
+            if (prefs.get('AI_PROVIDER_ID') === p.id) setActiveProvider('gemini');
+            paint();
+            onChanged?.();
+          }, 'sm')) : null);
+      }));
+  };
+  paint();
+  return dialog({
+    title: 'Провайдеры AI',
+    content: box,
+    cls: 'wide',
+    actions: [
+      { label: 'Добавить провайдера', onClick: () => { providerEditorDialog(null, () => { paint(); onChanged?.(); }); return true; } },
+      { label: 'Готово', primary: true },
+    ],
+  });
+}
+
+function quickProviderMenu(onSwitched) {
+  const activeId = getActiveProvider().id;
+  const all = getProviders();
+  sheet('Провайдер AI', [
+    ...all.map((p) => ({
+      label: p.name,
+      sub: p.sub,
+      checked: p.id === activeId,
+      onClick: () => { setActiveProvider(p.id); onSwitched?.(p); },
+    })),
+    {
+      label: 'Управление провайдерами…',
+      sub: 'Добавить OpenRouter, Groq, Ollama, свой Gemini API и др.',
+      onClick: () => providersDialog(() => onSwitched?.()),
+    },
+  ]);
+}
+
 // ---------- состояние чата и история бесед ----------
-// Беседы хранятся по аккаунту: anixart.ai.chats.<profileId> = { current, chats: [{ id, sessionId, title, updated, messages }] }.
-// sessionId — сессия агента: при возврате к беседе агент восстанавливает её контекст (session/load).
 const MAX_CHATS = 30;
 const state = {
   profileId: 0, chatId: null, sessionId: null, loadedHere: false, messages: [], running: false, authLabel: '', loadingReplay: false,
+  serverStatus: null,
   listeners: new Set(),
 };
 const notify = (what) => state.listeners.forEach((fn) => fn(what));
@@ -40,11 +365,10 @@ function readStore() {
 }
 function writeStore(s) { try { localStorage.setItem(storeKey(), JSON.stringify(s)); } catch { /* ignore */ } }
 const titleOf = (messages) => ((messages || []).find((m) => m.role === 'user')?.text || 'Новый чат').replace(/\s+/g, ' ').slice(0, 80);
-// незавершённые инструменты из прошлого запуска — как прерванные
 const sanitize = (messages) => (messages || []).map((m) => ({ ...m, blocks: m.blocks && m.blocks.map((b) => (b.kind === 'tool' && b.status !== 'completed' ? { ...b, status: 'failed' } : b)) }));
 
 function save() {
-  if (!state.messages.length) return; // пустую беседу в историю не кладём
+  if (!state.messages.length) return;
   const s = readStore();
   let c = s.chats.find((x) => x.id === state.chatId);
   if (!c) { c = { id: state.chatId, title: titleOf(state.messages) }; s.chats.unshift(c); }
@@ -153,7 +477,7 @@ async function execTool(e) {
 }
 
 function onUpdate(u) {
-  if (state.loadingReplay) return; // повтор истории при восстановлении сессии — у нас она уже есть
+  if (state.loadingReplay) return;
   let m = lastAssistant();
   if (!m) { m = { role: 'assistant', blocks: [] }; state.messages.push(m); }
   const tail = m.blocks[m.blocks.length - 1];
@@ -180,8 +504,6 @@ function onUpdate(u) {
   notify('update');
 }
 function finishTools(status = 'completed') { const m = lastAssistant(); if (m) m.blocks.forEach((b) => { if (b.kind === 'tool' && (b.status === 'pending' || b.status === 'in_progress')) b.status = status; }); }
-// «Стоп»: чат сразу снова рабочий (не ждём ответа сервера — если ход уже закончился, сигнала «готово» не будет),
-// незавершённые шаги — прерванные; агенту отправляется отмена, если он ещё отвечает.
 function cancelTurn() {
   if (state.sessionId) post('/ai/cancel', { sessionId: state.sessionId }).catch(() => {});
   if (!state.running) return;
@@ -189,8 +511,9 @@ function cancelTurn() {
 }
 function pushError(text, code) {
   const m = lastAssistant() || (state.messages.push({ role: 'assistant', blocks: [] }), lastAssistant());
-  m.blocks.push({ kind: 'error', text: /auth/i.test(String(code)) || code === -32000 ? 'Нужно заново войти в Claude.' : String(text || 'Ошибка') });
-  if (code === -32000) state.needLogin = true;
+  const isClaude = getActiveProvider().type === 'claude';
+  m.blocks.push({ kind: 'error', text: isClaude && (/auth/i.test(String(code)) || code === -32000) ? 'Нужно заново войти в Claude.' : String(text || 'Ошибка') });
+  if (isClaude && code === -32000) state.needLogin = true;
   save(); notify('error');
 }
 
@@ -211,7 +534,8 @@ function askPermission(e) {
 
 async function ensureSession() {
   const profile = auth.profile;
-  const body = { profile, tools: toolSpecs(), ...aiConfig() };
+  const history = state.messages.slice(0, -2); // без только что добавленных user + пустого assistant
+  const body = { profile, tools: toolSpecs(), history, ...aiConfig() };
   if (state.sessionId && state.loadedHere) return;
   if (state.sessionId) {
     state.loadingReplay = true;
@@ -229,7 +553,7 @@ async function send(text) {
   state.running = true; save(); notify('send');
   try {
     await ensureSession();
-    await post('/ai/prompt', { sessionId: state.sessionId, text, ...aiConfig() });
+    await post('/ai/prompt', { sessionId: state.sessionId, text, profile: auth.profile, ...aiConfig() });
   } catch (e) {
     state.running = false;
     if (e.message === 'session_lost') { state.loadedHere = false; state.sessionId = null; }
@@ -243,7 +567,6 @@ function inline(text, parent) {
   let last = 0; let m;
   while ((m = re.exec(text))) {
     if (m.index > last) parent.append(text.slice(last, m.index));
-    // содержимое жирного, курсива и подписи ссылки разбирается тоже: «**Советую [Триган](anixart://…)**»
     if (m[2]) parent.append(inline(m[2], h('b')));
     else if (m[3]) parent.append(link(m[3], m[4]));
     else if (m[5]) parent.append(h('code', null, m[5]));
@@ -299,8 +622,6 @@ function releaseCards(text) {
   return row;
 }
 
-// Сообщение помощника обновляется на месте: при каждом куске ответа перерисовывается только изменившийся
-// блок (последний абзац или статус инструмента) — без пересоздания пузыря и без анимации появления.
 function paintTool(el, b) {
   const st = b.status === 'completed' ? 'done' : b.status === 'failed' ? 'failed' : 'run';
   const label = describeTool(b.name, b.args);
@@ -351,10 +672,8 @@ function renderMessage(m, live) {
 // ---------- экраны-ступени ----------
 function gate(ic, title, text, buttons) {
   return h('div', { class: 'empty ai-gate center-gate' }, h('div', { class: 'ai-gate-ic' }, icon(ic, 'big')), h('div', { class: 'empty-title', style: { fontSize: '22px' } }, title),
-    h('div', { class: 'empty-sub', style: { maxWidth: '440px', whiteSpace: 'pre-line' } }, text), h('div', { class: 'col', style: { display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px', alignItems: 'center' } }, buttons));
+    h('div', { class: 'empty-sub', style: { maxWidth: '460px', whiteSpace: 'pre-line' } }, text), h('div', { class: 'col', style: { display: 'flex', flexDirection: 'column', gap: '10px', marginTop: '14px', alignItems: 'center' } }, buttons));
 }
-// Заглушки (вход, недоступен, проверка) — без шапки «AI-помощник»: в ней не было действий, а блок из-за неё стоял ниже,
-// чем такие же на других вкладках. Шапка — у самого чата
 
 function claudeGate(onReady, info) {
   const status = h('div', { class: 'muted', style: { fontSize: '13px', minHeight: '18px' } }, info || '');
@@ -370,11 +689,29 @@ function claudeGate(onReady, info) {
   };
   const start = (kind) => { post('/ai/login', { kind }).catch(() => {}); status.textContent = 'Откроется окно входа: завершите вход в браузере — приложение подхватит его само.'; poll(60); };
   return h('div', null, gate('ic_ai', 'Подключите Claude',
-    'Помощник работает на Claude от Anthropic.\nВойдите в свой аккаунт Claude (подписка Pro или Max) — откроется окно входа.',
+    'Выбран провайдер Claude от Anthropic.\nВойдите в аккаунт Claude или переключитесь на Google Gemini / своего провайдера.',
     [h('button', { class: 'btn btn-primary lg', onclick: () => start('claudeai') }, 'Войти в Claude'),
       h('button', { class: 'btn btn-text', onclick: () => start('console') }, 'Войти через Anthropic Console (оплата по API)'),
       h('button', { class: 'btn btn-tonal', onclick: async () => { status.textContent = 'Проверяем…'; const st = await post('/ai/status').catch(() => null); if (st?.claude?.loggedIn) onReady(); else status.textContent = 'Вход в Claude пока не выполнен.'; } }, 'Проверить'),
+      h('button', { class: 'btn btn-text', onclick: () => quickProviderMenu(onReady) }, 'Переключить провайдера AI'),
       status]));
+}
+
+function setupProviderGate(st, onReady) {
+  const custom = getCustomProviders();
+  const btns = [
+    h('button', { class: 'btn btn-primary lg', onclick: () => providerEditorDialog(null, () => onReady()) }, 'Добавить AI-провайдера'),
+  ];
+  if (custom.length) {
+    btns.push(h('button', { class: 'btn btn-tonal', onclick: () => { setActiveProvider(custom[0].id); onReady(); } }, `Использовать «${custom[0].name}»`));
+  }
+  if (st && st.claudeAvailable) {
+    btns.push(h('button', { class: 'btn btn-text', onclick: () => { setActiveProvider('claude'); onReady(); } }, 'Использовать Claude'));
+  }
+  const msg = ANDROID
+    ? 'В автономном Android-приложении подключите своего провайдера — например бесплатный ключ Google Gemini API, OpenRouter, Groq, DeepSeek или локальный сервер.'
+    : 'На сервере не задан встроенный ключ Google Gemini.\nДобавьте любого своего провайдера (OpenRouter, Groq, DeepSeek, Ollama, LM Studio или свой Gemini API) — или переключитесь на Claude.';
+  return h('div', null, gate('ic_ai', 'Настройте AI-помощника', msg, btns));
 }
 
 const SUGGESTIONS = [
@@ -385,16 +722,27 @@ const SUGGESTIONS = [
   'Что нового выходит на этой неделе из моих списков?',
 ];
 
-function chatView() {
+function chatView(onProviderSwitched) {
   const list = h('div', { class: 'ai-list' });
   const scroller = h('div', { class: 'ai-scroll' }, list);
   const input = h('textarea', { class: 'input', rows: 1, placeholder: 'Спросите, что посмотреть…' });
   const sendBtn = h('button', { class: 'icon-btn ai-send', title: 'Отправить', 'aria-label': 'Отправить' }, icon('ic_send'));
   const stopBtn = h('button', { class: 'icon-btn ai-send', title: 'Остановить', 'aria-label': 'Остановить' }, icon('ic_close'));
   const sub = h('div', { class: 'muted ai-sub' }, configLabel());
+  const provBtnLbl = h('span', { class: 'ellipsis' }, getActiveProvider().name);
+  const provBtn = h('button', {
+    class: 'ai-prov-btn',
+    title: 'Сменить провайдера AI',
+    onclick: () => quickProviderMenu(() => onProviderSwitched?.()),
+  }, icon('ic_ai', 'xs'), provBtnLbl, icon('ic_arrow_drop_down', 'xs'));
   const view = h('div', { class: 'ai-chat' },
-    h('div', { class: 'appbar' }, h('div', { class: 'grow' }, h('div', { class: 'title small' }, 'AI-помощник'), sub),
-      h('div', { class: 'actions' }, iconButton('ic_history', 'История бесед', () => historyDialog()), iconButton('ic_checklist', 'Память помощника', () => memoryDialog()), iconButton('ic_plus', 'Новый чат', () => newChat()))),
+    h('div', { class: 'appbar' },
+      h('div', { class: 'grow', style: { minWidth: 0 } }, h('div', { class: 'title small' }, 'AI-помощник'), sub),
+      h('div', { class: 'actions' },
+        provBtn,
+        iconButton('ic_history', 'История бесед', () => historyDialog()),
+        iconButton('ic_checklist', 'Память помощника', () => memoryDialog()),
+        iconButton('ic_plus', 'Новый чат', () => newChat()))),
     scroller,
     h('div', { class: 'comment-input ai-composer' }, input, sendBtn, stopBtn));
   const autosize = () => { input.style.height = 'auto'; input.style.height = `${Math.min(160, input.scrollHeight + 2)}px`; };
@@ -404,8 +752,6 @@ function chatView() {
   sendBtn.onclick = go;
   stopBtn.onclick = cancelTurn;
 
-  // Сообщения прокручиваются в своей области, поле ввода закреплено внизу.
-  // Автопрокрутка вниз — только если пользователь и так внизу (не отмотал историю вверх).
   const atBottom = () => scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   const scrollDown = () => { scroller.scrollTop = scroller.scrollHeight; };
   const els = [];
@@ -427,8 +773,9 @@ function chatView() {
   const paint = (what) => {
     sendBtn.style.display = state.running ? 'none' : ''; stopBtn.style.display = state.running ? '' : 'none';
     sub.textContent = configLabel();
+    provBtnLbl.textContent = getActiveProvider().name;
     if (what === 'reset') return full();
-    if (what === 'auth') return;
+    if (what === 'auth' || what === 'provider') return;
     const stick = atBottom() || what === 'send';
     appendNew();
     const i = state.messages.length - 1; const m = state.messages[i];
@@ -439,22 +786,17 @@ function chatView() {
     if (stick) requestAnimationFrame(scrollDown);
   };
   let raf = 0;
-  // Отрисовка идёт и когда чат не на экране (помощник открыл релиз или пользователь ушёл на другую вкладку):
-  // иначе ответ доходит до конца, а после возврата экран остаётся в состоянии «ждёт». Не рисует только закрытый чат.
   let disposed = false;
   const onState = (what) => { if (disposed) return; if (what === 'update') { cancelAnimationFrame(raf); raf = requestAnimationFrame(() => paint('update')); } else { cancelAnimationFrame(raf); paint(what); } };
   state.listeners.add(onState);
   paint('reset');
-  setTimeout(() => input.focus(), 50);
-  // Экран снимается со страницы при переходе (например, на релиз из ответа), и браузер обнуляет прокрутку
-  // внутренней области. Запоминаем позицию и восстанавливаем при возврате; если были внизу — снова в конец.
+  if (!ANDROID) setTimeout(() => input.focus(), 50);
   let saved = { top: 0, bottom: true };
   scroller.addEventListener('scroll', () => { if (scroller.isConnected && scroller.clientHeight) saved = { top: scroller.scrollTop, bottom: atBottom() }; }, { passive: true });
-  const restore = () => { if (saved.bottom) scrollDown(); else scroller.scrollTop = saved.top; };
-  view.restoreScroll = () => { restore(); requestAnimationFrame(restore); };
-  // карточки релизов и картинки догружаются и растят ленту — если пользователь внизу, держим низ
+  const restoreScrollPos = () => { if (saved.bottom) scrollDown(); else scroller.scrollTop = saved.top; };
+  view.restoreScroll = () => { restoreScrollPos(); requestAnimationFrame(restoreScrollPos); };
   new ResizeObserver(() => { if (scroller.isConnected && saved.bottom) scrollDown(); }).observe(list);
-  list.addEventListener('load', () => { if (scroller.isConnected && saved.bottom) scrollDown(); }, true); // постеры карточек
+  list.addEventListener('load', () => { if (scroller.isConnected && saved.bottom) scrollDown(); }, true);
   view.dispose = () => { disposed = true; state.listeners.delete(onState); };
   return view;
 }
@@ -463,7 +805,6 @@ registerScreen('tab:ai', (_p, ctx) => {
   const root = h('div', { class: 'ai-root' });
   let chat = null;
   let seq = 0;
-  // quiet — при возврате на вкладку: прежний экран остаётся, пока не придёт ответ /ai/status
   const show = async ({ quiet = false } = {}) => {
     const my = ++seq;
     chat?.dispose?.(); chat = null;
@@ -473,26 +814,50 @@ registerScreen('tab:ai', (_p, ctx) => {
         [h('button', { class: 'btn btn-primary lg', onclick: () => navigate('auth') }, 'Войти в Anixart')]));
       return;
     }
-    if (!quiet) root.replaceChildren(h('div', { class: 'empty load-reveal center-gate' }, h('div', { class: 'ai-typing' }, h('span'), h('span'), h('span')), h('div', { class: 'muted' }, 'Проверяем подключение к Claude…')));
+    if (!quiet) root.replaceChildren(h('div', { class: 'empty load-reveal center-gate' }, h('div', { class: 'ai-typing' }, h('span'), h('span'), h('span')), h('div', { class: 'muted' }, 'Подключаем AI-помощника…')));
     const st = await post('/ai/status').catch((e) => ({ error: e.message }));
     await skeletonSettled(root);
     if (my !== seq) return;
     if (st.error || !st.available) {
-      root.replaceChildren(gate('ic_error', 'Помощник недоступен', st.error ? `Не удалось связаться с сервером приложения: ${st.error}` : 'В этой сборке нет компонентов Claude.', [h('button', { class: 'btn btn-tonal', onclick: show }, 'Повторить')]));
+      root.replaceChildren(gate('ic_error', 'Помощник недоступен', st.error ? `Не удалось связаться с сервером приложения: ${st.error}` : 'AI-модуль недоступен в этой сборке.', [h('button', { class: 'btn btn-tonal', onclick: show }, 'Повторить')]));
       return;
     }
-    if (!st.claude?.loggedIn) { root.replaceChildren(claudeGate(show)); return; }
-    state.authLabel = st.authStatus?.label || (st.claude.subscriptionType ? `Claude ${st.claude.subscriptionType[0].toUpperCase()}${st.claude.subscriptionType.slice(1)}` : '');
+    state.serverStatus = st;
+    // Если выбран встроенный Gemini, а он не настроен, но пользователь уже добавил свой провайдер — переключаемся на него
+    let active = getActiveProvider(st);
+    if (active.type === 'gemini' && !st.geminiAvailable) {
+      const custom = getCustomProviders();
+      if (custom.length) {
+        setActiveProvider(custom[0].id);
+        active = getActiveProvider(st);
+      } else {
+        root.replaceChildren(setupProviderGate(st, show));
+        return;
+      }
+    }
+    if (active.type === 'claude') {
+      if (!st.claudeAvailable) {
+        root.replaceChildren(setupProviderGate(st, show));
+        return;
+      }
+      if (!st.claude?.loggedIn) {
+        root.replaceChildren(claudeGate(show));
+        return;
+      }
+      state.authLabel = st.authStatus?.label || (st.claude.subscriptionType ? `Claude ${st.claude.subscriptionType[0].toUpperCase()}${st.claude.subscriptionType.slice(1)}` : 'Claude');
+    }
     restore(); connect();
     chat = chatView();
     root.replaceChildren(chat);
   };
   show();
+  const onProvChange = () => { if (root.isConnected) show({ quiet: true }); };
+  window.addEventListener('ai-provider-changed', onProvChange);
   ctx.setOnShow(({ returning }) => {
     if (!returning) return;
     if (!chat) show({ quiet: true }); else if (state.needLogin) { state.needLogin = false; show(); } else chat.restoreScroll?.();
   });
-  ctx.setDispose(() => chat?.dispose?.());
+  ctx.setDispose(() => { window.removeEventListener('ai-provider-changed', onProvChange); chat?.dispose?.(); });
   return root;
 });
 

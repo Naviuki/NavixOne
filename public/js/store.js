@@ -73,7 +73,20 @@ const DEFAULTS = {
   FORCE_SHOULD_USE_MIRROR_URLS: false,
   SHOULD_USE_MIRROR_URLS: false,
   ECONOMY_MODE: false,
-  // AI-помощник: модель и глубина рассуждений (effort)
+  // Навигация и Android TV
+  NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'top'
+  TV_MODE: 'auto', // 'auto' | 'on' | 'off'
+  // Генератор кадров (framegen.js): работает отдельно или в связке с апскейлером
+  FRAMEGEN_MODE: 'off', // 'off' | 'auto' | 'x2' | '60' | 'display'
+  FRAMEGEN_LAST: 'auto', // режим, который включает горячая клавиша генератора кадров
+  FRAMEGEN_SMOOTHNESS: 'balanced', // 'balanced' | 'smooth' | 'sharp'
+  // Перемотка с шагом 5 с (5, 10, 15, 20, ...) и переназначаемые клавиши плеера (hotkeys.js)
+  PLAYER_SEEK_STEP: 10,
+  PLAYER_HOTKEYS: null,
+  // AI-помощник: провайдер (Google Gemini по умолчанию, Claude на ПК, либо любой свой), модель и глубина рассуждений
+  AI_PROVIDER_ID: 'gemini',
+  AI_GEMINI_MODEL: 'gemini-4-hydrogen',
+  AI_CUSTOM_PROVIDERS: [],
   AI_MODEL: 'sonnet',
   AI_EFFORT: 'medium',
   WEB_PLAYER_AD_BLOCK_ENABLED: true,

@@ -111,53 +111,114 @@ img { display: block; }
   border-radius: 8px; background: var(--carmine); color: #fff; font-size: 10px; line-height: 16px; text-align: center; }
 #main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
 #viewport { flex: 1; overflow-y: auto; overflow-x: hidden; scroll-behavior: auto; }
-#bottomnav { display: none; }
+#bottomnav, #topnav { display: none; }
 
-/* ---------- Шапка окна (приложение для Windows, electron/main.js, js/titlebar.js) ----------
-   Системной полосы с названием нет, кнопки окна — системные, в цветах экрана. На обычном экране они стоят в строке
-   шапки экрана (.tb-inline): у шапки справа место под них, за её пустое место окно перетаскивают. Над плеером и
-   просмотром картинки и в узком окне — полоса 32 px сверху (#titlebar): плеер и просмотр начинаются под ней (их
-   кнопки не уходят под кнопки окна), полоса — их цвета. Боковая панель идёт до верха, её логотип — тоже «за что
-   тянуть». Во весь экран кнопок окна нет — и места под них. В браузере — как раньше. */
-:root { --tb-h: 0px; }
+/* ---------- Шапка окна (приложение для Windows, electron/main.js, js/titlebar.js) ---------- */
+:root { --tb-h: 0px; --topnav-h: 0px; }
 :root.tb:not(.tb-inline) { --tb-h: 32px; }
 :root.tb.fs { --tb-h: 0px; }
-/* выше этого всплывающие меню не заходят: под кнопками окна и в области перетаскивания их не нажать (ui.js) */
-:root { --tb-safe: var(--tb-h); }
-:root.tb-inline:not(.fs) { --tb-safe: var(--appbar-h); }
-/* Справа в шапке — место под кнопки окна и разделитель перед ними. Шапка кончается у полосы прокрутки (10 px), а
-   кнопки окна — у края окна: место под полосу прокрутки держим всегда (scrollbar-gutter), иначе на коротких экранах
-   без прокрутки значки шапки вставали на 10 px ближе к кнопкам окна, чем на длинных. Разделитель — вплотную к
-   кнопкам окна, от него до значка шапки и до значка «Свернуть» — поровну (≈18 px: у кнопок поля внутри) */
-:root.tb-inline:not(.fs) #viewport { scrollbar-gutter: stable; }
-:root.tb-inline:not(.fs) #viewport .appbar { padding-right: calc(var(--wc-w, 138px) - 10px + 1px + 8px); }
-/* разделитель — только когда справа в шапке видна своя кнопка (у шапки «Назад + название» его нет: не с чем
-   разделять). Скрытые не в счёт: [hidden] и «Смотреть вместе» вне комнаты (.only-in-room — она есть почти в каждой
-   шапке backToolbar, common.js) */
-:root.tb-inline:not(.fs) #viewport .appbar:is(:has(> button:not([hidden], .only-in-room):last-child),
+:root { --tb-safe: calc(var(--tb-h) + var(--topnav-h)); }
+:root.tb-inline:not(.fs) { --tb-safe: calc(var(--appbar-h) + var(--topnav-h)); }
+:root.tb-inline[data-nav="top"]:not(.fs) { --tb-safe: var(--topnav-h, 56px); }
+:root.tb-inline:not(.fs):not([data-nav="top"]) #viewport { scrollbar-gutter: stable; }
+:root.tb-inline:not(.fs):not([data-nav="top"]) #viewport .appbar { padding-right: calc(var(--wc-w, 138px) - 10px + 1px + 8px); }
+:root.tb-inline:not(.fs):not([data-nav="top"]) #viewport .appbar:is(:has(> button:not([hidden], .only-in-room):last-child),
   :has(> .actions:last-child button:not([hidden], .only-in-room)))::after,
-:root.tb-inline.in-party:not(.fs) #viewport .appbar:has(> .actions:last-child .only-in-room:not([hidden]))::after { content: ''; position: absolute; right: calc(var(--wc-w, 138px) - 10px); top: 50%;
+:root.tb-inline.in-party:not(.fs):not([data-nav="top"]) #viewport .appbar:has(> .actions:last-child .only-in-room:not([hidden]))::after { content: ''; position: absolute; right: calc(var(--wc-w, 138px) - 10px); top: 50%;
   width: 1px; height: 24px; margin-top: -12px; background: var(--sep); pointer-events: none; }
-/* область перетаскивания Windows ловит нажатия поверх всего — под диалогом шапка окно не тянет */
-:root.tb-inline:not(.fs):not(.tb-dialog) #viewport .appbar { -webkit-app-region: drag; }
-/* тянут окно только пустое место, название и подпись; всё остальное в шапке нажимается — и не кнопки тоже
-   (аватар и имя автора в шапке коллекции открывают профиль по onclick) */
+:root.tb-inline:not(.fs):not(.tb-dialog):not([data-nav="top"]) #viewport .appbar { -webkit-app-region: drag; }
 #viewport .appbar *:not(.grow, .title, .muted, .actions) { -webkit-app-region: no-drag; }
-/* полоса прокрутки — ниже кнопок окна */
-:root.tb-inline:not(.fs) #viewport::-webkit-scrollbar-track { margin-top: var(--appbar-h); }
+:root.tb-inline:not(.fs):not([data-nav="top"]) #viewport::-webkit-scrollbar-track { margin-top: var(--appbar-h); }
 #titlebar { display: none; }
 :root.tb #titlebar { display: block; position: fixed; top: 0; left: var(--rail-w); right: 0; height: var(--tb-h); z-index: 125;
   background: var(--tb-bg, var(--bg)); -webkit-app-region: drag; }
+:root.tb:not([data-nav="side"]) #titlebar { left: 0; }
 :root.tb.tb-over #titlebar { left: 0; }
 :root.tb #main { padding-top: var(--tb-h); }
-/* область перетаскивания Windows ловит нажатия поверх всего: под плеером, просмотром и диалогом логотип — не она
-   (иначе «Назад» плеера над ним тянул окно, а не нажимался) */
 :root.tb:not(.tb-over):not(.tb-dialog) #rail .logo { -webkit-app-region: drag; }
+
+/* ---------- Стили навигации: сбоку (side), снизу (bottom), плавающий док (dock), сверху (top) ---------- */
+/* Нижняя панель (на ПК и телефоне) */
+:root[data-nav="bottom"] #rail { display: none; }
+:root[data-nav="bottom"] #bottomnav {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  background: var(--nav-bg); border-top: 1px solid var(--sep); padding: 6px 12px 8px; flex: none; z-index: 80;
+}
+:root[data-nav="bottom"] #bottomnav .nav-item { width: auto; flex: 0 1 112px; min-width: 56px; padding: 3px 4px 4px; }
+@media (max-width: 720px) {
+  :root[data-nav="bottom"] #bottomnav { justify-content: space-around; padding: 6px 4px 8px; }
+  :root[data-nav="bottom"] #bottomnav .nav-item { flex: 1; max-width: none; }
+}
+
+/* Плавающий док (на ПК и телефоне) */
+:root[data-nav="dock"] #rail { display: none; }
+:root[data-nav="dock"] #bottomnav {
+  display: flex; align-items: center; justify-content: center; gap: 4px;
+  position: fixed; left: 50%; bottom: 12px; transform: translateX(-50%); z-index: 90;
+  width: max-content; max-width: calc(100vw - 24px);
+  padding: 6px 10px; border-radius: 26px;
+  background: color-mix(in srgb, var(--nav-bg) 86%, transparent);
+  backdrop-filter: blur(18px) saturate(1.25);
+  border: 1px solid var(--sep);
+  box-shadow: 0 10px 32px rgba(0, 0, 0, .24), 0 1px 2px rgba(0, 0, 0, .12);
+}
+:root[data-theme="dark"][data-nav="dock"] #bottomnav {
+  background: color-mix(in srgb, var(--bg2) 84%, transparent);
+  border-color: rgba(255, 255, 255, .12);
+  box-shadow: 0 12px 36px rgba(0, 0, 0, .52), 0 0 0 1px rgba(255, 255, 255, .04);
+}
+:root[data-nav="dock"] #bottomnav .nav-item {
+  width: auto; min-width: 64px; padding: 3px 6px 4px; border-radius: 18px;
+}
+:root[data-nav="dock"] #bottomnav .nav-item .pill { width: 48px; height: 30px; border-radius: 15px; }
+:root[data-nav="dock"] #viewport { padding-bottom: calc(var(--bottomnav-h, 76px) + 12px); }
+:root[data-nav="dock"] .screen[data-screen="tab:ai"] .ai-composer { margin-bottom: calc(var(--bottomnav-h, 76px) + 4px); }
+@media (max-width: 520px) {
+  :root[data-nav="dock"] #bottomnav { width: calc(100vw - 20px); justify-content: space-around; padding: 6px 6px; gap: 0; }
+  :root[data-nav="dock"] #bottomnav .nav-item { flex: 1; min-width: 0; padding: 2px 2px 3px; font-size: 11px; }
+  :root[data-nav="dock"] #bottomnav .nav-item .pill { width: 42px; height: 28px; }
+}
+
+/* Компактное нижнее меню / док (настройки → Внешний вид): только иконки, без подписей */
+.compact-nav #bottomnav .nav-item > span:last-child { display: none; }
+.compact-nav #bottomnav { padding-top: 6px; padding-bottom: 6px; }
+.compact-nav[data-nav="dock"] #bottomnav .nav-item { min-width: 52px; padding: 3px 4px; }
+
+/* Верхняя панель (на ПК и телефоне) */
+:root[data-nav="top"] #rail, :root[data-nav="top"] #bottomnav { display: none; }
+:root[data-nav="top"] #topnav {
+  display: flex; align-items: center; gap: 4px; flex: none; height: 56px; padding: 0 14px;
+  background: var(--nav-bg); border-bottom: 1px solid var(--sep); z-index: 80;
+  overflow-x: auto; scrollbar-width: none;
+}
+:root[data-nav="top"] #topnav::-webkit-scrollbar { display: none; }
+:root[data-nav="top"] #topnav .logo { width: 32px; height: 32px; margin: 0 12px 0 2px; color: var(--carmine); flex: none; }
+:root[data-nav="top"] #topnav .nav-item {
+  flex-direction: row; width: auto; gap: 8px; height: 38px; padding: 0 14px; border-radius: 19px; flex: none; font-size: 13.5px;
+}
+:root[data-nav="top"] #topnav .nav-item .pill { width: 24px; height: 24px; border-radius: 0; background: none !important; }
+:root[data-nav="top"] #topnav .nav-item:hover { background: var(--block); }
+:root[data-nav="top"] #topnav .nav-item.active { background: var(--nav-ind); color: var(--nav-icon-on); font-weight: 500; }
+:root[data-nav="top"] #topnav .nav-item .dot { position: static; margin: 0 0 0 2px; }
+/* Windows: кнопки окна встроены прямо в верхнюю панель навигации */
+:root.tb-inline[data-nav="top"]:not(.fs) #topnav { padding-right: calc(var(--wc-w, 138px) + 8px); }
+:root.tb-inline[data-nav="top"]:not(.fs):not(.tb-dialog) #topnav { -webkit-app-region: drag; }
+:root.tb-inline[data-nav="top"]:not(.fs) #topnav .nav-item { -webkit-app-region: no-drag; }
+@media (max-width: 640px) {
+  :root[data-nav="top"] #topnav { height: 52px; padding: 0 6px; justify-content: space-between; gap: 2px; }
+  :root[data-nav="top"] #topnav .logo { display: none; }
+  :root[data-nav="top"] #topnav .nav-item { flex: 1; justify-content: center; padding: 0 6px; gap: 4px; height: 36px; font-size: 12px; }
+  :root[data-nav="top"] #topnav .nav-item > span:last-child { display: none; }
+}
+
+/* Боковая панель в узком окне (если не TV-режим): аккуратно переходит в нижнюю */
 @media (max-width: 720px) {
   :root.tb #titlebar { left: 0; }
-  #rail { display: none; }
-  #bottomnav { display: flex; justify-content: space-around; background: var(--nav-bg); border-top: 1px solid var(--sep); padding: 8px 0 10px; }
-  #bottomnav .nav-item { width: auto; flex: 1; }
+  :root:not([data-nav]):not(.tv-mode) #rail, :root[data-nav="side"]:not(.tv-mode) #rail { display: none; }
+  :root:not([data-nav]):not(.tv-mode) #bottomnav, :root[data-nav="side"]:not(.tv-mode) #bottomnav {
+    display: flex; justify-content: space-around; background: var(--nav-bg); border-top: 1px solid var(--sep); padding: 8px 0 10px;
+  }
+  :root:not([data-nav]):not(.tv-mode) #bottomnav .nav-item, :root[data-nav="side"]:not(.tv-mode) #bottomnav .nav-item { width: auto; flex: 1; }
 }
 .screen { min-height: 100%; }
 /* Пустые экраны, ошибки, «Войдите в аккаунт» — посередине оставшейся под шапкой высоты, а не у верха (раньше
@@ -1031,7 +1092,7 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 .party-dialog .party-foot { position: sticky; bottom: -24px; z-index: 1; margin: 4px -24px -24px; padding: 12px 24px 18px; background: var(--bg2); border-top: 1px solid var(--sep); }
 
 /* Мини-плеер (player.js, setMini): свёрнутый в угол плеер — серия идёт, каталог листается */
-.player-overlay.mini { inset: auto 20px 20px auto; width: min(400px, calc(100vw - 40px)); aspect-ratio: 16 / 9; height: auto; z-index: 110;
+.player-overlay.mini { inset: auto 20px calc(var(--bottomnav-h, 0px) + 20px) auto; width: min(400px, calc(100vw - 40px)); aspect-ratio: 16 / 9; height: auto; z-index: 110;
   border-radius: 14px; overflow: hidden; box-shadow: 0 12px 40px rgba(0,0,0,.55); animation: none; cursor: pointer; }
 .player-overlay.mini.idle { cursor: pointer; }
 .player-overlay.mini > .player-top, .player-overlay.mini > .player-controls, .player-overlay.mini > .skip-row, .player-overlay.mini .player-menu,
@@ -1043,7 +1104,6 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 .mini-bar .icon-btn { color: #fff; width: 38px; height: 38px; }
 .mini-bar .icon-btn:hover { background: rgba(255,255,255,.14); }
 .mini-bar .mini-ttl { flex: 1; min-width: 0; font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-@media (max-width: 720px) { .player-overlay.mini { bottom: 76px; } }
 /* Картинка в картинке (player.js, togglePip): серия в системном окне, плеер в приложении не виден вовсе */
 .player-overlay.pip { display: none !important; }
 .watch-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -1072,7 +1132,7 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 .party-item.sortable.link { cursor: grab; }
 
 /* Всплывающие сообщения чата комнаты (party/ui.js, chatBubble) */
-.party-bubbles { position: fixed; left: 20px; bottom: 120px; z-index: 130; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+.party-bubbles { position: fixed; left: 20px; bottom: calc(var(--bottomnav-h, 0px) + 120px); z-index: 130; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .party-bubble { display: flex; align-items: flex-start; gap: 10px; width: min(340px, calc(100vw - 40px)); padding: 10px 14px 10px 10px; border-radius: 16px;
   background: rgba(26,26,26,.95); color: #fff; text-align: left; box-shadow: 0 8px 28px rgba(0,0,0,.45); backdrop-filter: blur(14px);
   pointer-events: auto; cursor: pointer; animation: bubble-in .22s var(--ease-out); }
@@ -1084,14 +1144,12 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 .party-bubble .txt { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; }
 @keyframes bubble-in { from { opacity: 0; transform: translateX(-12px); } }
 @keyframes bubble-out { to { opacity: 0; transform: translateX(-12px); } }
-@media (max-width: 720px) { .party-bubbles { bottom: 140px; } }
 .party-view .party-suggest .ic { margin-right: 2px; }
 /* «Предложить следующее аниме»: плашка внизу, пока выбирают аниме для очереди */
-.party-pick-banner { position: fixed; left: 50%; bottom: 20px; z-index: 115; transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
+.party-pick-banner { position: fixed; left: 50%; bottom: calc(var(--bottomnav-h, 0px) + 20px); z-index: 115; transform: translateX(-50%); display: flex; align-items: center; gap: 12px;
   width: max-content; max-width: calc(100vw - 32px); padding: 8px 8px 8px 18px; border-radius: 28px; background: var(--bg2); color: var(--text);
   box-shadow: 0 8px 30px rgba(0,0,0,.35); font-size: 14px; animation: pop .18s ease-out; }
 .party-pick-banner > .ic { color: var(--accent); }
-@media (max-width: 720px) { .party-pick-banner { bottom: 76px; } }
 
 /* ---------- Путь до серии: «Продолжить», чипы озвучки / источника / плеера, выпадающие меню ---------- */
 /* Кнопка на странице аниме: «Продолжить» — просмотренная часть залита фирменным цветом (--p), справа остаток */
@@ -1369,3 +1427,134 @@ button:focus-visible, a:focus-visible, .menu-item:focus-visible, .release-card:f
 
 /* Улучшение картинки на телефоне (sharpen.js): холст ровно над видео, тот же режим кадра; касания — к плееру */
 .sharpen-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; background: #000; }
+
+/* Холст генератора кадров (framegen.js): располагается точно над видео/апскейлом */
+.fg-canvas { position: absolute; pointer-events: none; }
+
+/* Редактор горячих клавиш плеера (hotkeys.js) */
+.hk-list { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.hk-row { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 10px; background: var(--block); font-size: 14px; }
+.hk-ctrl { display: flex; align-items: center; gap: 4px; flex: none; }
+.hk-key {
+  min-width: 96px; height: 34px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--input-border); background: var(--bg2); color: var(--text);
+  font-family: 'Google Sans', 'Roboto', monospace; font-size: 13px; font-weight: 500;
+  text-align: center; white-space: nowrap;
+}
+.hk-key:hover { border-color: var(--carmine); }
+.hk-key.listening {
+  border-color: var(--carmine); background: color-mix(in srgb, var(--carmine) 16%, transparent);
+  color: var(--carmine); animation: hk-pulse 1s ease-in-out infinite;
+}
+@keyframes hk-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .65; } }
+
+/* AI провайдеры: переключатель в шапке и управление кастомными провайдерами */
+.ai-prov-btn {
+  display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 10px; margin-top: 2px;
+  border-radius: 8px; background: var(--btn2); color: var(--text); font-size: 12px; font-weight: 500; max-width: 100%;
+}
+.ai-prov-btn:hover { background: var(--block); }
+.ai-prov-btn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ai-prov-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0 14px; }
+.ai-prov-row {
+  display: flex; align-items: center; gap: 10px; padding: 10px 12px; border-radius: 12px;
+  background: var(--block); border: 1px solid transparent; cursor: pointer;
+}
+.ai-prov-row:hover { background: var(--btn2); }
+.ai-prov-row.active { border-color: var(--carmine); background: color-mix(in srgb, var(--carmine) 10%, transparent); }
+.ai-prov-row .grow { min-width: 0; }
+.ai-prov-name {
+  display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 500;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.ai-prov-tag {
+  flex: none; font-size: 11px; font-weight: 500; padding: 1px 6px; border-radius: 6px;
+  background: var(--btn2); color: var(--text2);
+}
+.ai-prov-form { display: flex; flex-direction: column; gap: 12px; margin-top: 4px; }
+.ai-prov-field { display: flex; flex-direction: column; gap: 5px; }
+.ai-prov-field label { font-size: 12px; font-weight: 500; color: var(--text2); }
+.ai-prov-presets { display: flex; flex-wrap: wrap; gap: 6px; }
+.ai-test-msg { font-size: 13px; margin-top: 6px; min-height: 18px; }
+.ai-test-msg.ok { color: var(--green); }
+.ai-test-msg.err { color: var(--red); }
+
+/* ---------- Режим Android TV (10-foot UI, пульт D-pad, tv.js) ---------- */
+html.tv-mode {
+  --rail-w: 112px;
+  --gutter: 36px;
+  --page-pad: 40px;
+  font-size: 16px;
+}
+html.tv-mode body { font-size: 16px; padding: 18px 24px; background: var(--bg); }
+html.tv-mode #app { border-radius: 16px; overflow: hidden; }
+html.tv-mode #viewport { scroll-padding: 36px 0; }
+html.tv-mode #rail { padding: 18px 0; gap: 8px; }
+html.tv-mode #rail .nav-item { width: 96px; font-size: 13px; padding: 6px 0 8px; }
+html.tv-mode #rail .nav-item .pill { width: 64px; height: 38px; border-radius: 19px; }
+html.tv-mode .icon-btn { width: 50px; height: 50px; }
+html.tv-mode .btn { height: 46px; font-size: 15px; }
+html.tv-mode .menu-item { min-height: 60px; font-size: 16px; }
+html.tv-mode .settings-in { grid-template-columns: 268px minmax(0, 760px); gap: 0 28px; }
+
+/* Оптимизация сеток и каруселей под 10-foot экран и D-pad пульт */
+html.tv-mode .grid {
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 26px 22px;
+  padding: 18px var(--gutter) 36px;
+}
+html.tv-mode .grid .release-card { width: 100%; }
+html.tv-mode .hscroll {
+  gap: 20px;
+  padding: 14px var(--gutter) 20px;
+  scroll-padding-inline: 44px;
+}
+html.tv-mode .hscroll .release-card { width: 184px; flex: 0 0 184px; }
+html.tv-mode .banners {
+  gap: 20px;
+  padding: 14px var(--gutter) 20px;
+  scroll-padding-inline: 44px;
+}
+html.tv-mode .tiles {
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 18px;
+  padding: 12px var(--gutter) 24px;
+}
+html.tv-mode .tile { min-height: 76px; font-size: 16px; }
+html.tv-mode .stat-grid { grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 14px; }
+html.tv-mode .release-row { padding: 14px var(--gutter); gap: 18px; }
+html.tv-mode .release-card .t { font-size: 15px; }
+html.tv-mode .release-card .meta { font-size: 13px; }
+html.tv-mode .p-eps-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 8px; }
+html.tv-mode .p-ep { min-height: 44px; font-size: 15px; }
+html.tv-mode .player-controls .icon-btn { width: 52px; height: 52px; }
+html.tv-mode .seek { height: 28px; }
+html.tv-mode .release-card,
+html.tv-mode .collection-card,
+html.tv-mode .tile,
+html.tv-mode .banner {
+  transition: transform .15s var(--ease-std), box-shadow .15s var(--ease-std);
+}
+
+/* Заметное кольцо фокуса для пульта Android TV */
+.tv-focus {
+  outline: 3px solid var(--carmine) !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--carmine) 26%, transparent) !important;
+  position: relative;
+  z-index: 5;
+}
+:root[data-theme="dark"] .tv-focus {
+  outline-color: #ffffff !important;
+  box-shadow: 0 0 0 6px rgba(240, 78, 92, .45) !important;
+}
+.player-overlay .tv-focus {
+  outline: 3px solid #ffffff !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 6px rgba(240, 78, 92, .55) !important;
+  background: rgba(255, 255, 255, .18) !important;
+}
+html.tv-mode .release-card.tv-focus,
+html.tv-mode .collection-card.tv-focus,
+html.tv-mode .tile.tv-focus { transform: scale(1.04); }
+

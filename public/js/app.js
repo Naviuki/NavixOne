@@ -13,6 +13,8 @@ import { initLinks } from './links.js';
 import { initPush } from './push.js';
 import { initSync } from './sync.js'; // история просмотра — общая для ПК и телефона
 import { hideBarOnScroll } from './hidebar.js';
+import { initLayout } from './layout.js';
+import { initTvNavigation } from './tv.js';
 
 const NAV = [
   { tab: 'home', title: 'home', icon: 'ic_home', iconOn: 'ic_home_filled' },
@@ -24,6 +26,7 @@ const NAV = [
 ].filter((n) => n.tab !== 'ai' || has.ai);
 
 function buildNav(container, withLogo) {
+  if (!container) return;
   container.replaceChildren();
   if (withLogo) container.append(h('div', { class: 'logo' }, icon('logo', 'logo')));
   for (const n of NAV) {
@@ -82,13 +85,13 @@ async function main() {
   }, true);
   await loadStrings();
   buildNav(document.getElementById('rail'), true);
+  buildNav(document.getElementById('topnav'), true);
   buildNav(document.getElementById('bottomnav'), false);
-  // высота нижнего меню (с отступом под системную полосу; скрыто — 0): тост и мини-плеер — над ним, не поверх
-  new ResizeObserver(([e]) => document.documentElement.style.setProperty('--bottomnav-h', `${e.target.offsetHeight}px`)).observe(document.getElementById('bottomnav'));
+  initLayout(); // применяет выбранный стиль панели (side / bottom / dock / top) и режим Android TV, измеряет высоты
+  initTvNavigation(); // пространственная навигация D-pad / пульта и поддержка клавиатуры на Android
   initRouter(document.getElementById('viewport'), onTabChange);
   window.__anixTabBack = backTab; // системная «Назад» на корне вкладки (android/web/shim.js)
   if (touch) pullToRefresh(document.getElementById('viewport')); // обновление свайпом вниз (телефон)
-  document.documentElement.classList.toggle('compact-nav', !!prefs.get('COMPACT_NAV')); // нижнее меню без подписей
   if (ANDROID) window.addEventListener('screen-shown', hideBarOnScroll(document.getElementById('viewport'))); // шапка прячется при прокрутке
   // долгое нажатие открыло меню (обработчик отменил системное) — отклик вибрацией. С перехватом и после обработки:
   // меню комментария останавливает всплытие

@@ -6,13 +6,16 @@ import { registerScreen, navigate } from '../router.js';
 import { backToolbar } from './common.js';
 import { homeTabTitles } from './home.js';
 import { exportBookmarks, importBookmarks } from './bookmarks-data.js';
-import { AI_MODELS, AI_EFFORTS } from './ai.js';
+import { AI_MODELS, AI_EFFORTS, AI_GEMINI_MODELS, getProviders, getActiveProvider, setActiveProvider, getCustomProviders, providersDialog } from './ai.js';
 import { SPEEDS, speedName } from '../player.js';
 import { trtStatus, trtInstall, benchRunDialog, benchResultsDialog, benchInfo, SHARPNESS, SHARP_LABEL } from '../upscale/index.js';
+import { FG_MODES, FG_MODE_LABEL, FG_SMOOTH, FG_SMOOTH_LABEL } from '../framegen.js';
 import { AUDIO_OPTS } from '../audio.js';
 import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
-import { has, APP_NAME, touch, ANDROID } from '../platform.js';
+import { has, APP_NAME, touch, ANDROID, allowedNavLayouts } from '../platform.js';
+import { NAV_LABELS, applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive } from '../layout.js';
+import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
 import { neuralState, runCheck, NEURAL_HINT, onNeuralChecked } from '../upscale/phone-check.js';
 
@@ -60,8 +63,39 @@ const cat = (title) => h('div', { class: 'menu-cat' }, title);
 // --- Разделы. Строки берутся при сборке раздела: strings.json грузится после импорта модулей ---
 
 function lookSection() {
+  const navSub = h('div', { class: 'sub' });
+  const paintNavSub = () => { navSub.textContent = NAV_LABELS[getNavLayout()] || getNavLayout(); };
+  paintNavSub();
+  const navDescriptions = {
+    side: 'Классическая боковая панель слева (ПК и ТВ)',
+    bottom: 'Закреплённая нижняя панель во всю ширину',
+    dock: 'Плавающий компактный док снизу с размытием',
+    top: 'Горизонтальная панель навигации сверху',
+  };
+  const navItem = h('div', {
+    class: 'menu-item',
+    onclick: () => {
+      const allowed = allowedNavLayouts(isTvModeActive());
+      const cur = getNavLayout();
+      sheet('Панель навигации', allowed.map((id) => ({
+        label: NAV_LABELS[id] || id,
+        sub: navDescriptions[id],
+        checked: id === cur,
+        onClick: () => { setNavLayout(id); paintNavSub(); },
+      })));
+    },
+  }, icon('ic_preference_appearance'), h('div', { class: 'grow' }, h('div', null, 'Панель навигации'), navSub));
+
   return [
     choice('ic_preference_night', 'Тёмная тема', [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']], theme, setTheme),
+    cat('Интерфейс и навигация'),
+    navItem,
+    toggle('ic_preference_appearance', 'Компактная нижняя панель / док', 'Только значки, без подписей — больше места для контента', 'COMPACT_NAV',
+      () => applyLayout()),
+    toggle('ic_tune', 'Режим Android TV',
+      'Активирует D-pad навигацию с пульта и оптимизирует сетки для ТВ-экрана (на Android TV включается автоматически)',
+      { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); } }),
+    cat('Отображение'),
     choice('ic_preference_appearance', 'Вид списков', [[0, 'Список'], [1, 'Сетка']], () => prefs.get('VIEW_TYPE') || 0, (v) => prefs.set('VIEW_TYPE', v)),
     // то же, что «Вкладка по умолчанию» в ic_tune на Главной (home.js)
     choice('ic_home', 'Вкладка Главной по умолчанию', homeTabTitles().map((l, i) => [i, l]),
@@ -69,12 +103,9 @@ function lookSection() {
     choice('ic_bookmarks', 'Вкладка в закладках по умолчанию', ['Коллекции', 'История', 'Избранное', 'Смотрю', 'В планах', 'Просмотрено', 'Отложено', 'Брошено'].map((l, i) => [i, l]),
       () => prefs.get('BOOKMARKS_DEFAULT_PAGE') ?? 2, (v) => prefs.set('BOOKMARKS_DEFAULT_PAGE', v)),
     choice('ic_history', 'Время просмотра в профиле', [['days', 'Дни и часы'], ['hours', 'Часы']], () => prefs.get('WATCHED_TIME_FORMAT'), (v) => prefs.set('WATCHED_TIME_FORMAT', v)),
-    // нижнее меню без подписей — ниже, больше места списку (как «Компактное нижнее меню» в Anixart)
     // значок на рабочем столе (как в Anixart — несколько на выбор); сменяется через несколько секунд
     window.anixartNative?.appIcon ? choice('ic_home', 'Значок приложения', [['default', 'Основной'], ['light', 'Светлый'], ['carmine', 'Карминовый']],
       () => window.anixartNative.appIcon.get(), (v) => { window.anixartNative.appIcon.set(v); toast('Значок на рабочем столе сменится через несколько секунд'); }) : null,
-    ANDROID ? toggle('ic_preference_appearance', 'Компактное нижнее меню', 'Только значки, без подписей', 'COMPACT_NAV',
-      (on) => document.documentElement.classList.toggle('compact-nav', on)) : null,
   ];
 }
 
@@ -103,6 +134,12 @@ function playbackSection() {
     toggle('ic_history', 'Синхронизировать историю просмотра', 'Серия, озвучка и место в серии — общие для компьютера и телефона, когда вы вошли в аккаунт',
       'SYNC_HISTORY', (on) => { if (on) syncSettingChanged(); }),
     has.externalPlayer ? ext : null,
+    cat('Управление и перемотка'),
+    choice('ic_player_forward_10', 'Шаг перемотки', SEEK_STEPS.map((s) => [s, `${s} секунд`]),
+      () => getSeekStep(), (v) => setSeekStep(v)),
+    item('ic_tune', 'Горячие клавиши плеера',
+      ANDROID ? 'Работают при подключённой клавиатуре — можно переназначить любую клавишу' : 'Перемотка, пауза, пропуск опенинга, скорость, апскейл — можно переназначить',
+      () => hotkeyEditorDialog()),
     cat('Серии и пропуски'),
     toggle('ic_player_next', t('pref_autoplay_title'), t('pref_autoplay_summary'), 'AUTO_PLAY'),
     toggle('ic_player_rewind_fast', 'Пропускать опенинг', 'Сам, после короткого отсчёта; иначе — кнопка «Пропустить»', skip('SKIP_OPENING')),
@@ -141,6 +178,13 @@ function pictureSection() {
       choice('ic_upscale', 'Улучшение картинки', [['off', 'Выключено'], ['soft', 'Чётче — контуры чище у серий до 720p, чуть больше расход батареи'], ['strong', 'Сильнее — ещё резче'],
         ['neural', 'Нейросеть — Anime4K, как «720p +» в Anixart: чище линии; больше расход батареи', neuralItem]],
         () => prefs.get('PLAYER_SHARPEN') || 'off', (v) => prefs.set('PLAYER_SHARPEN', v))] : []),
+    ...(has.framegen ? [
+      cat('Генератор кадров'),
+      choice('ic_timelapse', 'Генератор кадров', FG_MODES.map((m) => [m, FG_MODE_LABEL[m]]),
+        () => prefs.get('FRAMEGEN_MODE') || 'off', (v) => prefs.set('FRAMEGEN_MODE', v)),
+      choice('ic_tune_variant', 'Плавность интерполяции', FG_SMOOTH.map((s) => [s, FG_SMOOTH_LABEL[s]]),
+        () => prefs.get('FRAMEGEN_SMOOTHNESS') || 'balanced', (v) => prefs.set('FRAMEGEN_SMOOTHNESS', v)),
+    ] : []),
     cat('Звук'),
     // улучшение звука во встроенном плеере — то же, что «Звук» в шестерёнке плеера (audio.js)
     ...AUDIO_OPTS.map((o) => toggle(o.icon, o.label, o.sub, o.pref)),
@@ -169,9 +213,48 @@ function upscaleItems() {
 }
 
 function aiSection() {
+  const activeSub = h('div', { class: 'sub' });
+  const customSub = h('div', { class: 'sub' });
+  const paintAiSubs = () => {
+    const cur = getActiveProvider();
+    activeSub.textContent = cur ? `${cur.name}${cur.sub ? ` · ${cur.sub}` : ''}` : 'Google Gemini';
+    const n = getCustomProviders().length;
+    customSub.textContent = n ? `Добавлено провайдеров: ${n}` : 'OpenRouter, Groq, DeepSeek, Ollama, LM Studio, свой Gemini API…';
+  };
+  paintAiSubs();
+  const activeItem = h('div', {
+    class: 'menu-item',
+    onclick: () => {
+      const list = getProviders();
+      const curId = getActiveProvider().id;
+      sheet('Активный провайдер AI', [
+        ...list.map((p) => ({
+          label: p.name,
+          sub: p.sub,
+          checked: p.id === curId,
+          onClick: () => { setActiveProvider(p.id); paintAiSubs(); },
+        })),
+        { label: 'Управление провайдерами…', sub: 'Добавить или изменить свой провайдер', onClick: () => providersDialog(() => paintAiSubs()) },
+      ]);
+    },
+  }, icon('ic_ai'), h('div', { class: 'grow' }, h('div', null, 'Активный провайдер'), activeSub));
+
+  const customItem = h('div', {
+    class: 'menu-item',
+    onclick: () => providersDialog(() => paintAiSubs()),
+  }, icon('ic_plus'), h('div', { class: 'grow' }, h('div', null, 'Свои провайдеры AI'), customSub));
+
   return [
-    choice('ic_ai', 'Модель', AI_MODELS.map(([v, l, d]) => [v, `${l} — ${d}`]), () => prefs.get('AI_MODEL'), (v) => prefs.set('AI_MODEL', v)),
-    choice('ic_tune', 'Глубина рассуждений (effort)', AI_EFFORTS.map(([v, l]) => [v, v === 'medium' ? `${l} — по умолчанию` : v === 'low' ? `${l} — быстрее всего` : v === 'max' ? `${l} — медленно, расходует больше лимитов` : l]), () => prefs.get('AI_EFFORT'), (v) => prefs.set('AI_EFFORT', v)),
+    cat('Провайдер по умолчанию и свои API'),
+    activeItem,
+    choice('ic_ai', 'Модель Google Gemini', AI_GEMINI_MODELS.map(([v, l, d]) => [v, `${l} — ${d}`]),
+      () => prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen', (v) => { prefs.set('AI_GEMINI_MODEL', v); paintAiSubs(); }),
+    customItem,
+    ...(!ANDROID ? [
+      cat('Claude (подписка)'),
+      choice('ic_ai', 'Модель Claude', AI_MODELS.map(([v, l, d]) => [v, `${l} — ${d}`]), () => prefs.get('AI_MODEL'), (v) => { prefs.set('AI_MODEL', v); paintAiSubs(); }),
+      choice('ic_tune', 'Глубина рассуждений (effort)', AI_EFFORTS.map(([v, l]) => [v, v === 'medium' ? `${l} — по умолчанию` : v === 'low' ? `${l} — быстрее всего` : v === 'max' ? `${l} — медленно, расходует больше лимитов` : l]), () => prefs.get('AI_EFFORT'), (v) => prefs.set('AI_EFFORT', v)),
+    ] : []),
   ];
 }
 
@@ -227,9 +310,9 @@ function aboutSection() {
 }
 
 const SECTIONS = [
-  { id: 'look', icon: 'ic_preference_appearance', title: 'Внешний вид', render: lookSection },
+  { id: 'look', icon: 'ic_preference_appearance', title: 'Интерфейс', render: lookSection },
   { id: 'playback', icon: 'ic_play_circle', title: 'Воспроизведение', render: playbackSection },
-  has.upscale || has.sharpen ? { id: 'picture', icon: 'ic_upscale', title: 'Картинка и звук', render: pictureSection }
+  has.upscale || has.sharpen || has.framegen ? { id: 'picture', icon: 'ic_upscale', title: 'Картинка и звук', render: pictureSection }
     : { id: 'picture', icon: 'ic_audio', title: 'Звук', render: pictureSection },
   has.discord ? { id: 'discord', icon: 'ic_discord', title: 'Discord', render: () => [discordSetting()] } : null,
   has.ai ? { id: 'ai', icon: 'ic_ai', title: 'AI-помощник', render: aiSection } : null,

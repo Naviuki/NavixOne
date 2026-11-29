@@ -10,7 +10,9 @@ const ENH_LABEL = { ...SHARPEN_LABEL, neural: 'Нейросеть' }; // «Ул�
 import { createAnime4K, CHAINS } from './anime4k-gl.js';
 import { neuralOk, neuralState, NEURAL_HINT, onNeuralChecked, pickChain, lighterFrom, capFor } from './upscale/phone-check.js';
 import { playerPresence, webPresence } from './discord.js';
-import { has, ANDROID } from './platform.js';
+import { has, ANDROID, hasKeyboard, markHardwareKeyboard } from './platform.js';
+import { getSeekStep, matchPlayerAction, matchesActionCode, hotkeyHint } from './hotkeys.js';
+import { createFrameGen, FG_MODES, FG_MODE_LABEL, FG_SMOOTH, FG_SMOOTH_LABEL } from './framegen.js';
 import { party, bindPlayer, playerEpisode, partyEnded, partyWhy, roomSkip, setRoomSkip, partySkipAuto, isHost as partyIsHost, canControl, fillersText } from './party/room.js';
 import { partyPlayerButton, queueAdd, partyInfo } from './party/ui.js';
 
@@ -199,10 +201,22 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const top = h('div', { class: 'player-top p-top3' },
     h('div', { class: 'p-left' }, h('button', { class: 'icon-btn', title: 'Закрыть (Esc)', onclick: () => close() }, icon('ic_back')), h('div', { class: 'ttl' }, ttlB, ttlS)),
     pchips, topRight);
-  const rewBtn = h('button', { class: 'icon-btn', title: '−10 с (←)', onclick: () => seekBy(-10) }, icon('ic_player_rewind_10'));
-  const fwdBtn = h('button', { class: 'icon-btn', title: '+10 с (→)', onclick: () => seekBy(10) }, icon('ic_player_forward_10'));
+  const rewBtn = h('button', { class: 'icon-btn', onclick: () => seekBy(-getSeekStep()) }, icon('ic_player_rewind_10'));
+  const fwdBtn = h('button', { class: 'icon-btn', onclick: () => seekBy(getSeekStep()) }, icon('ic_player_forward_10'));
   const fsIcon = fullscreenIcon(); // уголки разворачиваются внутрь в полноэкранном режиме и обратно (lottie.js)
   const fsBtn = h('button', { class: 'icon-btn', title: 'Во весь экран (F)', onclick: () => toggleFs() }, fsIcon);
+  function paintKeyHints() {
+    const st = getSeekStep();
+    const k = (act) => { const s = hotkeyHint(act); return s ? ` (${s})` : ''; };
+    playBtn.title = `Пауза / воспроизведение${k('playPause')}`;
+    prevBtn.title = `Предыдущая серия${k('prevEpisode')}`;
+    nextBtn.title = `Следующая серия${k('nextEpisode')}`;
+    rewBtn.title = `−${st} с${k('seekBack')}`;
+    fwdBtn.title = `+${st} с${k('seekForward')}`;
+    fsBtn.title = `Во весь экран${k('fullscreen')}`;
+    skipGoBtn.title = hotkeyHint('skipOpening') || 'S';
+  }
+  paintKeyHints();
   // Телефон: окно «картинка в картинке» — само приложение (MainActivity), у WebView своего PiP нет (shim.js)
   const nativePip = window.anixartNative?.enterPip;
   // Кадр на вытянутом экране телефона (20:9): «Вписать» — целиком, с полосами по бокам; «Заполнить» — без полос,
@@ -235,7 +249,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   function setFit(i, say) {
     fit = i;
     if (ANDROID) video.style.objectFit = FITS[i][0];
-    sharpen?.redraw(); a4k?.redraw();
+    sharpen?.redraw(); a4k?.redraw(); fg?.relayout();
     prefs.set('PLAYER_FIT', FITS[i][0]);
     if (say) hint(FITS[i][1]);
   }
@@ -303,15 +317,25 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     h('div', { class: 'line' }), splitKnob, h('span', { class: 'lbl l' }, 'Оригинал'), h('span', { class: 'lbl r' }, 'Улучшено'));
   stage.append(splitEl);
   let upLogged = '';
+  let fg = null;
   const up = createUpscale({
     video, stage,
     // телефон: что выбрал апскейл и что пошло не так — в журнал (adb logcat -s AnixWeb), экрана там не видно
     onChange: () => { placeSplit(); refreshMenu(); if (window.__anixLog && up && up.status.text !== upLogged) { upLogged = up.status.text; window.__anixLog(`upscale: ${up.mode} · ${up.status.state} · ${upLogged || '—'}`); } },
     onNotice: (text) => { toast(text); window.__anixLog?.(`upscale: ${text}`); },
     onBenchPrompt: () => askBenchWhenFree(),
+    onFrameDrawn: (cv, mt) => { if (fg && fg.mode !== 'off') fg.pushFrame(cv, mt); },
   });
   const upCanvas = stage.querySelector('.up-canvas');
+  fg = createFrameGen({
+    video, stage,
+    getSource: () => up.activeCanvas || (a4k?.active?.() ? a4k.canvas : null) || (sharpen && (prefs.get('PLAYER_SHARPEN') || 'off') !== 'off' && !sharpen.canvas.hidden ? sharpen.canvas : null) || video,
+    isExternalDriven: () => !!up.activeCanvas,
+    onChange: () => { placeSplit(); refreshMenu(); },
+    onNotice: (text) => { toast(text); window.__anixLog?.(`framegen: ${text}`); },
+  });
   ov.upscale = up; // для тестов и отладки
+  ov.framegen = fg;
   ov.sharpen = sharpen; Object.defineProperty(ov, 'anime4k', { get: () => a4k }); Object.defineProperty(ov, 'anime4kChain', { get: () => a4kChain }); // для тестов
   // Улучшение звука (audio.js): три переключателя в шестерёнке, общие для всех серий. Громкость и mute — через него:
   // пока звучит обработка, <video> заглушён, а громкость задаёт Web Audio
@@ -361,6 +385,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (on) { closeMenu(); pop?.close(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
     ov.classList.toggle('mini', on);
     up.relayout(); // слой апскейла — сразу по новому размеру, без мелькания в старом месте
+    fg.relayout();
     miniTitle.textContent = `${ttlB.textContent} · ${ttlS.textContent}`;
     placeSplit(); // и «Продолжить» посреди экрана (paintCenter): в мини-плеере её нет
     if (!on) ov.focus();
@@ -467,20 +492,28 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     }), { cls: 'pop-player' });
   }
 
-  // шторка стоит над картинкой: левее — исходный кадр, правее — улучшенный
+  // шторка стоит над картинкой: левее — исходный кадр, правее — улучшенный (апскейл и/или генератор кадров)
+  const splitCanvas = () => (!fg.canvas.hidden ? fg.canvas : !upCanvas.hidden ? upCanvas : null);
   function placeSplit() {
-    const on = up.split > 0 && !upCanvas.hidden;
+    const cv = splitCanvas();
+    const sp = (up.mode !== 'off' ? up.split : 0) || (fg.mode !== 'off' ? fg.split : 0);
+    const on = sp > 0 && !!cv;
     splitEl.hidden = !on;
     paintCenter();
     if (!on) return;
-    const sr = stage.getBoundingClientRect(); const cr = upCanvas.getBoundingClientRect();
-    Object.assign(splitEl.style, { left: `${cr.left - sr.left + up.split * cr.width}px`, top: `${cr.top - sr.top}px`, height: `${cr.height}px` });
+    const sr = stage.getBoundingClientRect(); const cr = cv.getBoundingClientRect();
+    Object.assign(splitEl.style, { left: `${cr.left - sr.left + sp * cr.width}px`, top: `${cr.top - sr.top}px`, height: `${cr.height}px` });
   }
   splitEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation(); splitEl.setPointerCapture(e.pointerId); splitEl.classList.add('drag');
     const move = (ev) => {
-      const cr = upCanvas.getBoundingClientRect();
-      up.setSplit(Math.min(0.98, Math.max(0.02, (ev.clientX - cr.left) / cr.width))); placeSplit();
+      const cv = splitCanvas();
+      if (!cv) return;
+      const cr = cv.getBoundingClientRect();
+      const v = Math.min(0.98, Math.max(0.02, (ev.clientX - cr.left) / cr.width));
+      if (up.mode !== 'off') up.setSplit(v);
+      if (fg.mode !== 'off') fg.setSplit(v);
+      placeSplit();
     };
     const end = () => { splitEl.classList.remove('drag'); splitEl.removeEventListener('pointermove', move); splitEl.removeEventListener('pointerup', end); };
     splitEl.addEventListener('pointermove', move); splitEl.addEventListener('pointerup', end);
@@ -584,8 +617,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   }
   const session = navigator.mediaSession;
   const setAction = (a, f) => { try { session?.setActionHandler(a, f); } catch { /* действие не поддерживается */ } };
-  setAction('seekbackward', () => seekBy(-10));
-  setAction('seekforward', () => seekBy(10));
+  setAction('seekbackward', () => seekBy(-getSeekStep()));
+  setAction('seekforward', () => seekBy(getSeekStep()));
 
   async function load(i, res, startAt) {
     const ep = episodes[i];
@@ -766,20 +799,21 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   function menuShow(title, build, keepScroll) {
     const top = menu.scrollTop;
     menuPage(title, build());
-    menuCur = { title, build, live: build === mainRows || build === upscaleRows, key: upMenuKey() };
+    menuCur = { title, build, live: build === mainRows || build === upscaleRows || build === framegenRows, key: upMenuKey() };
     if (keepScroll) menu.scrollTop = top;
   }
   // Статус улучшения меняется на каждом замере (мс на кадр) — тогда обновляем только текст строки состояния.
   // Меню перестраиваем, лишь когда поменялось то, что в нём показано (режим, уровень, модель): иначе строки
   // пересоздаются под курсором (мигает hover) и открытая страница сбрасывается. Подписи «тяжело / не потянет»
   // считаются при открытии страницы — у границы они бы переключались от каждого замера.
-  const upMenuKey = () => { const ti = up.trtInfo(); return [up.mode, up.tier, up.status.state, up.debug.stages.join('+'), ti.supported, ti.installed, ti.enabled, ti.failed, !!trtInstalling].join('|'); };
+  const upMenuKey = () => { const ti = up.trtInfo(); return [up.mode, up.tier, up.status.state, up.debug.stages.join('+'), ti.supported, ti.installed, ti.enabled, ti.failed, !!trtInstalling, fg.mode, fg.smoothness, fg.status.state].join('|'); };
   function refreshMenu() {
     if (!menu || !menuCur || !menuCur.live) return;
     const k = upMenuKey();
     if (k !== menuCur.key) { menuShow(menuCur.title, menuCur.build, true); return; }
     const b = menu.querySelector('.pm-note b');
-    if (b && up.status.text) b.textContent = up.status.text;
+    const txt = menuCur.build === framegenRows ? fg.status.text : up.status.text;
+    if (b && txt) b.textContent = txt;
   }
   // В комнате переключатели — настройка комнаты: меняет хост, у гостей они неактивны (личная настройка в комнате не действует)
   function skipSwitch(kind, label) {
@@ -819,8 +853,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       return opt(tr, TIER_LABEL[tr], warn || sub, !!warn);
     };
     const cmp = h('input', { type: 'checkbox' });
-    cmp.checked = up.split > 0;
-    cmp.onchange = () => { up.setSplit(cmp.checked ? 0.5 : 0); placeSplit(); };
+    cmp.checked = ((up.mode !== 'off' ? up.split : 0) || (fg.mode !== 'off' ? fg.split : 0)) > 0;
+    cmp.onchange = () => { const v = cmp.checked ? 0.5 : 0; up.setSplit(v); if (fg.mode !== 'off' || !v) fg.setSplit(v); placeSplit(); };
     const st = up.status;
     // Ускорение NVIDIA (TensorRT): только на видеокартах RTX; библиотеки (93 МБ) скачиваются по кнопке
     const ti = up.trtInfo();
@@ -930,6 +964,47 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       h('div', { class: 'pm-note' }, 'Можно включить в любом сочетании. Объёмный звук заметнее всего в наушниках.'),
     ];
   }
+  function framegenRows() {
+    const subOf = {
+      off: '',
+      auto: 'Оптимальная частота (×2 до 60 к/с или частоты экрана)',
+      x2: 'Удваивает частоту исходника (24 → 48 к/с)',
+      '60': 'Достраивает плавно до 60 кадров в секунду',
+      display: 'Подстраивается под герцовку монитора (90 / 120 / 144 Гц)',
+    };
+    const opt = (m) => h('button', {
+      class: `pm-row pm-opt ${fg.mode === m ? 'on' : ''}`,
+      onclick: () => { fg.setMode(m); menuShow(menuCur.title, framegenRows, true); },
+    }, icon('ic_check', 'sm'), h('span', { class: 'grow' }, FG_MODE_LABEL[m], subOf[m] ? h('small', null, subOf[m]) : null));
+    const cmp = h('input', { type: 'checkbox' });
+    cmp.checked = ((fg.mode !== 'off' ? fg.split : 0) || (up.mode !== 'off' ? up.split : 0)) > 0;
+    cmp.onchange = () => { const v = cmp.checked ? 0.5 : 0; fg.setSplit(v); if (up.mode !== 'off' || !v) up.setSplit(v); placeSplit(); };
+    const st = fg.status;
+    return [
+      ...FG_MODES.map(opt),
+      h('div', { class: 'pm-sep' }),
+      row('ic_tune_variant', 'Плавность', FG_SMOOTH_LABEL[fg.smoothness], () => menuShow('Плавность генерации', fgSmoothRows)),
+      fg.mode !== 'off' && !ANDROID ? h('label', { class: 'pm-row' }, icon('ic_compare', 'sm'), h('span', { class: 'grow' }, 'Сравнить с оригиналом'), h('span', { class: 'switch' }, cmp, h('span'))) : null,
+      h('div', { class: `pm-note ${st.state === 'error' ? 'err' : ''}` },
+        st.text ? h('b', null, st.text) : null,
+        h('span', null, fg.mode === 'off'
+          ? 'Работает отдельно или вместе с апскейлером. На сменах сцен автоматически защищает от смазывания.'
+          : ANDROID
+            ? 'Генерация кадров работает на GPU — может увеличивать расход батареи.'
+            : `Работает ${up.mode !== 'off' ? 'совместно с апскейлером' : 'автономно'}. Клавиша ${hotkeyHint('framegen') || 'G'} — вкл/выкл, ${hotkeyHint('holdOriginal') || 'C'} — оригинал.`)),
+    ];
+  }
+  function fgSmoothRows() {
+    const sub = {
+      balanced: 'Оптимальный баланс плавности и чётких линий аниме',
+      smooth: 'Максимально плавные панорамы и движение камеры',
+      sharp: 'Жёсткая защита контуров от артефактов на быстрых сценах',
+    };
+    return FG_SMOOTH.map((sv) => h('button', {
+      class: `pm-row pm-opt ${fg.smoothness === sv ? 'on' : ''}`,
+      onclick: () => { fg.setSmoothness(sv); menuShow('Генератор кадров', framegenRows); },
+    }, icon('ic_check', 'sm'), h('span', { class: 'grow' }, FG_SMOOTH_LABEL[sv], h('small', null, sub[sv]))));
+  }
   function mainRows() {
     return [
       cur ? row('ic_quality', 'Качество', qualityName(cur.quality), () => menuPage('Качество', Object.keys(cur.res.qualities).slice().reverse().map((q) => h('button', {
@@ -951,6 +1026,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
         }),
         h('div', { class: 'pm-note' }, 'Улучшение считает видеокарта телефона — немного больше расход батареи.'),
       ])) : null,
+      has.framegen ? row('ic_timelapse', 'Генератор кадров', FG_MODE_LABEL[fg.mode] || 'Выкл', () => menuShow('Генератор кадров', framegenRows)) : null,
       row('ic_audio', 'Звук', audioName(), () => menuShow('Звук', audioRows)),
       row('ic_play_speed', 'Скорость', speedName(video.playbackRate), () => menuPage('Скорость', SPEEDS.map((s, i) => h('button', {
         class: `pm-row pm-opt ${video.playbackRate === s ? 'on' : ''}`, onclick: () => { video.playbackRate = s; prefs.set('SELECTED_PLAYER_SPEED', i); closeMenu(); },
@@ -1170,10 +1246,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     return { el, ripple, label, acc: 0, timer: null };
   };
   const seekInd = { left: makeSeekInd('left'), right: makeSeekInd('right') };
-  // Накопленная перемотка, через 800 мс — затухание 200 мс
-  function showSeek(side) {
+  // Накопленная перемотка (с шагом из настроек: 5, 10, 15, 20… с), через 800 мс — затухание 200 мс
+  function showSeek(side, step = getSeekStep()) {
     const ind = seekInd[side];
-    ind.acc += 10;
+    ind.acc += step;
     ind.label.textContent = t('format_seconds', side === 'left' ? '-' : '+', ind.acc);
     ind.el.classList.add('show');
     ind.ripple.classList.remove('pressed'); void ind.ripple.offsetWidth; ind.ripple.classList.add('pressed');
@@ -1208,10 +1284,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const r = stage.getBoundingClientRect();
     const x = (e.clientX - r.left) / r.width;
     const side = x < 0.35 ? 'left' : x > 0.65 ? 'right' : null;
-    // пока индикатор виден, каждый тап на той же стороне добавляет ещё 10 с
-    if (side && seekWindowOpen(side)) { seekBy(side === 'left' ? -10 : 10); showSeek(side); lastClick = 0; return; }
+    // пока индикатор виден, каждый тап на той же стороне добавляет ещё один шаг перемотки
+    const step = getSeekStep();
+    if (side && seekWindowOpen(side)) { seekBy(side === 'left' ? -step : step); showSeek(side, step); lastClick = 0; return; }
     if (now - lastClick < 300) {
-      if (side) { seekBy(side === 'left' ? -10 : 10); showSeek(side); } else toggleFs();
+      if (side) { seekBy(side === 'left' ? -step : step); showSeek(side, step); } else toggleFs();
       lastClick = 0;
     } else {
       lastClick = now;
@@ -1312,26 +1389,101 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   let lastPt = '';
   ov.addEventListener('mousemove', (e) => { const pt = `${e.clientX},${e.clientY}`; if (pt !== lastPt) { lastPt = pt; poke(); } });
 
+  // Хуки для пульта Android TV (tv.js)
+  ov.__tvSeek = (sec) => {
+    seekBy(sec);
+    showSeek(sec < 0 ? 'left' : 'right', Math.abs(sec));
+  };
+  ov.__tvTogglePlay = () => { togglePlay(); poke(); };
+  ov.__tvWake = () => poke(4000);
+  ov.__tvBack = () => {
+    if (locked) { setLock(false); return true; }
+    if (menu) { closeMenu(); return true; }
+    if (pop) { pop.close(); return true; }
+    if (!ov.classList.contains('idle') && !video.paused) { clearTimeout(idleTimer); ov.classList.add('idle'); return true; }
+    close();
+    return true;
+  };
+
+  function stepSpeed(delta) {
+    const curIdx = SPEEDS.reduce((best, s, i) => (Math.abs(s - video.playbackRate) < Math.abs(SPEEDS[best] - video.playbackRate) ? i : best), 3);
+    const nextIdx = Math.max(0, Math.min(SPEEDS.length - 1, curIdx + delta));
+    const s = SPEEDS[nextIdx];
+    video.playbackRate = s;
+    prefs.set('SELECTED_PLAYER_SPEED', nextIdx);
+    hint(`Скорость: ${speedName(s)}`);
+    refreshMenu();
+  }
+
+  function skipOpeningAction() {
+    if (skipState.kind && skipState.dismissed !== skipState.kind) {
+      doSkip(skipState.kind, true);
+      return;
+    }
+    const rew = prefs.get('PLAYER_REWIND_TIME') || 85;
+    seekBy(rew);
+    hint(`+${fmt(rew)}`);
+  }
+
+  function toggleFrameGen() {
+    if (!has.framegen) return;
+    if (fg.mode === 'off') {
+      const m = prefs.get('FRAMEGEN_LAST') || 'auto';
+      fg.setMode(m);
+      toast(`Генератор кадров: ${FG_MODE_LABEL[m] || m}`);
+    } else {
+      prefs.set('FRAMEGEN_LAST', fg.mode);
+      fg.setMode('off');
+      placeSplit();
+      toast('Генератор кадров выключен');
+    }
+    refreshMenu();
+  }
+
+  function setHoldOriginalBoth(v) {
+    if (up.mode !== 'off') up.setHoldOriginal(v);
+    if (fg.mode !== 'off') fg.setHoldOriginal(v);
+  }
+
   function onKey(e) {
     if (isMini() || inPip()) return; // свёрнутый (и ушедший в PiP) плеер клавиши у приложения не забирает
+    if (e.defaultPrevented) return;
     if (locked) { if (e.key === 'Escape') setLock(false); e.preventDefault(); return; } // «Назад» — снять блокировку
     if (e.target && /input|textarea/i.test(e.target.tagName) && e.target !== volume) return;
     if (document.querySelector('.backdrop:not(.closing)')) return; // открыт диалог (например, «Продолжить?») — клавиши его
-    const k = e.key.toLowerCase();
-    if (k === ' ' || k === 'k') { togglePlay(); e.preventDefault(); }
-    else if (k === 'arrowleft') { seekBy(-5); e.preventDefault(); }
-    else if (k === 'arrowright') { seekBy(5); e.preventDefault(); }
-    else if (k === 'arrowup') { fx.setVolume(fx.volume + 0.05); volume.value = fx.volume; e.preventDefault(); }
-    else if (k === 'arrowdown') { fx.setVolume(fx.volume - 0.05); volume.value = fx.volume; e.preventDefault(); }
-    else if (k === 'f') toggleFs();
-    else if (k === 'i') togglePip();
-    else if (k === 'm') fx.setMuted(!fx.muted);
-    else if (k === 'n') switchEpisode(1);
-    else if (k === 'p') switchEpisode(-1);
-    else if (k === 's') { if (skipState.kind && skipState.dismissed !== skipState.kind) doSkip(skipState.kind, true); }
-    else if (k === 'u' && has.upscale) toggleUpscale();
-    else if (k === 'c' && !e.repeat && up.mode !== 'off') up.setHoldOriginal(true);
-    else if (k === 'escape' && !document.fullscreenElement) close();
+    // На Android клавиши плеера включаются автоматически при подключённой физической клавиатуре (или кнопках медиа)
+    if (ANDROID && e.code && !/^Unidentified$/.test(e.code)) markHardwareKeyboard();
+    if (!hasKeyboard() && e.key !== 'Escape' && !/^Media/.test(e.key || '')) return;
+    // В режиме TV, когда панель видна и фокус на кнопке/меню, стрелки отдаём tv.js (кроме закрытия и хоткеев букв)
+    if (document.documentElement.classList.contains('tv-mode') && !ov.classList.contains('idle') && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Enter'].includes(e.key)) return;
+
+    const action = matchPlayerAction(e);
+    if (!action) return;
+    const step = getSeekStep();
+    switch (action) {
+      case 'playPause': togglePlay(); e.preventDefault(); break;
+      case 'seekBack': seekBy(-step); showSeek('left', step); e.preventDefault(); break;
+      case 'seekForward': seekBy(step); showSeek('right', step); e.preventDefault(); break;
+      case 'skipOpening': skipOpeningAction(); e.preventDefault(); break;
+      case 'nextEpisode': switchEpisode(1); e.preventDefault(); break;
+      case 'prevEpisode': switchEpisode(-1); e.preventDefault(); break;
+      case 'volUp': fx.setVolume(fx.volume + 0.05); volume.value = fx.volume; e.preventDefault(); break;
+      case 'volDown': fx.setVolume(fx.volume - 0.05); volume.value = fx.volume; e.preventDefault(); break;
+      case 'mute': fx.setMuted(!fx.muted); e.preventDefault(); break;
+      case 'fullscreen': toggleFs(); e.preventDefault(); break;
+      case 'pip': togglePip(); e.preventDefault(); break;
+      case 'speedDown': stepSpeed(-1); e.preventDefault(); break;
+      case 'speedUp': stepSpeed(1); e.preventDefault(); break;
+      case 'upscale': if (has.upscale) { toggleUpscale(); e.preventDefault(); } break;
+      case 'framegen': if (has.framegen) { toggleFrameGen(); e.preventDefault(); } break;
+      case 'holdOriginal': if (!e.repeat && (up.mode !== 'off' || fg.mode !== 'off')) { setHoldOriginalBoth(true); e.preventDefault(); } break;
+      case 'close':
+        if (menu) { closeMenu(); e.preventDefault(); }
+        else if (pop) { pop.close(); e.preventDefault(); }
+        else if (!document.fullscreenElement) { close(); e.preventDefault(); }
+        break;
+      default: return;
+    }
     poke();
   }
 
@@ -1341,8 +1493,9 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     else { prefs.set('UPSCALE_LAST', up.mode); up.setMode('off'); placeSplit(); toast('Улучшение картинки выключено'); }
     refreshMenu();
   }
-  const onKeyUp = (e) => { if (e.key.toLowerCase() === 'c') up.setHoldOriginal(false); };
-  const onBlur = () => up.setHoldOriginal(false);
+  const onKeyUp = (e) => { if (matchesActionCode(e, 'holdOriginal')) setHoldOriginalBoth(false); };
+  const onBlur = () => setHoldOriginalBoth(false);
+  const onPrefsChanged = () => { paintKeyHints(); };
 
   function close() {
     if (active === me) active = null;
@@ -1351,10 +1504,12 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     for (const a of ['nexttrack', 'previoustrack', 'seekbackward', 'seekforward']) setAction(a, null);
     if (session) session.metadata = null;
     window.removeEventListener('app-leaving', savePosition);
+    window.removeEventListener('player-prefs-changed', onPrefsChanged);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', placeSplit);
+    fg.destroy();
     up.destroy();
     sharpen?.dispose(); a4k?.dispose(); clearInterval(a4kWatch);
     fx.destroy();
@@ -1372,6 +1527,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   document.addEventListener('keydown', onKey);
   document.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
+  window.addEventListener('player-prefs-changed', onPrefsChanged);
   window.addEventListener('app-leaving', savePosition); // закрывают окно, свернули приложение (sync.js) — место сейчас
   document.body.append(ov);
   ov.focus();

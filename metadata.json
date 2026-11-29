@@ -1,0 +1,8 @@
+{
+  "name": "Anix",
+  "description": "Неофициальный клиент Anixart с кастомизацией интерфейса, апскейлером, генератором кадров, AI-помощником и режимом Android TV",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

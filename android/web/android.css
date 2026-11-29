@@ -40,15 +40,11 @@ html { -webkit-tap-highlight-color: transparent; }
 
 /* Вложенные экраны без нижнего меню (как в Anixart): комментарии, ответы, «Смотрят», рекомендации, редактор
    коллекции — больше места полю ввода и списку (data-screen — router.js) */
-.android body:is([data-screen="comments"], [data-screen="replies"], [data-screen="watching"], [data-screen="recommendations"], [data-screen="collection-editor"]) #bottomnav { display: none; }
+.android:not(.tv-mode) body:is([data-screen="comments"], [data-screen="replies"], [data-screen="watching"], [data-screen="recommendations"], [data-screen="collection-editor"]) #bottomnav { display: none; }
 
 /* Открыта клавиатура (MainActivity → shim.js __anixIme): нижнего меню нет — как в Anixart, над клавиатурой только экран
    с полем ввода; мини-плеер тоже прячется */
-.kb-open #bottomnav, .kb-open .player-overlay.mini { display: none; }
-
-/* Компактное нижнее меню (настройки → Внешний вид): только значки */
-.compact-nav #bottomnav .nav-item > span:last-child { display: none; }
-.compact-nav #bottomnav { padding-top: 6px; padding-bottom: 6px; }
+.kb-open #bottomnav, .kb-open .player-overlay.mini { display: none !important; }
 
 /* Планшет и телефон боком (шире 900 px): списки аниме, комментарии, уведомления — колонкой по центру, как в Anixart
    (520–720 dp), а не строками во всю ширину; сетка карточек — по-прежнему на всю ширину */

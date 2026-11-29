@@ -1,12 +1,13 @@
 'use strict';
-// Вкладка «AI»: чат с Claude через Agent Client Protocol (адаптер @agentclientprotocol/claude-agent-acp).
+// Вкладка «AI»: мультипровайдерный помощник (Google Gemini по умолчанию, любые кастомные
+// OpenAI-совместимые / Gemini провайдеры и Claude через Agent Client Protocol).
 //
-//  фронтенд ── /ai/* (POST) + /ai/events (SSE) ──► этот модуль ── ACP по stdio ──► claude-agent-acp ──► claude.exe
-//  claude.exe ── MCP (HTTP) ──► /mcp/<ключ> ── ретрансляция через SSE ──► фронтенд выполняет инструмент (js/ai-tools.js)
+//  фронтенд ── /ai/* (POST) + /ai/events (SSE) ──► этот модуль ──► Google Gemini (@google/genai)
+//                                                               ──► OpenAI-совместимый / свой Gemini API
+//                                                               ──► Claude (ACP → claude-agent-acp)
 //
 // Инструменты Anixart выполняются во фронтенде: там есть токен, готовые вызовы API, локальная история серий
-// и навигация. Сервер только передаёт вызовы и ответы. Встроенные инструменты Claude Code отключены, кроме
-// поиска в интернете; настройки пользователя из ~/.claude не подключаются (settingSources: []).
+// и навигация. Сервер только передаёт вызовы и ответы.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -25,22 +26,47 @@ const CLAUDE_EXE = [path.join(NM, CLAUDE_PKG), path.join(NM, '@anthropic-ai', 'c
 const WORK_DIR = path.join(os.homedir(), '.anixart-desktop', 'ai'); // пустая рабочая папка агента
 memory.init(WORK_DIR);
 
-let acp = null; // ESM-модуль SDK (динамический import из CommonJS)
+const GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
+const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
+const BLOCKED_HOSTS = new Set(['169.254.169.254', '169.254.170.2', 'metadata.google.internal', 'metadata.goog', '0.0.0.0']);
+
+let acp = null; // ESM-модуль ACP SDK
+let genaiMod = null; // ESM-модуль @google/genai
 let proc = null; let conn = null; let initResult = null; let starting = null;
 let authStatus = null; // из уведомления _auth/status_update
 const clients = new Set(); // открытые SSE-потоки
 const pendingPermissions = new Map(); // id → resolve
 const pendingTools = new Map(); // id → { resolve, timer }
-const sessions = new Map(); // sessionId → { mcpKey }
-const mcpKeys = new Map(); // ключ MCP-эндпоинта → { tools }
+const sessions = new Map(); // sessionId → { kind, mcpKey, provider, profile, tools, history, abort, ... }
+const mcpKeys = new Map(); // ключ MCP-эндпоинта → { tools, profileId }
 let serverPort = 0;
 let log = [];
 
 function emit(event) {
   const data = `data: ${JSON.stringify(event)}\n\n`;
-  for (const res of clients) res.write(data);
+  for (const res of clients) {
+    try { res.write(data); } catch { /* клиент закрылся */ }
+  }
 }
 function note(line) { log.push(`${new Date().toISOString()} ${line}`); if (log.length > 300) log = log.slice(-300); }
+
+function validateCustomBaseUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s) throw new Error('Укажите адрес API (Base URL)');
+  let u;
+  try { u = new URL(s); } catch { throw new Error('Некорректный формат URL'); }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Разрешены только http:// и https://');
+  const host = (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host || BLOCKED_HOSTS.has(host) || host.startsWith('169.254.')) {
+    throw new Error('Этот адрес запрещён по соображениям безопасности');
+  }
+  return u.toString().replace(/\/+$/, '');
+}
+
+async function loadGenAI() {
+  genaiMod = genaiMod || await import('@google/genai');
+  return genaiMod;
+}
 
 function agentEnv() {
   // Electron как Node: без него для запуска адаптера понадобился бы установленный Node.js
@@ -51,7 +77,6 @@ async function ensureAgent() {
   if (conn && proc && proc.exitCode === null) return;
   if (starting) return starting;
   starting = (async () => {
-    // /unstable — полный ACP v1, как в SDK 1.x: адаптер присылает и нестабильные обновления сессии
     acp = acp || await import('@agentclientprotocol/sdk/unstable');
     fs.mkdirSync(WORK_DIR, { recursive: true });
     proc = spawn(process.execPath, [ACP_ENTRY], { cwd: WORK_DIR, env: agentEnv(), stdio: ['pipe', 'pipe', 'pipe'], windowsHide: true });
@@ -65,8 +90,6 @@ async function ensureAgent() {
     });
     const stream = acp.ndJsonStream(Writable.toWeb(proc.stdin), Readable.toWeb(proc.stdout));
     const M = acp.methods;
-    // файловая система и терминал клиенту не нужны — агент работает только через инструменты Anixart
-    // (их обработчиков нет: агент получит Method Not Found)
     const { agent, close } = acp.client()
       .onNotification(M.client.session.update, ({ params }) => emit({ type: 'update', sessionId: params.sessionId, update: params.update }))
       .onRequest(M.client.session.requestPermission, ({ params }) => new Promise((resolve) => {
@@ -80,7 +103,6 @@ async function ensureAgent() {
       .onRequest('*', () => ({}))
       .connect(stream);
     proc.on('exit', () => close());
-    // прежние имена вызовов поверх запросов SDK
     conn = {
       initialize: (p) => agent.request(M.agent.initialize, p),
       newSession: (p) => agent.request(M.agent.session.new, p),
@@ -101,15 +123,18 @@ async function ensureAgent() {
 }
 
 // Системный промпт: роль советника + данные аккаунта (подробности агент берёт инструментами)
-function systemPrompt(profile) {
+function systemPrompt(profile, isClaude = false) {
   const who = profile && profile.login
     ? `Пользователь вошёл в Anixart как «${profile.login}» (id ${profile.id}). Его списки, историю, оценки и статистику получай инструментами.`
     : 'Пользователь не вошёл в аккаунт Anixart: личные списки, история и действия со списками недоступны, остальное — работает.';
+  const toolsNote = isClaude
+    ? 'Инструменты mcp__anixart__* — это данные и действия приложения. Факты о релизах (названия, год, серии, рейтинг, жанры) бери только из них, ничего не выдумывай. Интернет (WebSearch/WebFetch) — для новостей, анонсов, отзывов и того, чего нет в каталоге.'
+    : 'Доступные функции/инструменты — это данные и действия приложения Anixart. Факты о релизах (названия, год, серии, рейтинг, жанры, ID) бери только из инструментов, ничего не выдумывай.';
   return [
-    'Ты — встроенный помощник приложения Anix — неофициального клиента Anixart для ПК (каталог аниме с онлайн-просмотром). Отвечай по-русски, дружелюбно и по делу.',
+    'Ты — встроенный помощник приложения Anix — неофициального клиента Anixart (каталог аниме с онлайн-просмотром). Отвечай по-русски, дружелюбно и по делу.',
     'Помогаешь выбрать, что посмотреть: учитывай историю просмотров, списки («Смотрю», «В планах», «Просмотрено», «Отложено», «Брошено»), избранное и оценки пользователя, жанры, год, статус выхода, число серий.',
     who,
-    'Инструменты mcp__anixart__* — это данные и действия приложения. Факты о релизах (названия, год, серии, рейтинг, жанры) бери только из них, ничего не выдумывай. Интернет (WebSearch/WebFetch) — для новостей, анонсов, отзывов и того, чего нет в каталоге.',
+    toolsNote,
     'Когда упоминаешь релиз из каталога, давай ссылку в формате [Название](anixart://release/ID) — приложение покажет карточку с постером, по клику релиз откроется. Предлагай по 3–7 вариантов с короткой причиной, почему подходит.',
     'Действия — статус в закладках, избранное, оценка, коллекции (создать, переименовать, добавить или убрать релизы, удалить) — выполняй сразу, как только пользователь просит, без переспрашивания и без подтверждений. Сам, без просьбы, ничего не меняй. Удаляй коллекцию только по явной просьбе. После действия коротко скажи, что сделано. Открыть релиз, серии или коллекцию на экране — open_release / open_episodes / open_collection.',
     'Форматирование: короткие абзацы, списки, **жирный** для названий. Без таблиц и без заголовков крупнее ###.',
@@ -123,25 +148,364 @@ function systemPrompt(profile) {
   ].join('\n\n');
 }
 
-// Список инструментов задаёт фронтенд (там же их реализация); read-only отмечены readOnly
+// Выполнение инструмента (память на сервере или Anixart-инструмент во фронтенде)
+async function executeAppTool(profileId, name, args) {
+  if (memory.NAMES.has(name)) {
+    try {
+      const text = memory.call(profileId, name, args || {});
+      emit({ type: 'memory', profileId });
+      return { ok: true, text };
+    } catch (e) {
+      return { ok: false, text: errText(e) };
+    }
+  }
+  const r = await callTool(name, args || {});
+  if (r.error) return { ok: false, text: String(r.error) };
+  return { ok: true, text: typeof r.result === 'string' ? r.result : JSON.stringify(r.result) };
+}
+
+// Преобразование JSON Schema инструмента в безопасный вид для Gemini / OpenAI
+function sanitizeSchema(s) {
+  if (!s || typeof s !== 'object') return { type: 'object', properties: {} };
+  const out = {};
+  if (s.type) out.type = s.type;
+  if (s.description) out.description = s.description;
+  if (Array.isArray(s.enum)) out.enum = s.enum;
+  if (s.properties && typeof s.properties === 'object') {
+    out.properties = {};
+    for (const [k, v] of Object.entries(s.properties)) out.properties[k] = sanitizeSchema(v);
+  }
+  if (s.items) out.items = sanitizeSchema(s.items);
+  if (Array.isArray(s.required) && s.required.length) out.required = s.required;
+  return out;
+}
+
+function normalizeHistory(raw) {
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  for (const m of raw.slice(-30)) {
+    if (!m || (m.role !== 'user' && m.role !== 'assistant')) continue;
+    const text = m.role === 'user'
+      ? String(m.text || '')
+      : (Array.isArray(m.blocks) ? m.blocks.filter((b) => b.kind === 'text').map((b) => b.text).join('\n') : String(m.text || ''));
+    if (text.trim()) out.push({ role: m.role, text: text.trim() });
+  }
+  return out;
+}
+
+// ---- Google Gemini (@google/genai) — бесплатный провайдер по умолчанию и свой Gemini API ----
+async function runGeminiTurn(sess, userText) {
+  const { GoogleGenAI } = await loadGenAI();
+  const isDefault = sess.provider.type === 'gemini';
+  const apiKey = isDefault ? process.env.GEMINI_API_KEY : String(sess.provider.apiKey || '').trim();
+  if (!apiKey) {
+    throw new Error(isDefault
+      ? 'Google Gemini не настроен на этом сервере (отсутствует GEMINI_API_KEY). Вы можете подключить своего провайдера в меню провайдеров.'
+      : 'Не указан API-ключ для провайдера Gemini.');
+  }
+  const httpOptions = { headers: { 'User-Agent': 'aistudio-build' } };
+  if (!isDefault && sess.provider.baseUrl) {
+    httpOptions.baseUrl = validateCustomBaseUrl(sess.provider.baseUrl);
+  }
+  const ai = new GoogleGenAI({ apiKey, httpOptions });
+  const model = isDefault
+    ? (GEMINI_MODELS.includes(sess.provider.model) ? sess.provider.model : DEFAULT_GEMINI_MODEL)
+    : (String(sess.provider.model || '').trim() || DEFAULT_GEMINI_MODEL);
+
+  const allTools = [...(sess.tools || []), ...memory.TOOLS];
+  const functionDeclarations = allTools.map((t) => ({
+    name: t.name,
+    description: t.description || t.name,
+    parameters: sanitizeSchema(t.inputSchema),
+  }));
+
+  const contents = [];
+  for (const h of sess.history) {
+    contents.push({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: h.text }] });
+  }
+  contents.push({ role: 'user', parts: [{ text: userText }] });
+  sess.history.push({ role: 'user', text: userText });
+
+  const abort = new AbortController();
+  sess.abort = abort;
+  let fullReply = '';
+  const maxSteps = 10;
+
+  try {
+    for (let step = 0; step < maxSteps; step++) {
+      if (abort.signal.aborted) return;
+      const config = {
+        systemInstruction: systemPrompt(sess.profile, false),
+        tools: isDefault ? [{ googleSearch: {} }, { functionDeclarations }] : [{ functionDeclarations }],
+      };
+      if (isDefault) config.toolConfig = { includeServerSideToolInvocations: true };
+
+      let stream;
+      try {
+        stream = await ai.models.generateContentStream({ model, contents, config });
+      } catch (e) {
+        // Если сторонний/ограниченный ключ не поддерживает googleSearch + functionDeclarations вместе — повторяем только с инструментами Anixart
+        if (isDefault && /googleSearch|search|tool/i.test(errText(e))) {
+          const fallbackCfg = { systemInstruction: systemPrompt(sess.profile, false), tools: [{ functionDeclarations }] };
+          stream = await ai.models.generateContentStream({ model, contents, config: fallbackCfg });
+        } else {
+          throw e;
+        }
+      }
+
+      const modelParts = [];
+      const calls = [];
+      let stepText = '';
+
+      for await (const chunk of stream) {
+        if (abort.signal.aborted) return;
+        const cand = chunk.candidates && chunk.candidates[0];
+        const parts = (cand && cand.content && cand.content.parts) || [];
+        if (parts.length) {
+          for (const part of parts) {
+            if (part.thought) {
+              modelParts.push(part);
+            } else if (part.text) {
+              stepText += part.text;
+              fullReply += part.text;
+              modelParts.push(part.thoughtSignature ? { text: part.text, thoughtSignature: part.thoughtSignature } : { text: part.text });
+              emit({
+                type: 'update',
+                sessionId: sess.sessionId,
+                update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: part.text } },
+              });
+            } else if (part.functionCall) {
+              modelParts.push(part);
+              calls.push(part.functionCall);
+            } else if (part.thoughtSignature) {
+              modelParts.push(part);
+            }
+          }
+        } else if (chunk.text) {
+          stepText += chunk.text;
+          fullReply += chunk.text;
+          modelParts.push({ text: chunk.text });
+          emit({
+            type: 'update',
+            sessionId: sess.sessionId,
+            update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk.text } },
+          });
+        }
+      }
+
+      if (modelParts.length) contents.push({ role: 'model', parts: modelParts });
+      if (!calls.length) break;
+
+      const responseParts = [];
+      for (const fc of calls) {
+        if (abort.signal.aborted) return;
+        const callId = fc.id || crypto.randomUUID();
+        const name = fc.name;
+        const args = fc.args || {};
+        emit({
+          type: 'update',
+          sessionId: sess.sessionId,
+          update: { sessionUpdate: 'tool_call', toolCallId: callId, title: name, rawInput: args, status: 'in_progress' },
+        });
+        const res = await executeAppTool(sess.profile && sess.profile.id, name, args);
+        emit({
+          type: 'update',
+          sessionId: sess.sessionId,
+          update: { sessionUpdate: 'tool_call_update', toolCallId: callId, status: res.ok ? 'completed' : 'failed' },
+        });
+        responseParts.push({
+          functionResponse: {
+            id: fc.id,
+            name,
+            response: res.ok ? { output: res.text } : { error: res.text },
+          },
+        });
+      }
+      contents.push({ role: 'user', parts: responseParts });
+      if (stepText && !stepText.endsWith('\n')) {
+        fullReply += '\n';
+        emit({
+          type: 'update',
+          sessionId: sess.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n' } },
+        });
+      }
+    }
+    if (fullReply.trim()) sess.history.push({ role: 'assistant', text: fullReply.trim() });
+    if (sess.history.length > 40) sess.history = sess.history.slice(-40);
+    if (!abort.signal.aborted) emit({ type: 'done', sessionId: sess.sessionId, stopReason: 'end_turn' });
+  } finally {
+    if (sess.abort === abort) sess.abort = null;
+  }
+}
+
+// ---- Кастомный OpenAI-совместимый провайдер (OpenRouter, Groq, DeepSeek, Ollama, LM Studio, vLLM и др.) ----
+async function parseOpenAiStream(res, signal, onDelta) {
+  const ct = (res.headers.get('content-type') || '').toLowerCase();
+  if (!ct.includes('text/event-stream')) {
+    const j = await res.json();
+    const msg = j.choices && j.choices[0] && j.choices[0].message;
+    if (msg && msg.content) onDelta(msg.content);
+    const tcs = (msg && msg.tool_calls) || [];
+    return { content: (msg && msg.content) || '', toolCalls: tcs };
+  }
+  const reader = res.body.getReader();
+  const dec = new TextDecoder();
+  let buf = '';
+  let content = '';
+  const tcMap = new Map();
+
+  while (true) {
+    if (signal.aborted) { try { reader.cancel(); } catch { /* ignore */ } break; }
+    const { value, done } = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, { stream: true });
+    let idx;
+    while ((idx = buf.indexOf('\n')) >= 0) {
+      const line = buf.slice(0, idx).trim();
+      buf = buf.slice(idx + 1);
+      if (!line.startsWith('data:')) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === '[DONE]') continue;
+      let ev;
+      try { ev = JSON.parse(payload); } catch { continue; }
+      const delta = ev.choices && ev.choices[0] && ev.choices[0].delta;
+      if (!delta) continue;
+      if (delta.content) {
+        content += delta.content;
+        onDelta(delta.content);
+      }
+      if (Array.isArray(delta.tool_calls)) {
+        for (const tc of delta.tool_calls) {
+          const i = tc.index ?? 0;
+          let entry = tcMap.get(i);
+          if (!entry) {
+            entry = { id: tc.id || `call_${i}_${Date.now()}`, type: 'function', function: { name: '', arguments: '' } };
+            tcMap.set(i, entry);
+          }
+          if (tc.id) entry.id = tc.id;
+          if (tc.function && tc.function.name) entry.function.name += tc.function.name;
+          if (tc.function && tc.function.arguments) entry.function.arguments += tc.function.arguments;
+        }
+      }
+    }
+  }
+  const toolCalls = [...tcMap.entries()].sort((a, b) => a[0] - b[0]).map(([, v]) => v).filter((t) => t.function.name);
+  return { content, toolCalls };
+}
+
+async function runOpenAiTurn(sess, userText) {
+  const baseUrl = validateCustomBaseUrl(sess.provider.baseUrl);
+  const endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`;
+  const model = String(sess.provider.model || '').trim();
+  if (!model) throw new Error('Укажите название модели в настройках провайдера');
+
+  const headers = { 'Content-Type': 'application/json' };
+  const apiKey = String(sess.provider.apiKey || '').trim();
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  const allTools = [...(sess.tools || []), ...memory.TOOLS];
+  const oaiTools = allTools.map((t) => ({
+    type: 'function',
+    function: { name: t.name, description: t.description || t.name, parameters: sanitizeSchema(t.inputSchema) },
+  }));
+
+  const messages = [{ role: 'system', content: systemPrompt(sess.profile, false) }];
+  for (const h of sess.history) messages.push({ role: h.role, content: h.text });
+  messages.push({ role: 'user', content: userText });
+  sess.history.push({ role: 'user', text: userText });
+
+  const abort = new AbortController();
+  sess.abort = abort;
+  let fullReply = '';
+  let useTools = oaiTools.length > 0;
+  const maxSteps = 10;
+
+  try {
+    for (let step = 0; step < maxSteps; step++) {
+      if (abort.signal.aborted) return;
+      const body = { model, messages, stream: true };
+      if (useTools) body.tools = oaiTools;
+
+      let res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: abort.signal });
+      if (!res.ok && useTools && (res.status === 400 || res.status === 422)) {
+        // Некоторые модели/серверы (например часть локальных Ollama/LM Studio моделей) не поддерживают tools — повторяем без них
+        useTools = false;
+        delete body.tools;
+        res = await fetch(endpoint, { method: 'POST', headers, body: JSON.stringify(body), signal: abort.signal });
+      }
+      if (!res.ok) {
+        const txt = await res.text().catch(() => '');
+        let msg = txt;
+        try { const j = JSON.parse(txt); msg = (j.error && (j.error.message || j.error)) || j.message || txt; } catch { /* ignore */ }
+        throw new Error(`HTTP ${res.status}: ${String(msg || 'ошибка провайдера').slice(0, 300)}`);
+      }
+
+      const { content, toolCalls } = await parseOpenAiStream(res, abort.signal, (chunk) => {
+        fullReply += chunk;
+        emit({
+          type: 'update',
+          sessionId: sess.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: chunk } },
+        });
+      });
+
+      if (!toolCalls.length) break;
+
+      messages.push({ role: 'assistant', content: content || null, tool_calls: toolCalls });
+      for (const tc of toolCalls) {
+        if (abort.signal.aborted) return;
+        let args = {};
+        try { args = tc.function.arguments ? JSON.parse(tc.function.arguments) : {}; } catch { args = {}; }
+        const name = tc.function.name;
+        emit({
+          type: 'update',
+          sessionId: sess.sessionId,
+          update: { sessionUpdate: 'tool_call', toolCallId: tc.id, title: name, rawInput: args, status: 'in_progress' },
+        });
+        const r = await executeAppTool(sess.profile && sess.profile.id, name, args);
+        emit({
+          type: 'update',
+          sessionId: sess.sessionId,
+          update: { sessionUpdate: 'tool_call_update', toolCallId: tc.id, status: r.ok ? 'completed' : 'failed' },
+        });
+        messages.push({ role: 'tool', tool_call_id: tc.id, content: r.text });
+      }
+      if (content && !content.endsWith('\n')) {
+        fullReply += '\n';
+        emit({
+          type: 'update',
+          sessionId: sess.sessionId,
+          update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '\n' } },
+        });
+      }
+    }
+    if (fullReply.trim()) sess.history.push({ role: 'assistant', text: fullReply.trim() });
+    if (sess.history.length > 40) sess.history = sess.history.slice(-40);
+    if (!abort.signal.aborted) emit({ type: 'done', sessionId: sess.sessionId, stopReason: 'end_turn' });
+  } finally {
+    if (sess.abort === abort) sess.abort = null;
+  }
+}
+
+// ---- Claude ACP (существующая логика для ПК) ----
 function sessionParams({ profile, tools }) {
   const mcpKey = crypto.randomBytes(16).toString('hex');
   const all = [...(tools || []), ...memory.TOOLS];
   mcpKeys.set(mcpKey, { tools: all, profileId: profile && profile.id });
-  // все инструменты приложения — без подтверждения: просьба пользователя и есть разрешение
   const allowed = all.map((t) => `mcp__anixart__${t.name}`);
   const params = {
     cwd: WORK_DIR,
     mcpServers: [{ type: 'http', name: 'anixart', url: `http://127.0.0.1:${serverPort}/mcp/${mcpKey}`, headers: [] }],
     _meta: {
-      systemPrompt: systemPrompt(profile),
+      systemPrompt: systemPrompt(profile, true),
       claudeCode: {
         options: {
-          tools: ['WebSearch', 'WebFetch'], // из встроенных — только интернет
+          tools: ['WebSearch', 'WebFetch'],
           allowedTools: ['WebSearch', 'WebFetch', ...allowed],
           disallowedTools: ['Bash', 'Read', 'Write', 'Edit', 'Glob', 'Grep', 'NotebookEdit', 'Task', 'Agent', 'TodoWrite', 'Skill'],
-          settingSources: [], // не подтягивать ~/.claude (CLAUDE.md, хуки, MCP, разрешения пользователя)
-          allowDangerouslySkipPermissions: false, // вне списка allowedTools (на всякий случай) — спросит
+          settingSources: [],
+          allowDangerouslySkipPermissions: false,
           strictMcpConfig: true,
           pathToClaudeCodeExecutable: CLAUDE_EXE || undefined,
         },
@@ -151,15 +515,11 @@ function sessionParams({ profile, tools }) {
   return { params, mcpKey };
 }
 
-// Ручной режим: инструменты Anixart и поиск разрешены списком allowedTools, всё прочее (если агент
-// попробует) — через диалог подтверждения. Режим «auto» адаптера одобрял бы любые действия сам.
-// Модель и effort из настроек приложения (по умолчанию Sonnet 5.5 / medium) — session/set_config_option.
-// Применяются при создании/восстановлении сессии и перед запросом, если пользователь поменял их в настройках.
 const MODELS = ['sonnet', 'opus', 'haiku', 'fable'];
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 async function applyConfig(sessionId, { model, effort } = {}) {
   const sess = sessions.get(sessionId);
-  if (!sess) return;
+  if (!sess || sess.kind !== 'claude') return;
   const want = { model: MODELS.includes(model) ? model : 'sonnet', effort: EFFORTS.includes(effort) ? effort : 'medium' };
   for (const key of ['model', 'effort']) {
     if (sess[key] === want[key]) continue;
@@ -169,27 +529,128 @@ async function applyConfig(sessionId, { model, effort } = {}) {
 
 const setManualMode = (sessionId) => conn.setSessionMode({ sessionId, modeId: 'default' }).catch((e) => note(`setSessionMode: ${errText(e)}`));
 
-async function newSession(body) {
-  await ensureAgent();
-  const { params, mcpKey } = sessionParams(body);
-  const r = await conn.newSession(params);
-  sessions.set(r.sessionId, { mcpKey });
-  await setManualMode(r.sessionId);
-  await applyConfig(r.sessionId, body);
-  return { sessionId: r.sessionId };
+function resolveProvider(body) {
+  const p = body && body.provider;
+  if (p && typeof p === 'object' && p.type) return p;
+  if (body && body.providerId === 'claude') return { id: 'claude', type: 'claude' };
+  return { id: 'gemini', type: 'gemini', model: (body && body.geminiModel) || DEFAULT_GEMINI_MODEL };
 }
 
-// Продолжить беседу после перезапуска приложения (история сообщений хранится во фронтенде;
-// повтор истории, который присылает агент, фронтенд пропускает)
+async function newSession(body) {
+  const provider = resolveProvider(body);
+  if (provider.type === 'claude') {
+    await ensureAgent();
+    const { params, mcpKey } = sessionParams(body);
+    const r = await conn.newSession(params);
+    sessions.set(r.sessionId, { kind: 'claude', mcpKey, provider });
+    await setManualMode(r.sessionId);
+    await applyConfig(r.sessionId, body);
+    return { sessionId: r.sessionId };
+  }
+  const sessionId = `ai-${crypto.randomUUID()}`;
+  sessions.set(sessionId, {
+    sessionId,
+    kind: provider.type,
+    provider,
+    profile: body.profile || null,
+    tools: body.tools || [],
+    history: normalizeHistory(body.history),
+    abort: null,
+  });
+  return { sessionId };
+}
+
 async function loadSession(body) {
-  await ensureAgent();
-  if (!initResult?.agentCapabilities?.loadSession) throw new Error('load not supported');
-  const { params, mcpKey } = sessionParams(body);
-  await conn.loadSession({ ...params, sessionId: body.sessionId });
-  sessions.set(body.sessionId, { mcpKey });
-  await setManualMode(body.sessionId);
-  await applyConfig(body.sessionId, body);
-  return { sessionId: body.sessionId };
+  const provider = resolveProvider(body);
+  if (provider.type === 'claude') {
+    await ensureAgent();
+    if (!initResult?.agentCapabilities?.loadSession) throw new Error('load not supported');
+    const { params, mcpKey } = sessionParams(body);
+    await conn.loadSession({ ...params, sessionId: body.sessionId });
+    sessions.set(body.sessionId, { kind: 'claude', mcpKey, provider });
+    await setManualMode(body.sessionId);
+    await applyConfig(body.sessionId, body);
+    return { sessionId: body.sessionId };
+  }
+  const sessionId = body.sessionId || `ai-${crypto.randomUUID()}`;
+  sessions.set(sessionId, {
+    sessionId,
+    kind: provider.type,
+    provider,
+    profile: body.profile || null,
+    tools: body.tools || [],
+    history: normalizeHistory(body.history),
+    abort: null,
+  });
+  return { sessionId };
+}
+
+async function fetchModelsList(provider) {
+  if (!provider || !provider.type) throw new Error('Не указан провайдер');
+  if (provider.type === 'gemini') return { models: GEMINI_MODELS };
+  if (provider.type === 'gemini-custom') {
+    const base = provider.baseUrl ? validateCustomBaseUrl(provider.baseUrl) : 'https://generativelanguage.googleapis.com';
+    const key = String(provider.apiKey || '').trim();
+    if (!key) throw new Error('Укажите API-ключ');
+    const r = await fetch(`${base}/v1beta/models?key=${encodeURIComponent(key)}`, { signal: AbortSignal.timeout(12000) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const j = await r.json();
+    const list = (j.models || []).map((m) => String(m.name || '').replace(/^models\//, '')).filter((n) => /gemini/i.test(n));
+    return { models: list.length ? list.slice(0, 40) : GEMINI_MODELS };
+  }
+  const baseUrl = validateCustomBaseUrl(provider.baseUrl);
+  const endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl.replace(/\/chat\/completions$/i, '/models') : `${baseUrl}/models`;
+  const headers = {};
+  const apiKey = String(provider.apiKey || '').trim();
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const r = await fetch(endpoint, { headers, signal: AbortSignal.timeout(12000) });
+  if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  const j = await r.json();
+  const list = Array.isArray(j.data) ? j.data.map((m) => m.id).filter(Boolean) : Array.isArray(j.models) ? j.models.map((m) => m.name || m.id).filter(Boolean) : [];
+  return { models: list.sort().slice(0, 120) };
+}
+
+async function testProvider(provider) {
+  if (!provider || !provider.type) throw new Error('Не указан провайдер');
+  if (provider.type === 'gemini') {
+    if (!process.env.GEMINI_API_KEY) return { ok: false, error: 'GEMINI_API_KEY не задан на сервере' };
+    const { GoogleGenAI } = await loadGenAI();
+    const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY, httpOptions: { headers: { 'User-Agent': 'aistudio-build' } } });
+    const model = GEMINI_MODELS.includes(provider.model) ? provider.model : DEFAULT_GEMINI_MODEL;
+    await ai.models.generateContent({ model, contents: 'Ответь одним словом: ОК' });
+    return { ok: true, model };
+  }
+  if (provider.type === 'gemini-custom') {
+    const key = String(provider.apiKey || '').trim();
+    if (!key) throw new Error('Укажите API-ключ');
+    const { GoogleGenAI } = await loadGenAI();
+    const httpOptions = { headers: { 'User-Agent': 'aistudio-build' } };
+    if (provider.baseUrl) httpOptions.baseUrl = validateCustomBaseUrl(provider.baseUrl);
+    const ai = new GoogleGenAI({ apiKey: key, httpOptions });
+    const model = String(provider.model || '').trim() || DEFAULT_GEMINI_MODEL;
+    await ai.models.generateContent({ model, contents: 'Reply with: OK' });
+    return { ok: true, model };
+  }
+  const baseUrl = validateCustomBaseUrl(provider.baseUrl);
+  const endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`;
+  const model = String(provider.model || '').trim();
+  if (!model) throw new Error('Укажите модель');
+  const headers = { 'Content-Type': 'application/json' };
+  const apiKey = String(provider.apiKey || '').trim();
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const r = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Say OK' }], max_tokens: 8, stream: false }),
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!r.ok) {
+    const txt = await r.text().catch(() => '');
+    let msg = txt;
+    try { const j = JSON.parse(txt); msg = (j.error && (j.error.message || j.error)) || j.message || txt; } catch { /* ignore */ }
+    throw new Error(`HTTP ${r.status}: ${String(msg || 'ошибка').slice(0, 200)}`);
+  }
+  return { ok: true, model };
 }
 
 function readJson(req) {
@@ -217,6 +678,7 @@ function login(kind) {
 
 // Статус входа без запуска сессии: `claude auth status --json`
 function probeAuth() {
+  if (!fs.existsSync(ACP_ENTRY)) return Promise.resolve(null);
   fs.mkdirSync(WORK_DIR, { recursive: true });
   return new Promise((resolve) => {
     const exe = CLAUDE_EXE || 'claude';
@@ -246,8 +708,15 @@ async function handleAi(req, res, url) {
   try {
     switch (p) {
       case '/ai/status': {
-        const st = await probeAuth();
-        return json(res, 200, { available: fs.existsSync(ACP_ENTRY), claude: st, authStatus });
+        const claudeAvailable = fs.existsSync(ACP_ENTRY);
+        const st = claudeAvailable ? await probeAuth() : null;
+        return json(res, 200, {
+          available: true,
+          geminiAvailable: !!process.env.GEMINI_API_KEY,
+          claudeAvailable,
+          claude: st,
+          authStatus,
+        });
       }
       case '/ai/login': login(body.kind); return json(res, 200, { ok: true });
       case '/ai/memory': {
@@ -258,17 +727,39 @@ async function handleAi(req, res, url) {
       }
       case '/ai/session': return json(res, 200, await newSession(body));
       case '/ai/load': return json(res, 200, await loadSession(body));
+      case '/ai/test-provider': return json(res, 200, await testProvider(body.provider));
+      case '/ai/models': return json(res, 200, await fetchModelsList(body.provider));
       case '/ai/prompt': {
-        await ensureAgent();
-        if (!sessions.has(body.sessionId)) return json(res, 409, { error: 'session_lost' });
-        await applyConfig(body.sessionId, body);
-        json(res, 200, { ok: true }); // ответ приходит потоком событий
-        conn.prompt({ sessionId: body.sessionId, prompt: [{ type: 'text', text: String(body.text || '') }] })
-          .then((r) => emit({ type: 'done', sessionId: body.sessionId, stopReason: r.stopReason }))
-          .catch((e) => emit({ type: 'error', sessionId: body.sessionId, error: errText(e), code: e && e.code }));
+        const sess = sessions.get(body.sessionId);
+        if (!sess) return json(res, 409, { error: 'session_lost' });
+        if (body.provider) sess.provider = body.provider;
+        if (body.profile) sess.profile = body.profile;
+        if (sess.kind === 'claude') {
+          await ensureAgent();
+          await applyConfig(body.sessionId, body);
+          json(res, 200, { ok: true });
+          conn.prompt({ sessionId: body.sessionId, prompt: [{ type: 'text', text: String(body.text || '') }] })
+            .then((r) => emit({ type: 'done', sessionId: body.sessionId, stopReason: r.stopReason }))
+            .catch((e) => emit({ type: 'error', sessionId: body.sessionId, error: errText(e), code: e && e.code }));
+          return;
+        }
+        json(res, 200, { ok: true });
+        const runner = (sess.provider.type === 'gemini' || sess.provider.type === 'gemini-custom')
+          ? runGeminiTurn(sess, String(body.text || ''))
+          : runOpenAiTurn(sess, String(body.text || ''));
+        runner.catch((e) => {
+          if (e && e.name === 'AbortError') return;
+          note(`turn error (${sess.provider.type}): ${errText(e)}`);
+          emit({ type: 'error', sessionId: body.sessionId, error: errText(e), code: e && e.code });
+        });
         return;
       }
-      case '/ai/cancel': if (conn) await conn.cancel({ sessionId: body.sessionId }); return json(res, 200, { ok: true });
+      case '/ai/cancel': {
+        const sess = sessions.get(body.sessionId);
+        if (sess && sess.abort) { try { sess.abort.abort(); } catch { /* ignore */ } sess.abort = null; }
+        else if (conn && body.sessionId) await conn.cancel({ sessionId: body.sessionId });
+        return json(res, 200, { ok: true });
+      }
       case '/ai/permission': {
         const resolve = pendingPermissions.get(body.id);
         pendingPermissions.delete(body.id);
@@ -304,7 +795,7 @@ async function handleMcp(req, res, url) {
   const key = url.pathname.split('/')[2];
   const entry = mcpKeys.get(key);
   if (!entry) return json(res, 404, { error: 'unknown mcp endpoint' });
-  if (req.method === 'GET') { res.writeHead(405); return res.end(); } // без серверного SSE-потока
+  if (req.method === 'GET') { res.writeHead(405); return res.end(); }
   if (req.method === 'DELETE') { res.writeHead(200); return res.end(); }
   const msg = await readJson(req).catch(() => null);
   if (!msg) return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
@@ -318,19 +809,11 @@ async function handleMcp(req, res, url) {
         return reply({ tools: entry.tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema, annotations: t.readOnly ? { readOnlyHint: true } : { destructiveHint: false } })) });
       case 'tools/call': {
         const { name, arguments: args } = m.params || {};
-        if (memory.NAMES.has(name)) {
-          try {
-            const text = memory.call(entry.profileId, name, args || {});
-            emit({ type: 'memory', profileId: entry.profileId });
-            return reply({ content: [{ type: 'text', text }] });
-          } catch (e) { return reply({ content: [{ type: 'text', text: errText(e) }], isError: true }); }
-        }
-        const r = await callTool(name, args || {});
-        if (r.error) return reply({ content: [{ type: 'text', text: String(r.error) }], isError: true });
-        return reply({ content: [{ type: 'text', text: typeof r.result === 'string' ? r.result : JSON.stringify(r.result) }] });
+        const r = await executeAppTool(entry.profileId, name, args || {});
+        return reply({ content: [{ type: 'text', text: r.text }], ...(r.ok ? {} : { isError: true }) });
       }
       default:
-        if (m.id === undefined) return null; // уведомление
+        if (m.id === undefined) return null;
         return { jsonrpc: '2.0', id: m.id, error: { code: -32601, message: `Method not found: ${m.method}` } };
     }
   };
@@ -340,7 +823,10 @@ async function handleMcp(req, res, url) {
 }
 
 function setPort(port) { serverPort = port; }
-function shutdown() { try { if (proc) proc.kill(); } catch { /* ignore */ } }
+function shutdown() {
+  for (const s of sessions.values()) if (s.abort) { try { s.abort.abort(); } catch { /* ignore */ } }
+  try { if (proc) proc.kill(); } catch { /* ignore */ }
+}
 
 module.exports = { handleAi, handleMcp, setPort, shutdown };
 process.on('exit', shutdown);

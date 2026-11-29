@@ -7,6 +7,7 @@ import android.app.Activity
 import android.app.PendingIntent
 import android.app.PictureInPictureParams
 import android.app.RemoteAction
+import android.app.UiModeManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -29,6 +30,7 @@ import android.provider.Settings
 import android.speech.RecognizerIntent
 import android.util.Rational
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
@@ -258,7 +260,41 @@ class MainActivity : Activity() {
         window.insetsController?.setSystemBarsAppearance(if (darkTheme) 0 else light, light)
     }
 
-    // Плеер на весь экран: горизонталь, без системных полос (вытягиваются жестом), экран не гаснет, пока идёт серия
+    private fun isTvDevice(): Boolean {
+        val ui = getSystemService(UiModeManager::class.java)
+        return ui?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION ||
+            packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK)
+    }
+
+    private fun hasHardwareKeyboard(): Boolean {
+        val c = resources.configuration
+        return c.keyboard != Configuration.KEYBOARD_NOKEYS &&
+            c.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val hasKb = newConfig.keyboard != Configuration.KEYBOARD_NOKEYS &&
+            newConfig.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
+        js("window.__anixHwKbChanged && __anixHwKbChanged($hasKb)")
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && playerOpen) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> { media(if (playing) "pause" else "play"); return true }
+                KeyEvent.KEYCODE_MEDIA_PLAY -> { media("play"); return true }
+                KeyEvent.KEYCODE_MEDIA_PAUSE -> { media("pause"); return true }
+                KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> { media("fwd"); return true }
+                KeyEvent.KEYCODE_MEDIA_REWIND -> { media("rew"); return true }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> { media("next"); return true }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { media("prev"); return true }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    // Плеер на весь экран: горизонталь (на ТВ — без принудительного поворота), без системных полос, экран не гаснет
     private fun applyPlayerMode() {
         val full = playerOpen || fullscreen != null
         window.insetsController?.apply {
@@ -268,7 +304,7 @@ class MainActivity : Activity() {
             } else show(WindowInsets.Type.systemBars())
         }
         requestedOrientation = when {
-            !full -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+            !full || isTvDevice() -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             orientationLocked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
             rotateFree -> ActivityInfo.SCREEN_ORIENTATION_FULL_USER
             else -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
@@ -393,6 +429,12 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun setPlaying(on: Boolean) = runOnUiThread { if (playing != on) { playing = on; applyPlayerMode() } }
+
+        @JavascriptInterface
+        fun isTvDevice(): Boolean = this@MainActivity.isTvDevice()
+
+        @JavascriptInterface
+        fun hasHardwareKeyboard(): Boolean = this@MainActivity.hasHardwareKeyboard()
 
         // Уведомления Anixart на телефоне (push.js): разрешение, фоновая проверка (NotifyJob), настройки уведомлений Android
         @JavascriptInterface
