@@ -91,7 +91,7 @@ img { display: block; }
   #rail .logo { display: none; }
   #rail .nav-item { padding: 2px 0 4px; }
 }
-.nav-item { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80px; padding: 4px 0 8px;
+.nav-item { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 80px; padding: 4px 0 8px; border-radius: 14px;
   color: var(--nav-icon); font-size: 12px; font-family: 'Google Sans', 'Roboto', sans-serif; position: relative; }
 /* Выбор вкладки — мгновенно (фон и залитая иконка сразу): плавная смена в момент, когда строится новый
    экран, выглядит вялой. Плавная только подсветка при наведении. */
@@ -228,17 +228,19 @@ img { display: block; }
   }
   :root:not([data-nav]):not(.tv-mode) #bottomnav .nav-item, :root[data-nav="side"]:not(.tv-mode) #bottomnav .nav-item { width: auto; flex: 1; }
 }
-.screen { min-height: 100%; }
+.screen { min-height: 100%; width: 100%; min-width: 0; max-width: 100%; }
+.screen > * { min-width: 0; max-width: 100%; }
 /* Пустые экраны, ошибки, «Войдите в аккаунт» — посередине оставшейся под шапкой высоты, а не у верха (раньше
    «Ничего не найдено» висело сверху, под ним — полэкрана пустоты). Экран — столбец на всю высоту, все обёртки
    между ним и заглушкой растягиваются. .empty.inline — заглушка, под которой идёт контент (лента: «подписок
-   нет» + рекомендации каналов), — остаётся на месте */
-.screen:has(.empty:not(.inline)), .screen :has(.empty:not(.inline)) { display: flex; flex-direction: column; }
+   нет» + рекомендации каналов; блог в профиле), — остаётся на месте */
+.screen:has(.empty:not(.inline)), .screen :has(.empty:not(.inline)) { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
 .screen :has(.empty:not(.inline)) { flex: 1; }
 .empty:not(.inline), .center-gate { flex: 1; justify-content: center; padding-top: 24px; padding-bottom: var(--empty-pb, 72px); }
 /* --empty-pb считает ui.js (centerEmpties): содержимое — по центру всей области экрана, чуть выше середины,
    а не по центру места под шапкой (под высокой шапкой оно смотрелось ниже середины окна) */
-.container { max-width: 1180px; margin: 0 auto; padding: 0 var(--gutter); }
+.container { width: 100%; min-width: 0; max-width: 1180px; margin: 0 auto; padding: 0 var(--gutter); }
+.paged { min-width: 0; max-width: 100%; }
 
 /* ---------- App bar ---------- */
 .appbar { position: sticky; top: 0; z-index: 20; height: var(--appbar-h); display: flex; align-items: center; gap: 8px;
@@ -286,7 +288,7 @@ img { display: block; }
 .tab-ink { position: absolute; left: 0; bottom: 0; width: 0; height: 3px; background: var(--carmine); pointer-events: none; }
 :root[data-theme="dark"] .tab-ink { background: var(--text); }
 .tab-ink.ready { transition: transform .3s var(--ease-out), width .3s var(--ease-out); }
-.tabbody { min-height: 200px; }
+.tabbody { min-height: 200px; min-width: 0; max-width: 100%; }
 /* свайп между вкладками и разделами настроек пальцем (ui.js swipePages): уходящая вкладка рядом с новой, за краем экрана не видна */
 .swipe-pages.swiping { position: relative; overflow-x: clip; }
 
@@ -333,7 +335,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .section-title { flex: 1; font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 20px; font-weight: 500; }
 .section-more { color: var(--text2); display: inline-flex; align-items: center; gap: 2px; font-size: 14px; }
 .section-more:hover { color: var(--text); }
-.hscroll { display: flex; gap: 12px; overflow-x: auto; padding: 0 var(--gutter) 6px; scroll-snap-type: x proximity; scrollbar-width: thin; }
+.hscroll { display: flex; gap: 12px; overflow-x: auto; padding: 0 var(--gutter) 6px; scroll-snap-type: x proximity; scrollbar-width: thin; min-width: 0; max-width: 100%; }
 .hscroll > * { scroll-snap-align: start; }
 /* точка прилипания — с учётом отступа, иначе первая карточка прижимается к краю экрана */
 .hscroll, .banners { scroll-padding-inline: 20px; }
@@ -347,7 +349,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .clamp3 { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* ---------- Карточки релизов ---------- */
-.list { display: flex; flex-direction: column; }
+.list { display: flex; flex-direction: column; min-width: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; padding: 14px var(--gutter); }
 /* строки списков: подсветка при наведении — скруглённая и с отступом от краёв экрана (margin + padding = прежние 20px) */
 .release-row { display: flex; gap: 14px; margin: 0 calc(var(--gutter) - 12px); padding: 10px 12px; border-radius: 14px; cursor: pointer; transition: background .12s; position: relative; }
@@ -390,7 +392,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .poster .ep-badge { position: absolute; left: 0; right: 0; bottom: 0; padding: 18px 8px 6px; font-size: 12px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.75)); }
 
 /* ---------- Баннеры «Интересное» ---------- */
-.banners { display: flex; gap: 14px; overflow-x: auto; padding: 4px var(--gutter) 10px; scroll-snap-type: x mandatory; }
+.banners { display: flex; gap: 14px; overflow-x: auto; padding: 4px var(--gutter) 10px; scroll-snap-type: x mandatory; min-width: 0; max-width: 100%; }
 .banner { flex: none; width: min(520px, 82vw); aspect-ratio: 16 / 8; border-radius: 16px; overflow: hidden; position: relative; cursor: pointer; scroll-snap-align: start; background: var(--ph1); }
 .banner img { width: 100%; height: 100%; object-fit: cover; }
 .banner .cap { position: absolute; inset: auto 0 0 0; padding: 40px 18px 14px; color: #fff; background: linear-gradient(transparent, rgba(0,0,0,.8)); }
@@ -446,7 +448,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 @media (min-width: 981px) { .rel-body > .rel-side { grid-row: span 2; } }
 @media (max-width: 980px) { .rel-body { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 640px) { .rel-hero .inner { flex-direction: column; align-items: center; text-align: center; } .rel-hero .poster { width: 170px; align-self: center; } .rel-badges { justify-content: center; } .rel-actions { justify-content: center; } }
-.card { background: var(--bg2); border-radius: 16px; padding: var(--card-pad); box-shadow: var(--shadow); }
+.card { background: var(--bg2); border-radius: 16px; padding: var(--card-pad); box-shadow: var(--shadow); min-width: 0; }
 :root[data-theme="dark"] .card { box-shadow: none; }
 .card + .card { margin-top: 16px; }
 .card-title { font-family: 'Google Sans','Roboto',sans-serif; font-size: 18px; font-weight: 500; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
@@ -460,7 +462,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .desc-text { white-space: pre-line; font-size: 14.5px; line-height: 1.55; }
 .desc-text.collapsed { max-height: 9.3em; overflow: hidden; -webkit-mask-image: linear-gradient(#000 60%, transparent); mask-image: linear-gradient(#000 60%, transparent); }
 .desc-text.collapsed.expandable { cursor: pointer; }
-.screens { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; }
+.screens { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 6px; min-width: 0; max-width: 100%; }
 /* Связанные релизы: стрелка между карточками — порядок выхода; по высоте — середина постера */
 .chain-arrow { flex: none; align-self: flex-start; margin-top: 82px; color: var(--text3); display: grid; place-items: center; }
 /* «Показать все»: хронология — номер на вертикальной линии слева, текущий релиз выделен */
@@ -1292,9 +1294,15 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 .p-chip .lbl { overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
 .p-logo { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; flex: none; }
 @media (max-width: 900px) { .p-chip .lbl { max-width: 90px; } }
+@media (max-width: 640px) {
+  .p-chips { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+  .p-chips::-webkit-scrollbar { display: none; }
+  .p-chip { height: 32px; padding: 0 4px 0 9px; font-size: 12px; flex: none; }
+  .p-chip .lbl { max-width: 72px; }
+}
 .player-overlay .popover { background: #262626; color: #fff; box-shadow: 0 14px 40px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.08);
   --text: #fff; --text2: rgba(255,255,255,.62); --block: rgba(255,255,255,.08); --badge: rgba(255,255,255,.14); --bg: #262626; --icon: rgba(255,255,255,.7); --sep: rgba(255,255,255,.1); }
-.pop-eps { width: 380px; padding: 12px; }
+.pop-eps { width: min(380px, calc(100vw - 24px)); padding: 12px; }
 .p-eps-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 2px 10px; }
 .p-eps-head span { font-size: 12px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-eps-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; max-height: 300px; overflow: auto; }
@@ -1343,6 +1351,15 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 /* клавиатура: видимое кольцо фокуса (мышью — без него) */
 button:focus-visible, a:focus-visible, .menu-item:focus-visible, .release-card:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--carmine); outline-offset: 2px; }
 :root[data-theme="dark"] :is(button, a, .menu-item, .release-card, [tabindex]):focus-visible { outline-color: var(--accent); }
+/* В нижней и боковой навигации акцент фокуса идёт по скруглённой плашке .pill — без грубой квадратной рамки вокруг ячейки */
+#bottomnav .nav-item:focus-visible, #rail .nav-item:focus-visible { outline: none; }
+#bottomnav .nav-item:focus-visible .pill, #rail .nav-item:focus-visible .pill {
+  box-shadow: 0 0 0 2px var(--carmine), 0 0 0 5px color-mix(in srgb, var(--carmine) 24%, transparent);
+}
+:root[data-theme="dark"] #bottomnav .nav-item:focus-visible .pill,
+:root[data-theme="dark"] #rail .nav-item:focus-visible .pill {
+  box-shadow: 0 0 0 2px rgba(255,255,255,.88), 0 0 0 5px rgba(240,78,92,.36);
+}
 
 /* ---------- Lottie (js/lottie.js) ---------- */
 /* пока анимация грузится — обычная иконка-маска (fallback), потом её место занимает SVG того же размера;
@@ -1456,6 +1473,16 @@ button:focus-visible, a:focus-visible, .menu-item:focus-visible, .release-card:f
   :is(.container, .rel-body) .card { margin-inline: calc(var(--card-inset) - var(--gutter)); }
   /* записи блога внутри колонки профиля — без второго отступа (у колонки он уже есть) */
   .container .article { padding-inline: 0; }
+}
+@media (max-width: 420px) {
+  .profile-head { gap: 14px; }
+  .avatar.lg { width: 76px; height: 76px; }
+  .profile-head .name { font-size: 22px; flex-wrap: wrap; }
+  .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wdyn { overflow: hidden; }
+  .wdyn-n { font-size: 13px; }
+  .wdyn-d { font-size: 11px; }
+  .rel-actions .btn-watch { min-width: 0; width: 100%; }
 }
 
 /* Скрытое атрибутом hidden — скрыто всегда: классы с display (.icon-btn — inline-grid) перебивали его, и кнопки,
@@ -1574,29 +1601,121 @@ html.tv-mode .seek { height: 28px; }
 html.tv-mode .release-card,
 html.tv-mode .collection-card,
 html.tv-mode .tile,
-html.tv-mode .banner {
-  transition: transform .15s var(--ease-std), box-shadow .15s var(--ease-std);
+html.tv-mode .banner,
+html.tv-mode .stat.clickable,
+html.tv-mode .p-ep,
+html.tv-mode .skip-go,
+html.tv-mode .skip-watch {
+  transition: transform .16s cubic-bezier(.16, 1, .3, 1), box-shadow .18s cubic-bezier(.16, 1, .3, 1), background-color .16s var(--ease-std);
 }
+html.tv-mode:not(.no-tv-hints) #viewport { padding-bottom: 58px; }
 
-/* Заметное кольцо фокуса для пульта Android TV */
+/* Кинотеатральный мягкий фокус для пульта Android TV */
 .tv-focus {
-  outline: 3px solid var(--carmine) !important;
+  outline: 2.5px solid var(--carmine) !important;
   outline-offset: 3px !important;
-  box-shadow: 0 0 0 6px color-mix(in srgb, var(--carmine) 26%, transparent) !important;
+  box-shadow: 0 0 0 6px color-mix(in srgb, var(--carmine) 20%, transparent), 0 10px 28px rgba(0, 0, 0, .28) !important;
   position: relative;
   z-index: 5;
 }
 :root[data-theme="dark"] .tv-focus {
-  outline-color: #ffffff !important;
-  box-shadow: 0 0 0 6px rgba(240, 78, 92, .45) !important;
+  outline-color: rgba(255, 255, 255, .92) !important;
+  box-shadow: 0 0 0 5px rgba(240, 78, 92, .36), 0 12px 32px rgba(0, 0, 0, .52) !important;
+}
+#rail .nav-item.tv-focus {
+  outline: none !important;
+  box-shadow: none !important;
+}
+#rail .nav-item.tv-focus .pill {
+  background: color-mix(in srgb, var(--carmine) 24%, var(--nav-ind)) !important;
+  box-shadow: 0 0 0 2.5px rgba(255, 255, 255, .9), 0 0 18px rgba(240, 78, 92, .42) !important;
+  transform: scale(1.06);
 }
 .player-overlay .tv-focus {
-  outline: 3px solid #ffffff !important;
+  outline: 2.5px solid rgba(255, 255, 255, .95) !important;
   outline-offset: 3px !important;
-  box-shadow: 0 0 0 6px rgba(240, 78, 92, .55) !important;
+  box-shadow: 0 0 0 6px rgba(240, 78, 92, .48), 0 8px 26px rgba(0, 0, 0, .55) !important;
   background: rgba(255, 255, 255, .18) !important;
+}
+.player-overlay .skip-go.tv-focus {
+  background: var(--carmine) !important;
+  color: #fff !important;
+  transform: scale(1.05);
+}
+.player-overlay .seek.tv-focus {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.player-overlay .seek.tv-focus .segs { height: 9px; }
+.player-overlay .seek.tv-focus .knob {
+  transform: translateX(-50%) scale(1.38);
+  box-shadow: 0 0 0 4px rgba(255, 255, 255, .92), 0 0 18px rgba(240, 78, 92, .8);
 }
 html.tv-mode .release-card.tv-focus,
 html.tv-mode .collection-card.tv-focus,
-html.tv-mode .tile.tv-focus { transform: scale(1.04); }
+html.tv-mode .tile.tv-focus,
+html.tv-mode .banner.tv-focus { transform: scale(1.04); }
+html.tv-mode .p-ep.tv-focus { transform: scale(1.06); }
+
+/* Компактная строка подсказок кнопок пульта (#tv-hints) — только в ТВ-режиме, отключается в Настройках */
+#tv-hints {
+  display: none;
+  position: fixed;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  z-index: 160;
+  align-items: center;
+  gap: 16px;
+  padding: 7px 16px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--bg2) 86%, transparent);
+  backdrop-filter: blur(14px);
+  border: 1px solid var(--sep);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, .26);
+  color: var(--text2);
+  font-size: 12.5px;
+  line-height: 1;
+  white-space: nowrap;
+  pointer-events: none;
+  user-select: none;
+}
+html.tv-mode:not(.no-tv-hints) #tv-hints:not([hidden]) { display: flex; }
+:root[data-theme="dark"] #tv-hints {
+  background: rgba(20, 20, 24, .82);
+  border-color: rgba(255, 255, 255, .1);
+  color: rgba(255, 255, 255, .78);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .55);
+}
+#tv-hints.in-player {
+  background: rgba(14, 14, 18, .78);
+  border-color: rgba(255, 255, 255, .14);
+  color: rgba(255, 255, 255, .86);
+  bottom: 12px;
+}
+.tv-hint { display: inline-flex; align-items: center; gap: 7px; }
+.tv-hint kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  font-family: 'Google Sans', 'Roboto', sans-serif;
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: .01em;
+  background: color-mix(in srgb, var(--text) 12%, transparent);
+  color: var(--text);
+  border: 1px solid color-mix(in srgb, var(--text) 14%, transparent);
+}
+#tv-hints.in-player .tv-hint kbd {
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  border-color: rgba(255, 255, 255, .18);
+}
+html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !important; }
+
 

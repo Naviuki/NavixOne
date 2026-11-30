@@ -77,6 +77,7 @@ const DEFAULTS = {
   // Навигация и Android TV
   NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'top'
   TV_MODE: 'auto', // 'auto' | 'on' | 'off'
+  TV_HINTS: true, // компактная строка подсказок кнопок пульта в режиме Android TV
   // Генератор кадров (framegen.js): работает отдельно или в связке с апскейлером
   FRAMEGEN_MODE: 'off', // 'off' | 'auto' | 'x2' | '60' | 'display'
   FRAMEGEN_LAST: 'auto', // режим, который включает горячая клавиша генератора кадров

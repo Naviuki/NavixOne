@@ -89,7 +89,7 @@ async function profileView(id, { fromMain = false, blog = null } = {}) {
     remembered(`blog:${p.id}`, () => A.blog(p.id)).then((b) => { // блог и первая страница записей — тоже из памяти
       if (!b.channel) return;
       holder.append(h('div', { class: 'section-head', style: { padding: '18px 0 6px' } }, h('div', { class: 'section-title' }, 'Записи')),
-        pagedList({ skeleton: 'articles', load: (page) => A.channelArticles(b.channel.id, page), remember: `channel-articles:${b.channel.id}`, render: (a) => articleCard(a), empty: () => emptyView('Похоже, нет ни одной записи') }));
+        pagedList({ skeleton: 'articles', load: (page) => A.channelArticles(b.channel.id, page), remember: `channel-articles:${b.channel.id}`, render: (a) => articleCard(a), empty: () => emptyView('Похоже, нет ни одной записи', null, 'ic_info_outline', { inline: true }) }));
     }).catch(() => {});
     return holder;
   };
@@ -124,7 +124,7 @@ async function profileView(id, { fromMain = false, blog = null } = {}) {
 
     const body = h('div', { class: 'container', style: { padding: '0 var(--page-pad) 40px' } });
     // Друзья
-    body.append(h('div', { class: 'card', style: { cursor: 'pointer' }, onclick: () => navigate('friends', { profile: p }) },
+    body.append(h('div', { class: 'card', role: 'button', tabindex: '0', 'data-tv-focusable': '1', style: { cursor: 'pointer' }, onclick: () => navigate('friends', { profile: p }) },
       h('div', { class: 'row' }, icon('ic_person_add'), h('b', { class: 'grow' }, p.friend_count ? `${p.friend_count} ${tp('friends', p.friend_count)}` : 'Нет друзей'),
         h('div', { class: 'row', style: { gap: '0' } }, (p.friends_preview || []).slice(0, 3).map((f) => img(f.avatar, 'avatar', f.login))), icon('ic_chevron_end'))));
     // Витрина

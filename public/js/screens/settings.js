@@ -95,6 +95,12 @@ function lookSection() {
     toggle('ic_tune', 'Режим Android TV',
       'Активирует D-pad навигацию с пульта и оптимизирует сетки для ТВ-экрана (на Android TV включается автоматически)',
       { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); } }),
+    toggle('ic_info_outline', 'Подсказки пульта ТВ',
+      'Компактная строка с подсказками кнопок пульта внизу экрана в режиме Android TV',
+      'TV_HINTS', (on) => {
+        document.documentElement.classList.toggle('no-tv-hints', !on);
+        window.dispatchEvent(new CustomEvent('tv-hints-changed'));
+      }),
     toggle('ic_preference_appearance', 'Упрощённые визуальные эффекты',
       'Отключает размытие фона (blur) и декоративные тени — делает интерфейс плавнее на слабых устройствах',
       'REDUCED_FX', (on) => {

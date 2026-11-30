@@ -63,6 +63,7 @@ export function applyLayout() {
   const nav = effectiveNavLayout();
   root.dataset.nav = nav;
   root.classList.toggle('tv-mode', tv);
+  root.classList.toggle('no-tv-hints', prefs.get('TV_HINTS') === false);
   const compactAllowed = nav === 'bottom' || nav === 'dock';
   root.classList.toggle('compact-nav', compactAllowed && !!prefs.get('COMPACT_NAV'));
   // Быстрый кэш для скрипта в index.html до загрузки модулей (без FOUC)

@@ -454,8 +454,8 @@ export function centerEmpties(viewport) {
   later();
 }
 
-export function emptyView(title, sub, ic = 'ic_info_outline') {
-  return softAppear(h('div', { class: 'empty' }, emptyIcon(ic) || icon(ic, 'big'), h('div', { class: 'empty-title' }, title), sub ? h('div', { class: 'empty-sub' }, sub) : null));
+export function emptyView(title, sub, ic = 'ic_info_outline', { inline = false } = {}) {
+  return softAppear(h('div', { class: inline ? 'empty inline' : 'empty' }, emptyIcon(ic) || icon(ic, 'big'), h('div', { class: 'empty-title' }, title), sub ? h('div', { class: 'empty-sub' }, sub) : null));
 }
 // Заглушка, вставленная в уже показанный экран (список загрузился пустым, ошибка), проявляется мягко и чуть
 // поднимается — вставала рывком (текст сразу, привидение выскакивало из пустоты). Экран ещё въезжает или вкладка

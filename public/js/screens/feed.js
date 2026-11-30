@@ -194,7 +194,7 @@ registerScreen('article', async ({ id, comments }) => {
   import('../api.js').then(({ api }) => api.post('article/event', { type: 'read', entry_point: 'article', articles: [id] }).catch(() => {}));
   // на полной странице записи текст выделяемый, как в мобильном приложении
   const body = h('div', { class: 'container selectable', style: { maxWidth: '820px', padding: 0, flex: 1 } }, articleCard(r.article, { full: true }));
-  const list = pagedList({ skeleton: 'comments', load: (page) => A.articleComments(id, page, 1), render: (c) => commentItem(c, { kind: 'article', ownerId: id }), empty: () => emptyView('Еще никто не оставлял комментарии. Будьте первыми!') });
+  const list = pagedList({ skeleton: 'comments', load: (page) => A.articleComments(id, page, 1), render: (c) => commentItem(c, { kind: 'article', ownerId: id }), empty: () => emptyView('Еще никто не оставлял комментарии. Будьте первыми!', null, 'ic_info_outline', { inline: true }) });
   body.append(h('div', { class: 'section-head' }, h('div', { class: 'section-title' }, `Комментарии ${digits(r.article.comment_count)}`)), list);
   const composer = r.article.channel?.is_commenting_enabled !== false ? commentComposer({
     onSend: async (b) => {

@@ -289,6 +289,7 @@ class MainActivity : Activity() {
                 KeyEvent.KEYCODE_MEDIA_REWIND -> { media("rew"); return true }
                 KeyEvent.KEYCODE_MEDIA_NEXT -> { media("next"); return true }
                 KeyEvent.KEYCODE_MEDIA_PREVIOUS -> { media("prev"); return true }
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> { js("window.__anixTvMenu && __anixTvMenu()"); return true }
             }
         }
         return super.dispatchKeyEvent(event)

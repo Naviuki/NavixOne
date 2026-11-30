@@ -1234,7 +1234,9 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     hideSkipRow();
   }
   function hideSkipRow() {
+    const wasShown = skipRow.classList.contains('show');
     skipRow.classList.remove('show'); cancelAnimationFrame(skipState.raf); skipState.raf = 0;
+    if (wasShown) window.dispatchEvent(new CustomEvent('player-skip-hidden'));
     setTimeout(() => { if (!skipRow.classList.contains('show')) { goFill.style.width = '0%'; watchFill.style.width = '0%'; } }, 400); // после затухания
   }
   skipGoBtn.onclick = (e) => { e.stopPropagation(); if (skipState.kind) doSkip(skipState.kind, true); };
@@ -1251,7 +1253,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const tgt = skipTarget(kind);
     watchLabel.textContent = kind === 'opening' ? 'Смотреть опенинг' : 'Смотреть эндинг';
     goLabel.textContent = tgt?.next ? `Следующая серия ${tgt.next.position}` : 'Пропустить';
+    const wasShown = skipRow.classList.contains('show');
     skipRow.classList.add('show');
+    if (!wasShown) {
+      window.dispatchEvent(new CustomEvent('player-skip-shown', { detail: { btn: skipGoBtn, kind } }));
+    }
     if (skipState.countKind !== kind) { // новый отсчёт: при входе в секцию и после смены настройки
       skipState.countKind = kind; skipState.elapsed = 0; skipState.last = performance.now();
       cancelAnimationFrame(skipState.raf);
@@ -1429,16 +1435,49 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   ov.addEventListener('mousemove', (e) => { const pt = `${e.clientX},${e.clientY}`; if (pt !== lastPt) { lastPt = pt; poke(); } });
 
   // Хуки для пульта Android TV (tv.js)
-  ov.__tvSeek = (sec) => {
+  ov.__tvSeek = (sec, { mult = 1 } = {}) => {
     seekBy(sec);
     showSeek(sec < 0 ? 'left' : 'right', Math.abs(sec));
+    if (mult > 1 && video.duration) {
+      hint(`${sec < 0 ? '«' : '»'} ×${mult} · ${fmt(video.currentTime)}`, 1100);
+    }
   };
   ov.__tvTogglePlay = () => { togglePlay(); poke(); };
-  ov.__tvWake = () => poke(4000);
+  ov.__tvWake = (ms = 4500) => poke(ms);
+  ov.__tvSkipBtn = () => (skipRow.classList.contains('show') ? skipGoBtn : null);
+  ov.__tvNextEp = () => switchEpisode(1);
+  ov.__tvPrevEp = () => switchEpisode(-1);
+  ov.__tvOpenChips = () => {
+    poke(6000);
+    return pchips.querySelector('.p-eps:not(:disabled), .p-dub:not(:disabled), .p-chip:not(:disabled)') || gearBtn;
+  };
+  ov.__tvQuickMenu = (which = 'auto') => {
+    if (locked) return false;
+    closeMenu();
+    poke(6000);
+    const epChip = pchips.querySelector('.p-eps:not(:disabled)');
+    const dubChip = pchips.querySelector('.p-dub:not(:disabled)');
+    if (which === 'episodes' && epChip) { pop?.close(); openEpsMenu(epChip); return true; }
+    if (which === 'dub' && dubChip) { pop?.close(); openDubMenu(dubChip); return true; }
+    if (pop?.el) {
+      const wasEps = pop.el.classList.contains('pop-eps');
+      pop.close();
+      if (wasEps && dubChip) { openDubMenu(dubChip); return true; }
+      return true;
+    }
+    if (epChip) { openEpsMenu(epChip); return true; }
+    if (dubChip) { openDubMenu(dubChip); return true; }
+    gearBtn.click();
+    return true;
+  };
   ov.__tvBack = () => {
     if (locked) { setLock(false); return true; }
     if (menu) { closeMenu(); return true; }
     if (pop) { pop.close(); return true; }
+    if (skipRow.classList.contains('show') && skipState.kind && document.activeElement && skipRow.contains(document.activeElement)) {
+      watchMark(skipState.kind, false);
+      return true;
+    }
     if (!ov.classList.contains('idle') && !video.paused) { clearTimeout(idleTimer); ov.classList.add('idle'); return true; }
     close();
     return true;
