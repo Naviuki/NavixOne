@@ -1,10 +1,10 @@
-// Лендинг Anix: прямые ссылки на файлы последнего релиза (GitHub API), звёзды, скриншоты, сравнение до/после.
+// Лендинг NavixOne: прямые ссылки на файлы последнего релиза (GitHub API), звёзды, скриншоты, сравнение до/после.
 // Без JS и при ошибке API кнопки ведут на страницу последнего релиза — там всегда актуальные файлы.
 (() => {
   'use strict';
-  const REPO = 'Naviuki/anix';
+  const REPO = 'Naviuki/navixone';
   const API = 'https://api.github.com/repos/' + REPO;
-  const CACHE_KEY = 'anix-site-release-v2'; // v2 — файл платформы из последнего релиза, где он есть
+  const CACHE_KEY = 'navixone-site-release-v2'; // v2 — файл платформы из последнего релиза, где он есть
   const CACHE_MS = 30 * 60 * 1000; // без входа GitHub отвечает одному адресу до 60 раз в час
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];

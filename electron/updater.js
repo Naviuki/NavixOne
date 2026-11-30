@@ -8,7 +8,7 @@
 const { app, net } = require('electron');
 const { autoUpdater, CancellationToken } = require('electron-updater');
 
-const REPO = 'Naviuki/anix';
+const REPO = 'Naviuki/navixone';
 const FEED = process.env.ANIX_UPDATE_FEED || null;
 const MANIFEST = process.platform === 'darwin' ? 'latest-mac.yml' : process.platform === 'linux' ? 'latest-linux.yml' : 'latest.yml';
 const IS_LINUX_NON_APPIMAGE = process.platform === 'linux' && !process.env.APPIMAGE;

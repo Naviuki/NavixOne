@@ -350,7 +350,7 @@ class MainActivity : Activity() {
     // Медиасессия, пока открыт плеер: кнопки гарнитуры и Bluetooth (пауза, следующая серия) — плееру
     private fun updateSession() {
         if (!playerOpen) { session?.release(); session = null; return }
-        val s = session ?: MediaSession(this, "Anix").also {
+        val s = session ?: MediaSession(this, "NavixOne").also {
             it.setCallback(object : MediaSession.Callback() {
                 override fun onPlay() { media("play") }
                 override fun onPause() { media("pause") }

@@ -308,12 +308,12 @@ function accountSection() {
 }
 
 function aboutSection() {
-  const about = item('ic_info_outline', APP_NAME, 'Неофициальный клиент Anixart', () => {});
+  const about = item('ic_info_outline', `${APP_NAME} (Navix)`, 'Неофициальный клиент Anixart', () => {});
   fetch('/__info').then((r) => r.json()).then((i) => {
     about.querySelector('.sub').textContent = `Версия ${i.appVersion} • неофициальный клиент Anixart`;
   }).catch(() => {});
   return [about, ...updateItems(),
-    item('ic_open_in_new', 'Исходный код', 'github.com/Naviuki/anix', () => window.open('https://github.com/Naviuki/anix', '_blank')),
+    item('ic_open_in_new', 'Исходный код', 'github.com/Naviuki/navixone', () => window.open('https://github.com/Naviuki/navixone', '_blank')),
     // правила сообщества Anixart (комментарии, коллекции) — страница на сайте, как в его настройках
     item('ic_info_outline', 'Правила сообщества', 'Комментарии, коллекции, профиль — на сайте Anixart',
       () => window.open(`${(window.__toggles && window.__toggles.baseUrl) || 'https://anixart-app.com/'}rules`, '_blank')),

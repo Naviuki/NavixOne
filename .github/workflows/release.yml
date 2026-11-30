@@ -1,12 +1,12 @@
-# Мультиплатформенная сборка и публикация релиза Anix (Naviuki/anix):
+# Мультиплатформенная сборка и публикация релиза NavixOne / Navix (Naviuki/navixone):
 #   - Windows: .exe (NSIS), .msi, .blockmap, latest.yml
 #   - macOS:   .dmg, .zip (Apple Silicon arm64 + Intel x64), latest-mac.yml
 #   - Linux:   .AppImage, .deb, .rpm, .pacman, .tar.gz, latest-linux.yml
-#   - Android: .apk
+#   - Android: .apk (поддерживает телефоны и Android TV)
 #   - iOS:     .ipa (для AltStore / SideStore / Sideloadly / TrollStore)
 #
 # Запуск релиза:
-#   git tag -a v2.0.0 -m "Anix 2.0.0" && git push origin v2.0.0
+#   git tag -a v2.0.0 -m "NavixOne 2.0.0" && git push origin v2.0.0
 # При ручном запуске (workflow_dispatch) собираются все артефакты без создания GitHub Release.
 name: Release
 
@@ -96,11 +96,11 @@ jobs:
         run: npx electron-builder --win nsis msi --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: Anix-Windows
+          name: NavixOne-Windows
           path: |
-            release/Anix-Setup-*.exe
-            release/Anix-Setup-*.exe.blockmap
-            release/Anix-Setup-*.msi
+            release/NavixOne-Setup-*.exe
+            release/NavixOne-Setup-*.exe.blockmap
+            release/NavixOne-Setup-*.msi
             release/latest.yml
           if-no-files-found: error
           retention-days: 14
@@ -131,12 +131,12 @@ jobs:
         run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: Anix-macOS
+          name: NavixOne-macOS
           path: |
-            release/Anix-*-mac-*.dmg
-            release/Anix-*-mac-*.dmg.blockmap
-            release/Anix-*-mac-*.zip
-            release/Anix-*-mac-*.zip.blockmap
+            release/NavixOne-*-mac-*.dmg
+            release/NavixOne-*-mac-*.dmg.blockmap
+            release/NavixOne-*-mac-*.zip
+            release/NavixOne-*-mac-*.zip.blockmap
             release/latest-mac.yml
           if-no-files-found: error
           retention-days: 14
@@ -169,13 +169,13 @@ jobs:
         run: npx electron-builder --linux AppImage deb rpm pacman tar.gz --x64 --publish never
       - uses: actions/upload-artifact@v4
         with:
-          name: Anix-Linux
+          name: NavixOne-Linux
           path: |
-            release/Anix-*-linux-*.AppImage
-            release/Anix-*-linux-*.deb
-            release/Anix-*-linux-*.rpm
-            release/Anix-*-linux-*.pacman
-            release/Anix-*-linux-*.tar.gz
+            release/NavixOne-*-linux-*.AppImage
+            release/NavixOne-*-linux-*.deb
+            release/NavixOne-*-linux-*.rpm
+            release/NavixOne-*-linux-*.pacman
+            release/NavixOne-*-linux-*.tar.gz
             release/latest-linux.yml
           if-no-files-found: error
           retention-days: 14
@@ -229,11 +229,11 @@ jobs:
           chmod +x android/gradlew
           (cd android && ./gradlew assembleRelease --no-daemon)
           v="${{ needs.plan.outputs.version }}"
-          cp android/app/build/outputs/apk/release/app-release.apk "Anix-$v.apk"
+          cp android/app/build/outputs/apk/release/app-release.apk "NavixOne-$v.apk"
       - uses: actions/upload-artifact@v4
         with:
-          name: Anix-Android
-          path: Anix-*.apk
+          name: NavixOne-Android
+          path: NavixOne-*.apk
           if-no-files-found: error
           retention-days: 14
 
@@ -267,8 +267,8 @@ jobs:
         run: |
           v="${{ needs.plan.outputs.version }}"
           xcodebuild \
-            -project ios/Anix.xcodeproj \
-            -scheme Anix \
+            -project ios/NavixOne.xcodeproj \
+            -scheme NavixOne \
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath ios/build \
@@ -277,12 +277,12 @@ jobs:
             CODE_SIGN_IDENTITY="" \
             build
           mkdir -p ios/ipa_stage/Payload
-          cp -R ios/build/Build/Products/Release-iphoneos/Anix.app ios/ipa_stage/Payload/
-          (cd ios/ipa_stage && zip -r -y "../../Anix-$v.ipa" Payload)
+          cp -R ios/build/Build/Products/Release-iphoneos/NavixOne.app ios/ipa_stage/Payload/
+          (cd ios/ipa_stage && zip -r -y "../../NavixOne-$v.ipa" Payload)
       - uses: actions/upload-artifact@v4
         with:
-          name: Anix-iOS
-          path: Anix-*.ipa
+          name: NavixOne-iOS
+          path: NavixOne-*.ipa
           if-no-files-found: error
           retention-days: 14
 
@@ -295,27 +295,27 @@ jobs:
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.windows == 'true'
         with:
-          name: Anix-Windows
+          name: NavixOne-Windows
           path: out
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.macos == 'true'
         with:
-          name: Anix-macOS
+          name: NavixOne-macOS
           path: out
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.linux == 'true'
         with:
-          name: Anix-Linux
+          name: NavixOne-Linux
           path: out
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.android == 'true'
         with:
-          name: Anix-Android
+          name: NavixOne-Android
           path: out
       - uses: actions/download-artifact@v4
         if: needs.plan.outputs.ios == 'true'
         with:
-          name: Anix-iOS
+          name: NavixOne-iOS
           path: out
       - name: Публикация релиза на GitHub
         shell: bash
@@ -327,19 +327,19 @@ jobs:
           git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notes.md
           if [ ! -s notes.md ]; then
             cat > notes.md <<EOF
-          ## Anix $v
+          ## NavixOne $v
 
           Сборки для всех платформ:
-          - **Windows**: \`Anix-Setup-$v.exe\`, \`Anix-Setup-$v.msi\`
-          - **macOS**: \`Anix-$v-mac-arm64.dmg\`, \`Anix-$v-mac-x64.dmg\`
+          - **Windows**: \`NavixOne-Setup-$v.exe\`, \`NavixOne-Setup-$v.msi\`
+          - **macOS**: \`NavixOne-$v-mac-arm64.dmg\`, \`NavixOne-$v-mac-x64.dmg\`
           - **Linux**: \`.AppImage\`, \`.deb\`, \`.rpm\`, \`.pacman\`, \`.tar.gz\`
-          - **Android**: \`Anix-$v.apk\`
-          - **iOS**: \`Anix-$v.ipa\`
+          - **Android / Android TV**: \`NavixOne-$v.apk\`
+          - **iOS**: \`NavixOne-$v.ipa\`
           EOF
           fi
           ls -la out
           if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" out/* --clobber -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$GITHUB_REF_NAME" out/* --title "Anix $v" --notes-file notes.md --verify-tag -R "$GITHUB_REPOSITORY"
+            gh release create "$GITHUB_REF_NAME" out/* --title "NavixOne $v" --notes-file notes.md --verify-tag -R "$GITHUB_REPOSITORY"
           fi

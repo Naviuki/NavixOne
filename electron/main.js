@@ -78,7 +78,7 @@ function setupMenu() {
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
-        { role: 'quit', label: 'Завершить Anix' },
+        { role: 'quit', label: 'Завершить NavixOne' },
       ],
     },
     {
@@ -114,7 +114,7 @@ async function createWindow() {
     height: 860,
     minWidth: 380,
     minHeight: 560,
-    title: 'Anix',
+    title: 'NavixOne',
     icon,
     backgroundColor: '#121212',
     autoHideMenuBar: true,

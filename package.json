@@ -1,8 +1,8 @@
 {
-  "name": "anix-desktop",
-  "productName": "Anix",
+  "name": "navixone",
+  "productName": "NavixOne",
   "version": "2.0.0",
-  "description": "Anix — неофициальный клиент Anixart для Windows, macOS, Linux, Android, iOS и браузера",
+  "description": "NavixOne (Navix) — неофициальный клиент Anixart для Windows, macOS, Linux, Android, Android TV, iOS и браузера",
   "author": "Naviuki",
   "main": "electron/main.js",
   "license": "MIT",
@@ -29,8 +29,8 @@
     "test:ai": "electron test/ai-chat.js && electron test/ai-stream.js && electron test/ai-actions.js && electron test/ai-memory.js && electron test/ai-config.js && electron test/ai-scroll.js && electron test/ai-away.js && electron test/ai-stop.js"
   },
   "build": {
-    "appId": "com.naviuki.anix",
-    "productName": "Anix",
+    "appId": "com.naviuki.navixone",
+    "productName": "NavixOne",
     "electronVersion": "45.0.0",
     "directories": {
       "output": "release",
@@ -51,7 +51,7 @@
         { "target": "nsis", "arch": ["x64"] },
         { "target": "msi", "arch": ["x64"] }
       ],
-      "artifactName": "Anix-${version}-${arch}-${target}.${ext}"
+      "artifactName": "NavixOne-${version}-${arch}-${target}.${ext}"
     },
     "nsis": {
       "oneClick": false,
@@ -59,16 +59,16 @@
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Anix",
-      "artifactName": "Anix-Setup-${version}.${ext}"
+      "shortcutName": "NavixOne",
+      "artifactName": "NavixOne-Setup-${version}.${ext}"
     },
     "msi": {
       "oneClick": false,
       "perMachine": false,
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true,
-      "shortcutName": "Anix",
-      "artifactName": "Anix-Setup-${version}.msi"
+      "shortcutName": "NavixOne",
+      "artifactName": "NavixOne-Setup-${version}.msi"
     },
     "mac": {
       "icon": "build/icon.icns",
@@ -79,18 +79,18 @@
         { "target": "dmg", "arch": ["arm64", "x64"] },
         { "target": "zip", "arch": ["arm64", "x64"] }
       ],
-      "artifactName": "Anix-${version}-mac-${arch}.${ext}"
+      "artifactName": "NavixOne-${version}-mac-${arch}.${ext}"
     },
     "linux": {
       "icon": "build/icons",
       "category": "AudioVideo",
-      "maintainer": "Naviuki <https://github.com/Naviuki/anix>",
+      "maintainer": "Naviuki <https://github.com/Naviuki/navixone>",
       "synopsis": "Неофициальный клиент Anixart",
       "desktop": {
         "entry": {
-          "Name": "Anix",
-          "Comment": "Неофициальный клиент Anixart",
-          "MimeType": "x-scheme-handler/anixdesktop;x-scheme-handler/anixart;"
+          "Name": "NavixOne",
+          "Comment": "NavixOne (Navix) — неофициальный клиент Anixart",
+          "MimeType": "x-scheme-handler/navix;x-scheme-handler/anixdesktop;x-scheme-handler/anixart;"
         }
       },
       "target": [
@@ -100,19 +100,20 @@
         { "target": "pacman", "arch": ["x64"] },
         { "target": "tar.gz", "arch": ["x64"] }
       ],
-      "artifactName": "Anix-${version}-linux-${arch}.${ext}"
+      "artifactName": "NavixOne-${version}-linux-${arch}.${ext}"
     },
     "publish": [
       {
         "provider": "github",
         "owner": "Naviuki",
-        "repo": "anix"
+        "repo": "navixone"
       }
     ],
     "protocols": [
       {
-        "name": "Anix",
+        "name": "NavixOne",
         "schemes": [
+          "navix",
           "anixdesktop",
           "anixart"
         ]

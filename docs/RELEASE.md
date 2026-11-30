@@ -1,16 +1,16 @@
 # Как выпустить релиз
 
-Установщик для Windows и APK для Android собирает GitHub Actions (`.github/workflows/release.yml`) — локально ничего
+Установщики для Windows, macOS, Linux, APK для Android/TV и IPA для iOS собирает GitHub Actions (`.github/workflows/release.yml`) — локально ничего
 собирать не нужно.
 Релиз создаётся из **аннотированного тега** `vX.Y.Z`; текст релиза — сообщение этого тега.
 
 ## Шаги
 
-1. **Версия.** В `package.json` поднимите `version` (например, `1.4.0`), закоммитьте и запушьте в `main`:
+1. **Версия.** В `package.json` поднимите `version` (например, `2.0.0`), закоммитьте и запушьте в `main`:
 
    ```
-   git commit -am "Anix 1.4.0"
-   git push public main
+   git commit -am "NavixOne 2.0.0"
+   git push origin main
    ```
 
 2. **Заметки к релизу.** Напишите их в файл, например `notes.md` (Markdown, как в прошлых релизах: что нового,
@@ -21,45 +21,43 @@
 3. **Тег.** Версия в теге должна совпадать с `package.json`, иначе сборка остановится:
 
    ```
-   git tag -a v1.4.0 -F notes.md
-   git push public v1.4.0
+   git tag -a v2.0.0 -F notes.md
+   git push origin v2.0.0
    ```
 
 4. **Готово.** Через 5–10 минут (25–30, если менялся `trt/`) в
-   [Releases](https://github.com/Naviuki/anix/releases) появится «Anix 1.4.0» с
-   `Anix-Setup-1.4.0.exe`, `latest.yml`, `.blockmap`, `Anix-1.4.0.apk` (Android — через минуту-две после
-   установщика) и текстом из тега. С этого момента установленные
-   приложения (версии новее 1.5.0 — в 1.5.0 автообновления ещё нет) при запуске предложат обновиться. Ход сборки — во вкладке
-   [Actions](https://github.com/Naviuki/anix/actions/workflows/release.yml).
+   [Releases](https://github.com/Naviuki/navixone/releases) появится «NavixOne 2.0.0» с
+   `NavixOne-Setup-2.0.0.exe`, `NavixOne-Setup-2.0.0.msi`, `latest.yml`, `.blockmap`, `NavixOne-2.0.0.apk`, сборками для macOS/Linux/iOS и текстом из тега. С этого момента установленные
+   приложения при запуске предложат обновиться. Ход сборки — во вкладке
+   [Actions](https://github.com/Naviuki/navixone/actions/workflows/release.yml).
 
-## Платформы: релиз только для Windows или только для Android
+## Платформы: выборочный релиз
 
-Изменения часто касаются одной платформы — тогда и релиз только для неё. Строка в тексте тега (в `notes.md`):
+Изменения часто касаются одной или нескольких платформ — тогда и релиз только для них. Строка в тексте тега (в `notes.md`):
 
 ```
 Платформы: android
 ```
 
-(или `Платформы: windows`; без строки — обе). Сборка выпускает только эту платформу, в релизе — только её файлы, и
-приложение другой платформы обновления не увидит: оба ищут последний релиз со своим файлом (Windows — `latest.yml`,
-Android — `Anix-X.Y.Z.apk`), а не просто последний. Версия общая и растёт всегда: после `1.7.0` для Android следующий
-релиз для Windows — `1.7.1`, а не снова `1.7.0`.
+(поддерживаются `windows`, `macos`, `linux`, `android`, `ios`; без строки — все платформы). Сборка выпускает только выбранные платформы, в релизе — только их файлы, и
+приложение другой платформы обновления не увидит: клиенты ищут последний релиз со своим файлом (Windows — `latest.yml`,
+Android — `NavixOne-X.Y.Z.apk`, iOS — `NavixOne-X.Y.Z.ipa`), а не просто последний. Версия общая и растёт всегда.
 
 Свои пункты «Что нового» у платформ — разделами после общего списка; каждое приложение показывает общий список и свой
 раздел, строку «Платформы» не показывает:
 
 ```
-Anix 1.7.0 — плеер удобнее.
+NavixOne 2.0.0 — плеер и ТВ-режим.
 Платформы: windows, android
 
-**Что нового в 1.7**
-- общее для обеих
+**Что нового в 2.0**
+- общее для всех платформ
 
 **Windows**
 - только для Windows
 
 **Android**
-- только для телефона
+- только для телефона и Android TV
 ```
 
 ## Что делает сборка
@@ -75,12 +73,12 @@ Anix 1.7.0 — плеер удобнее.
 
 ## Android
 
-Тот же тег — и та же команда: параллельно с установщиком для Windows собирается подписанный `Anix-X.Y.Z.apk`
-(задачи `android` и `android-release` в `release.yml`) и кладётся в тот же релиз — по нему приложение на телефоне
+Тот же тег — и та же команда: параллельно с десктопными сборками собирается подписанный `NavixOne-X.Y.Z.apk`
+(задача `android` в `release.yml`) и кладётся в тот же релиз — по нему приложение на телефоне и ТВ
 находит обновление. Ничего отдельно запускать не нужно.
 
 Подпись — из секретов `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`,
-`ANDROID_KEY_PASSWORD` (уже заведены); без них релиз не выпускается. Сборка проверяет, что APK подписан ключом Anix.
+`ANDROID_KEY_PASSWORD` (опционально; без них собирается с debug-ключом). Сборка проверяет корректность подписи APK.
 
 **Все секреты и ключ подписи — копией в приватном репозитории
 [arigandores/anix-secrets](https://github.com/arigandores/anix-secrets)**: что где лежит, как восстановить на новом
@@ -99,7 +97,7 @@ Actions → Release → **Run workflow** (ветка `main`). Установщи
 скопируйте файл в `anix-secrets`, закоммитьте там и выставьте секреты заново (`./sync-secrets.sh`) или только этот:
 
 ```
-gh secret set CONFIG_LOCAL_JSON -R Naviuki/anix < config.local.json
+gh secret set CONFIG_LOCAL_JSON -R Naviuki/navixone < config.local.json
 ```
 
 Ключи попадают внутрь установщика — секрет лишь не даёт им попасть в репозиторий.
@@ -109,10 +107,10 @@ gh secret set CONFIG_LOCAL_JSON -R Naviuki/anix < config.local.json
 - **Ошибка в сборке** — исправьте, запушьте в `main`, удалите тег и поставьте заново:
 
   ```
-  git push public :refs/tags/v1.4.0
-  git tag -d v1.4.0
-  git tag -a v1.4.0 -F notes.md
-  git push public v1.4.0
+  git push origin :refs/tags/v2.0.0
+  git tag -d v2.0.0
+  git tag -a v2.0.0 -F notes.md
+  git push origin v2.0.0
   ```
 
 - **Опечатка в тексте релиза** — правится прямо на GitHub (Edit release), пересобирать не нужно.

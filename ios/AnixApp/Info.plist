@@ -5,7 +5,7 @@
   <key>CFBundleDevelopmentRegion</key>
   <string>ru</string>
   <key>CFBundleDisplayName</key>
-  <string>Anix</string>
+  <string>Navix</string>
   <key>CFBundleExecutable</key>
   <string>$(EXECUTABLE_NAME)</string>
   <key>CFBundleIdentifier</key>
@@ -13,7 +13,7 @@
   <key>CFBundleInfoDictionaryVersion</key>
   <string>6.0</string>
   <key>CFBundleName</key>
-  <string>Anix</string>
+  <string>NavixOne</string>
   <key>CFBundlePackageType</key>
   <string>APPL</string>
   <key>CFBundleShortVersionString</key>
@@ -78,9 +78,10 @@
       <key>CFBundleTypeRole</key>
       <string>Editor</string>
       <key>CFBundleURLName</key>
-      <string>com.naviuki.anix</string>
+      <string>com.naviuki.navixone</string>
       <key>CFBundleURLSchemes</key>
       <array>
+        <string>navix</string>
         <string>anixdesktop</string>
         <string>anixart</string>
         <string>anix</string>

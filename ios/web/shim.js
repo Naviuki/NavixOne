@@ -282,7 +282,7 @@
       ? `Пользователь вошёл в Anixart как «${profile.login}» (id ${profile.id}). Его списки, историю, оценки и статистику получай инструментами.`
       : 'Пользователь не вошёл в аккаунт Anixart.';
     return [
-      'Ты — встроенный помощник приложения Anix (каталог аниме Anixart). Отвечай по-русски, дружелюбно и по делу.',
+      'Ты — встроенный помощник приложения NavixOne / Navix (каталог аниме Anixart). Отвечай по-русски, дружелюбно и по делу.',
       who,
       'Факты о релизах (названия, год, серии, рейтинг, ID) бери только из инструментов Anixart. Давай ссылки в формате [Название](anixart://release/ID).',
       'Форматирование: короткие абзацы, списки, **жирный** для названий. Без таблиц и без заголовков крупнее ###.',
@@ -558,11 +558,11 @@
   window.__anixDeepLink = (u) => linkListeners.forEach((cb) => cb(u));
   window.__anixIme = (on) => document.documentElement.classList.toggle('kb-open', !!on);
 
-  // Проверка обновлений на GitHub Releases (Anix-<версия>.ipa)
-  const FEED = 'https://api.github.com/repos/Naviuki/anix/releases';
+  // Проверка обновлений на GitHub Releases (NavixOne-<версия>.ipa)
+  const FEED = 'https://api.github.com/repos/Naviuki/navixone/releases';
   const newer = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
   const gh = async (p) => {
-    const r = await relayFetch(`${FEED}${p}`, { headers: { 'User-Agent': 'AnixIOS', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
+    const r = await relayFetch(`${FEED}${p}`, { headers: { 'User-Agent': 'NavixOneIOS', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error(`GitHub: HTTP ${r.status}`);
     return r.json();
   };
@@ -587,7 +587,7 @@
       async check() {
         const current = APP_VERSION;
         const list = await gh('?per_page=20');
-        const ipaOf = (r) => (r.assets || []).find((a) => /^Anix-[\d.]+\.ipa$/i.test(a.name));
+        const ipaOf = (r) => (r.assets || []).find((a) => /^(NavixOne|Anix)-[\d.]+\.ipa$/i.test(a.name));
         const rel = (Array.isArray(list) ? list : []).find((r) => !r.draft && !r.prerelease && ipaOf(r)) || {};
         const version = String(rel.tag_name || '').replace(/^v/, '');
         const ipa = ipaOf(rel);
@@ -598,7 +598,7 @@
           current,
           version,
           notes: rel.body || '',
-          releaseUrl: rel.html_url || 'https://github.com/Naviuki/anix/releases/latest',
+          releaseUrl: rel.html_url || 'https://github.com/Naviuki/navixone/releases/latest',
           downloadUrl: ipa.browser_download_url,
         };
       },

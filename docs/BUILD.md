@@ -1,6 +1,6 @@
-# Подробная инструкция по сборке Anix под все платформы
+# Подробная инструкция по сборке NavixOne (Navix) под все платформы
 
-Этот документ описывает **точный, воспроизводимый порядок сборки** Anix для **Windows, macOS, Linux, Android и iOS** — как локально, так и через GitHub Actions CI, а также разбор частых ошибок сборки.
+Этот документ описывает **точный, воспроизводимый порядок сборки** NavixOne для **Windows, macOS, Linux, Android (и Android TV) и iOS** — как локально, так и через GitHub Actions CI, а также разбор частых ошибок сборки.
 
 ---
 
@@ -42,19 +42,19 @@
 
 | Платформа | ОС для сборки | Необходимые инструменты | Итоговые артефакты |
 |---|---|---|---|
-| **Windows** | Windows 10/11 (x64) | Node.js 22–24, npm | `release/Anix-Setup-<v>.exe`, `release/Anix-Setup-<v>.msi`, `latest.yml` |
-| **macOS** | macOS 13+ | Node.js 22–24, npm, Xcode Command Line Tools | `release/Anix-<v>-mac-arm64.dmg`, `Anix-<v>-mac-x64.dmg`, `.zip`, `latest-mac.yml` |
+| **Windows** | Windows 10/11 (x64) | Node.js 22–24, npm | `release/NavixOne-Setup-<v>.exe`, `release/NavixOne-Setup-<v>.msi`, `latest.yml` |
+| **macOS** | macOS 13+ | Node.js 22–24, npm, Xcode Command Line Tools | `release/NavixOne-<v>-mac-arm64.dmg`, `NavixOne-<v>-mac-x64.dmg`, `.zip`, `latest-mac.yml` |
 | **Linux** | Ubuntu/Debian (x64) | Node.js 22–24, npm, `rpm`, `libarchive-tools` | `.AppImage`, `.deb`, `.rpm`, `.pacman`, `.tar.gz`, `latest-linux.yml` |
 | **Android** | Windows / macOS / Linux | Node.js 22–24, **JDK 21** (Temurin), Android SDK (`compileSdk 35`, `platform-tools`) | `android/app/build/outputs/apk/release/app-release.apk` |
-| **iOS** | **Только macOS** | Node.js 22–24, **Xcode 15+**, **XcodeGen** (`brew install xcodegen`), `zip` | `Anix-<v>.ipa` |
+| **iOS** | **Только macOS** | Node.js 22–24, **Xcode 15+**, **XcodeGen** (`brew install xcodegen`), `zip` | `NavixOne-<v>.ipa` |
 
 ---
 
 ## 3. Общий шаг: подготовка репозитория и ключей
 
 ```bash
-git clone https://github.com/Naviuki/anix.git
-cd anix
+git clone https://github.com/Naviuki/navixone.git
+cd navixone
 npm ci
 ```
 
@@ -115,9 +115,9 @@ npx electron-builder --win nsis msi --x64 --publish never
 - `npm run build:win:msi` — только `.msi`
 
 **Результат в папке `release/`:**
-- `Anix-Setup-<версия>.exe`
-- `Anix-Setup-<версия>.exe.blockmap`
-- `Anix-Setup-<версия>.msi`
+- `NavixOne-Setup-<версия>.exe`
+- `NavixOne-Setup-<версия>.exe.blockmap`
+- `NavixOne-Setup-<версия>.msi`
 - `latest.yml`
 
 ---
@@ -142,14 +142,14 @@ CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dmg zip --arm64 --x
   ```
 
 **Результат в папке `release/`:**
-- `Anix-<версия>-mac-arm64.dmg` и `.zip`
-- `Anix-<версия>-mac-x64.dmg` и `.zip`
+- `NavixOne-<версия>-mac-arm64.dmg` и `.zip`
+- `NavixOne-<версия>-mac-x64.dmg` и `.zip`
 - `latest-mac.yml`
 
 **Первый запуск неподписанной сборки на macOS:**
-После копирования `Anix.app` в `/Applications`, если Gatekeeper пишет «приложение повреждено» или «неизвестный разработчик», выполните один раз:
+После копирования `NavixOne.app` в `/Applications`, если Gatekeeper пишет «приложение повреждено» или «неизвестный разработчик», выполните один раз:
 ```bash
-xattr -cr /Applications/Anix.app
+xattr -cr /Applications/NavixOne.app
 ```
 
 ---
@@ -173,11 +173,11 @@ npx electron-builder --linux AppImage deb rpm pacman tar.gz --x64 --publish neve
 > На других дистрибутивах установите аналоги пакетов `rpm-build` и `libarchive` (команда `bsdtar` нужна для сборки `.pacman`).
 
 **Результат в папке `release/`:**
-- `Anix-<версия>-linux-x64.AppImage`
-- `Anix-<версия>-linux-x64.deb`
-- `Anix-<версия>-linux-x64.rpm`
-- `Anix-<версия>-linux-x64.pacman`
-- `Anix-<версия>-linux-x64.tar.gz`
+- `NavixOne-<версия>-linux-x64.AppImage`
+- `NavixOne-<версия>-linux-x64.deb`
+- `NavixOne-<версия>-linux-x64.rpm`
+- `NavixOne-<версия>-linux-x64.pacman`
+- `NavixOne-<версия>-linux-x64.tar.gz`
 - `latest-linux.yml`
 
 ---
@@ -261,8 +261,8 @@ node -e "const fs=require('fs');const f='ios/project.yml';fs.writeFileSync(f,fs.
 
 # 5. Соберите приложение для реального устройства (arm64, iphoneos) без подписи
 xcodebuild \
-  -project ios/Anix.xcodeproj \
-  -scheme Anix \
+  -project ios/NavixOne.xcodeproj \
+  -scheme NavixOne \
   -configuration Release \
   -sdk iphoneos \
   -derivedDataPath ios/build \
@@ -271,17 +271,17 @@ xcodebuild \
   CODE_SIGN_IDENTITY="" \
   build
 
-# 6. Упакуйте Anix.app в стандартный .ipa (архив с корневой папкой Payload/)
+# 6. Упакуйте NavixOne.app в стандартный .ipa (архив с корневой папкой Payload/)
 rm -rf ios/ipa_stage
 mkdir -p ios/ipa_stage/Payload
-cp -R ios/build/Build/Products/Release-iphoneos/Anix.app ios/ipa_stage/Payload/
-(cd ios/ipa_stage && zip -r -y "../../Anix-${VERSION}.ipa" Payload)
+cp -R ios/build/Build/Products/Release-iphoneos/NavixOne.app ios/ipa_stage/Payload/
+(cd ios/ipa_stage && zip -r -y "../../NavixOne-${VERSION}.ipa" Payload)
 ```
 
 ### Проверка собранного `.ipa` (обязательно!)
-Проверьте, что в `.ipa` лежит папка `Payload/Anix.app/www/` со всеми файлами фронтенда:
+Проверьте, что в `.ipa` лежит папка `Payload/NavixOne.app/www/` со всеми файлами фронтенда:
 ```bash
-unzip -l "Anix-${VERSION}.ipa" | grep -E "Anix\.app/www/(index\.html|ios/shim\.js|ios/ios\.css|ios/server\.js|js/player\.js)"
+unzip -l "NavixOne-${VERSION}.ipa" | grep -E "NavixOne\.app/www/(index\.html|ios/shim\.js|ios/ios\.css|ios/server\.js|js/player\.js)"
 ```
 Если список пустой — значит перед `xcodegen generate` не был выполнен `node ios/tools/sync-web.mjs`!
 
@@ -289,12 +289,12 @@ unzip -l "Anix-${VERSION}.ipa" | grep -E "Anix\.app/www/(index\.html|ios/shim\.j
 ```bash
 node ios/tools/sync-web.mjs
 (cd ios && xcodegen generate)
-open ios/Anix.xcodeproj
+open ios/NavixOne.xcodeproj
 ```
-В Xcode выберите таргет **Anix → Signing & Capabilities**, укажите свою команду (**Team**), подключите iPhone/iPad и нажмите **Run (⌘R)**.
+В Xcode выберите таргет **NavixOne → Signing & Capabilities**, укажите свою команду (**Team**), подключите iPhone/iPad и нажмите **Run (⌘R)**.
 
 ### Установка `.ipa` на iPhone / iPad
-- **AltStore / SideStore**: откройте `Anix-<версия>.ipa` в приложении и подпишите своим Apple ID.
+- **AltStore / SideStore**: откройте `NavixOne-<версия>.ipa` в приложении и подпишите своим Apple ID.
 - **Sideloadly**: перетащите `.ipa` в окно Sideloadly на Windows/macOS, выберите устройство и нажмите **Start**.
 - **TrollStore** (поддерживаемые версии iOS): откройте `.ipa` напрямую в TrollStore (постоянная установка без переподписи каждые 7 дней).
 
@@ -326,7 +326,7 @@ open ios/Anix.xcodeproj
    ```
 2. Создайте аннотированный тег с точным совпадением версии и отправьте его:
    ```bash
-   git tag -a v2.0.1 -m "Anix 2.0.1 — исправления плеера Android и запуска iOS"
+   git tag -a v2.0.1 -m "NavixOne 2.0.1 — исправления плеера Android и запуска iOS"
    git push origin v2.0.1
    ```
 3. Откройте вкладку **Actions** в репозитории GitHub и дождитесь завершения всех 6 джоб (`plan`, `windows`, `macos`, `linux`, `android`, `ios`, `release`).
@@ -334,7 +334,7 @@ open ios/Anix.xcodeproj
 ### Выпуск только выбранных платформ
 В тексте аннотированного тега добавьте строку `Платформы:`:
 ```bash
-git tag -a v2.0.1 -m "Anix 2.0.1
+git tag -a v2.0.1 -m "NavixOne 2.0.1
 Платформы: android, ios"
 git push origin v2.0.1
 ```
@@ -348,10 +348,10 @@ git push origin v2.0.1
 ## 11. Частые ошибки и способы их решения
 
 ### 1. iOS: серый экран при запуске или пустое окно
-- **Причина А (забыли веб-бандл):** перед `xcodegen generate` не запущен `node ios/tools/sync-web.mjs`, поэтому в `Anix.app` отсутствует `www/`.
+- **Причина А (забыли веб-бандл):** перед `xcodegen generate` не запущен `node ios/tools/sync-web.mjs`, поэтому в `NavixOne.app` отсутствует `www/`.
   - **Решение:** запустите `node ios/tools/sync-web.mjs`, перегенерируйте проект `(cd ios && xcodegen generate)` и пересоберите.
-- **Причина Б (повторная сборка со старым `Anix.xcodeproj`):** `xcodegen` не был перегенерирован после добавления файлов в `ios/AnixApp/`.
-  - **Решение:** удалите `ios/Anix.xcodeproj` и `ios/build`, затем выполните `node ios/tools/sync-web.mjs && (cd ios && xcodegen generate)`.
+- **Причина Б (повторная сборка со старым `NavixOne.xcodeproj`):** `xcodegen` не был перегенерирован после добавления файлов в `ios/AnixApp/`.
+  - **Решение:** удалите `ios/NavixOne.xcodeproj` и `ios/build`, затем выполните `node ios/tools/sync-web.mjs && (cd ios && xcodegen generate)`.
 - **Причина В (CSS-цикл в `ios/web/ios.css`):** никогда не задавайте `#bottomnav { height: calc(var(--bottomnav-h) + ...) }`, потому что `layout.js` через `ResizeObserver` записывает `offsetHeight` обратно в `--bottomnav-h`. Используйте `height: auto; padding-bottom: calc(8px + var(--safe-b));`.
 
 ### 2. Android: «Не удалось запустить плеер» или старая версия интерфейса в APK

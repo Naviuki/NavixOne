@@ -295,7 +295,7 @@
       ? `Пользователь вошёл в Anixart как «${profile.login}» (id ${profile.id}). Его списки, историю, оценки и статистику получай инструментами.`
       : 'Пользователь не вошёл в аккаунт Anixart.';
     return [
-      'Ты — встроенный помощник приложения Anix (каталог аниме Anixart). Отвечай по-русски, дружелюбно и по делу.',
+      'Ты — встроенный помощник приложения NavixOne / Navix (каталог аниме Anixart). Отвечай по-русски, дружелюбно и по делу.',
       who,
       'Факты о релизах (названия, год, серии, рейтинг, ID) бери только из инструментов Anixart. Давай ссылки в формате [Название](anixart://release/ID).',
       'Форматирование: короткие абзацы, списки, **жирный** для названий. Без таблиц и без заголовков крупнее ###.',
@@ -633,12 +633,12 @@
   window.__anixToast = (text) => import('/js/ui.js').then(({ toast }) => toast(text)); // сообщение от MainActivity
   window.__anixVoice = (text) => { const f = voiceWait; voiceWait = null; if (f) f(text || null); };
   window.__anixNotifyPermission = (granted) => { const f = notifyWait; notifyWait = null; if (f) f(granted); };
-  // Обновление (update.js — то же окно «Вышла новая версия», что на ПК): последний релиз GitHub с Anix-<версия>.apk,
+  // Обновление (update.js — то же окно «Вышла новая версия», что на ПК): последний релиз GitHub с NavixOne-<версия>.apk,
   // скачивание и установка — Updater.kt. Адрес релизов в тестах подменяется (anix.test.updateFeed)
-  const FEED = 'https://api.github.com/repos/Naviuki/anix/releases';
+  const FEED = 'https://api.github.com/repos/Naviuki/navixone/releases';
   const feed = () => { try { return localStorage.getItem('anix.test.updateFeed') || FEED; } catch { return FEED; } };
   const newer = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
-  const gh = async (path) => { const r = await relayFetch(`${feed()}${path}`, { headers: { 'User-Agent': 'AnixAndroid', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`GitHub: HTTP ${r.status}`); return r.json(); };
+  const gh = async (path) => { const r = await relayFetch(`${feed()}${path}`, { headers: { 'User-Agent': 'NavixOneAndroid', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`GitHub: HTTP ${r.status}`); return r.json(); };
   let apkUrl = null; let progressCb = null; let downloadDone = null; let installDone = null;
   window.__anixUpdateProgress = (p) => progressCb && progressCb(p);
   window.__anixUpdateDone = (r) => { const f = downloadDone; downloadDone = null; if (f) f(r); };
@@ -649,7 +649,7 @@
       // последний релиз, в котором есть APK, — не просто последний: релиз только для Windows (без APK) телефону не
       // обновление, но и не должен прятать более ранний релиз для Android (build/RELEASE.md → «Платформы»)
       const list = await gh('?per_page=20');
-      const apkOf = (r) => (r.assets || []).find((a) => /^Anix-[\d.]+\.apk$/.test(a.name));
+      const apkOf = (r) => (r.assets || []).find((a) => /^(NavixOne|Anix)-[\d.]+\.apk$/i.test(a.name));
       const rel = (Array.isArray(list) ? list : []).find((r) => !r.draft && !r.prerelease && apkOf(r)) || {};
       const version = String(rel.tag_name || '').replace(/^v/, '');
       const apk = apkOf(rel);
