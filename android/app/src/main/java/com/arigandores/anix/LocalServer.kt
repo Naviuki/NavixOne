@@ -148,8 +148,8 @@ class LocalServer(private val assets: AssetManager) {
         out.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 
-    private fun send(out: OutputStream, status: Int, body: ByteArray, type: String, extra: List<Pair<String, String>> = emptyList()) {
-        writeHead(out, status, listOf("Content-Type" to type, "Content-Length" to body.size.toString(), "Cache-Control" to "no-store") + extra)
+    private fun send(out: OutputStream, status: Int, body: ByteArray, type: String, extra: List<Pair<String, String>> = emptyList(), cacheControl: String = "no-store") {
+        writeHead(out, status, listOf("Content-Type" to type, "Content-Length" to body.size.toString(), "Cache-Control" to cacheControl) + extra)
         out.write(body)
     }
 
@@ -323,7 +323,8 @@ class LocalServer(private val assets: AssetManager) {
             return send(out, 404, "not found".toByteArray(), "text/plain")
         }
         val ext = p.substringAfterLast('.', "").lowercase()
-        send(out, 200, data, MIME[ext] ?: "application/octet-stream")
+        val cc = if (ext == "html" || ext == "htm") "no-cache" else "public, max-age=3600"
+        send(out, 200, data, MIME[ext] ?: "application/octet-stream", cacheControl = cc)
     }
 
     companion object {

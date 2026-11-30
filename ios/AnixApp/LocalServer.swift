@@ -14,20 +14,52 @@ private final class NoRedirectDelegate: NSObject, URLSessionTaskDelegate {
   }
 }
 
-final class LocalServer {
+private final class StreamTaskContext {
+  let conn: NWConnection
+  let method: String
+  let origUrl: URL
+  let referer: String
+  let ua: String
+  let cookie: String
+  let origin: String
+
+  var httpResponse: HTTPURLResponse?
+  var headersSent = false
+  var bufferingM3U8 = false
+  var sniffing = false
+  var buffer = Data()
+  var closed = false
+
+  init(conn: NWConnection, method: String, origUrl: URL, referer: String, ua: String, cookie: String, origin: String) {
+    self.conn = conn
+    self.method = method
+    self.origUrl = origUrl
+    self.referer = referer
+    self.ua = ua
+    self.cookie = cookie
+    self.origin = origin
+  }
+}
+
+final class LocalServer: NSObject, URLSessionDataDelegate {
+  private static let preferredPorts: [UInt16] = Array(38371...38380)
+
   let relayKey: String
   private let wwwRoot: URL
   private var listener: NWListener?
   private let queue = DispatchQueue(label: "com.naviuki.anix.localserver", qos: .userInitiated)
-  private let defaultSession: URLSession
-  private let noRedirectSession: URLSession
+  private var defaultSession: URLSession!
+  private var noRedirectSession: URLSession!
+  private var streamSession: URLSession!
   private let noRedirectDelegate = NoRedirectDelegate()
+  private var streamTasks: [Int: StreamTaskContext] = [:]
 
   private(set) var port: UInt16 = 0
 
   init(wwwRoot: URL) {
     self.wwwRoot = wwwRoot
     self.relayKey = LocalServer.generateKey()
+    super.init()
 
     let cfg = URLSessionConfiguration.ephemeral
     cfg.timeoutIntervalForRequest = 30
@@ -42,6 +74,16 @@ final class LocalServer {
     noRedirCfg.httpShouldSetCookies = false
     noRedirCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
     self.noRedirectSession = URLSession(configuration: noRedirCfg, delegate: noRedirectDelegate, delegateQueue: nil)
+
+    let streamCfg = URLSessionConfiguration.ephemeral
+    streamCfg.timeoutIntervalForRequest = 30
+    streamCfg.timeoutIntervalForResource = 600
+    streamCfg.httpShouldSetCookies = false
+    streamCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+    let streamOpQueue = OperationQueue()
+    streamOpQueue.underlyingQueue = queue
+    streamOpQueue.maxConcurrentOperationCount = 1
+    self.streamSession = URLSession(configuration: streamCfg, delegate: self, delegateQueue: streamOpQueue)
   }
 
   private static func generateKey() -> String {
@@ -51,28 +93,42 @@ final class LocalServer {
   }
 
   func start(completion: @escaping (Result<UInt16, Error>) -> Void) {
+    // Детерминированный порт (38371..38380), чтобы WKWebView сохранял localStorage между перезапусками
+    tryBindPort(candidates: LocalServer.preferredPorts, index: 0, completion: completion)
+  }
+
+  private func tryBindPort(candidates: [UInt16], index: Int, completion: @escaping (Result<UInt16, Error>) -> Void) {
+    let targetPort: NWEndpoint.Port = index < candidates.count
+      ? (NWEndpoint.Port(rawValue: candidates[index]) ?? .any)
+      : .any
+
     do {
       let params = NWParameters.tcp
       params.allowLocalEndpointReuse = true
-      params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: .any)
+      params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: targetPort)
       let listener = try NWListener(using: params)
       self.listener = listener
 
-      var completed = false
+      var settled = false
       listener.stateUpdateHandler = { [weak self] state in
         guard let self = self else { return }
         switch state {
         case .ready:
           let p = listener.port?.rawValue ?? 0
           self.port = p
-          if !completed {
-            completed = true
+          if !settled {
+            settled = true
             DispatchQueue.main.async { completion(.success(p)) }
           }
         case .failed(let err):
-          if !completed {
-            completed = true
-            DispatchQueue.main.async { completion(.failure(err)) }
+          if !settled {
+            settled = true
+            listener.cancel()
+            if index < candidates.count {
+              self.tryBindPort(candidates: candidates, index: index + 1, completion: completion)
+            } else {
+              DispatchQueue.main.async { completion(.failure(err)) }
+            }
           }
         default:
           break
@@ -84,13 +140,18 @@ final class LocalServer {
       }
       listener.start(queue: queue)
     } catch {
-      DispatchQueue.main.async { completion(.failure(error)) }
+      if index < candidates.count {
+        tryBindPort(candidates: candidates, index: index + 1, completion: completion)
+      } else {
+        DispatchQueue.main.async { completion(.failure(error)) }
+      }
     }
   }
 
   func stop() {
     listener?.cancel()
     listener = nil
+    streamSession.invalidateAndCancel()
   }
 
   // MARK: - HTTP Connection Handling
@@ -236,7 +297,7 @@ final class LocalServer {
       urlReq.httpBody = req.body
     }
 
-    let session = follow ? defaultSession : noRedirectSession
+    let session = follow ? defaultSession! : noRedirectSession!
     let task = session.dataTask(with: urlReq) { [weak self] data, response, error in
       guard let self = self else { conn.cancel(); return }
       if let error = error {
@@ -279,7 +340,7 @@ final class LocalServer {
     task.resume()
   }
 
-  // MARK: - /stream (MP4 & HLS proxy with m3u8 rewriting)
+  // MARK: - /stream (Streaming MP4 & HLS proxy with m3u8 rewriting)
 
   private func handleStream(_ req: ParsedRequest, conn: NWConnection) {
     func qp(_ name: String) -> String? {
@@ -303,40 +364,61 @@ final class LocalServer {
     if !origin.isEmpty { urlReq.setValue(origin, forHTTPHeaderField: "Origin") }
     if let range = req.headers["range"] { urlReq.setValue(range, forHTTPHeaderField: "Range") }
 
-    let task = defaultSession.dataTask(with: urlReq) { [weak self] data, response, error in
-      guard let self = self else { conn.cancel(); return }
-      if let error = error {
-        self.sendSimple(conn: conn, status: 502, body: error.localizedDescription)
-        return
-      }
-      guard let http = response as? HTTPURLResponse else {
-        self.sendSimple(conn: conn, status: 502, body: "Invalid upstream response")
-        return
-      }
-      let finalUrl = http.url ?? url
-      let ct = (http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream")
-      let lowerCt = ct.lowercased()
-      let rawData = data ?? Data()
-      let isM3U8 = lowerCt.contains("mpegurl") ||
-        finalUrl.pathExtension.lowercased() == "m3u8" ||
-        (rawData.count >= 7 && String(data: rawData.prefix(7), encoding: .utf8) == "#EXTM3U")
+    let task = streamSession.dataTask(with: urlReq)
+    let ctx = StreamTaskContext(
+      conn: conn,
+      method: req.method,
+      origUrl: url,
+      referer: referer,
+      ua: ua,
+      cookie: cookie,
+      origin: origin
+    )
+    streamTasks[task.taskIdentifier] = ctx
 
-      if isM3U8 && req.method != "HEAD", let text = String(data: rawData, encoding: .utf8) {
-        let rewritten = self.rewriteM3U8(text, baseUrl: finalUrl, referer: referer, ua: ua, cookie: cookie, origin: origin)
-        let outData = Data(rewritten.utf8)
-        self.sendResponse(
-          conn: conn,
-          status: http.statusCode,
-          headers: [
-            "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
-            "Access-Control-Allow-Origin": "*",
-            "Cache-Control": "no-cache",
-          ],
-          body: outData
-        )
-        return
+    // Если плеер закрыл соединение (например, при перемотке), сразу отменяем загрузку сегмента
+    conn.stateUpdateHandler = { [weak self, weak task] state in
+      switch state {
+      case .failed, .cancelled:
+        if let task = task {
+          self?.queue.async {
+            if let c = self?.streamTasks[task.taskIdentifier] {
+              c.closed = true
+            }
+            task.cancel()
+          }
+        }
+      default:
+        break
       }
+    }
 
+    task.resume()
+  }
+
+  // MARK: - URLSessionDataDelegate (runs on `queue`)
+
+  func urlSession(
+    _ session: URLSession,
+    dataTask: URLSessionDataTask,
+    didReceive response: URLResponse,
+    completionHandler: @escaping (URLSession.ResponseDisposition) -> Void
+  ) {
+    guard let ctx = streamTasks[dataTask.taskIdentifier], !ctx.closed else {
+      completionHandler(.cancel)
+      return
+    }
+    guard let http = response as? HTTPURLResponse else {
+      sendSimple(conn: ctx.conn, status: 502, body: "Invalid upstream response")
+      ctx.closed = true
+      streamTasks.removeValue(forKey: dataTask.taskIdentifier)
+      completionHandler(.cancel)
+      return
+    }
+    ctx.httpResponse = http
+
+    if ctx.method == "HEAD" {
+      let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
       var respHeaders: [String: String] = [
         "Content-Type": ct,
         "Access-Control-Allow-Origin": "*",
@@ -345,15 +427,146 @@ final class LocalServer {
       if let cr = http.value(forHTTPHeaderField: "Content-Range") {
         respHeaders["Content-Range"] = cr
       }
-      self.sendResponse(
-        conn: conn,
-        status: http.statusCode,
-        headers: respHeaders,
-        body: req.method == "HEAD" ? Data() : rawData,
-        overrideLength: req.method == "HEAD" ? Int(http.value(forHTTPHeaderField: "Content-Length") ?? "0") : nil
-      )
+      let len = Int(http.value(forHTTPHeaderField: "Content-Length") ?? "0") ?? 0
+      sendResponse(conn: ctx.conn, status: http.statusCode, headers: respHeaders, body: Data(), overrideLength: len)
+      ctx.closed = true
+      streamTasks.removeValue(forKey: dataTask.taskIdentifier)
+      completionHandler(.cancel)
+      return
     }
-    task.resume()
+
+    let finalUrl = http.url ?? ctx.origUrl
+    let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+    let lowerCt = ct.lowercased()
+    let lowerUrl = finalUrl.absoluteString.lowercased()
+    let definitelyM3U8 = lowerCt.contains("mpegurl") ||
+      finalUrl.pathExtension.lowercased() == "m3u8" ||
+      lowerUrl.contains(".m3u8")
+
+    if definitelyM3U8 {
+      ctx.bufferingM3U8 = true
+      completionHandler(.allow)
+      return
+    }
+
+    let expLen = http.expectedContentLength
+    let couldBeM3U8 = !lowerCt.hasPrefix("video/") &&
+      !lowerCt.hasPrefix("audio/") &&
+      (expLen < 0 || expLen <= 2 * 1024 * 1024) &&
+      (lowerCt.contains("text") || lowerCt.contains("octet-stream") || lowerCt.isEmpty)
+
+    if couldBeM3U8 {
+      ctx.sniffing = true
+    } else {
+      sendStreamHead(ctx: ctx, http: http)
+    }
+    completionHandler(.allow)
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    guard let ctx = streamTasks[dataTask.taskIdentifier], !ctx.closed, !data.isEmpty else { return }
+
+    if ctx.bufferingM3U8 {
+      // Ограничиваем буфер плейлиста (8 МБ), чтобы избежать OOM
+      if ctx.buffer.count + data.count <= 8 * 1024 * 1024 {
+        ctx.buffer.append(data)
+      }
+      return
+    }
+
+    if ctx.sniffing {
+      ctx.buffer.append(data)
+      if ctx.buffer.count < 7 { return }
+      ctx.sniffing = false
+      if let prefix = String(data: ctx.buffer.prefix(7), encoding: .utf8), prefix == "#EXTM3U" {
+        ctx.bufferingM3U8 = true
+        return
+      }
+      if let http = ctx.httpResponse {
+        sendStreamHead(ctx: ctx, http: http)
+      }
+      let initial = ctx.buffer
+      ctx.buffer = Data()
+      ctx.conn.send(content: initial, completion: .idempotent)
+      return
+    }
+
+    ctx.conn.send(content: data, completion: .idempotent)
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    guard let ctx = streamTasks.removeValue(forKey: task.taskIdentifier) else { return }
+    if ctx.closed { return }
+    ctx.closed = true
+
+    if let error = error {
+      if !ctx.headersSent {
+        sendSimple(conn: ctx.conn, status: 502, body: error.localizedDescription)
+      } else {
+        ctx.conn.cancel()
+      }
+      return
+    }
+
+    guard let http = ctx.httpResponse else {
+      sendSimple(conn: ctx.conn, status: 502, body: "Empty upstream response")
+      return
+    }
+
+    if ctx.bufferingM3U8 {
+      let finalUrl = http.url ?? ctx.origUrl
+      let text = String(data: ctx.buffer, encoding: .utf8) ?? String(data: ctx.buffer, encoding: .isoLatin1) ?? ""
+      let rewritten = rewriteM3U8(text, baseUrl: finalUrl, referer: ctx.referer, ua: ctx.ua, cookie: ctx.cookie, origin: ctx.origin)
+      sendResponse(
+        conn: ctx.conn,
+        status: http.statusCode,
+        headers: [
+          "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
+          "Access-Control-Allow-Origin": "*",
+          "Cache-Control": "no-cache",
+        ],
+        body: Data(rewritten.utf8)
+      )
+      return
+    }
+
+    if ctx.sniffing {
+      ctx.sniffing = false
+      sendStreamHead(ctx: ctx, http: http, explicitLength: ctx.buffer.count)
+      let payload = ctx.buffer
+      ctx.buffer = Data()
+      ctx.conn.send(content: payload, isComplete: true, completion: .contentProcessed { _ in
+        ctx.conn.cancel()
+      })
+      return
+    }
+
+    if !ctx.headersSent {
+      sendStreamHead(ctx: ctx, http: http, explicitLength: 0)
+    }
+    ctx.conn.send(content: nil, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+      ctx.conn.cancel()
+    })
+  }
+
+  private func sendStreamHead(ctx: StreamTaskContext, http: HTTPURLResponse, explicitLength: Int? = nil) {
+    guard !ctx.headersSent else { return }
+    ctx.headersSent = true
+    let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+    var head = "HTTP/1.1 \(http.statusCode) \(reasonPhrase(http.statusCode))\r\n"
+    head += "Content-Type: \(ct)\r\n"
+    head += "Access-Control-Allow-Origin: *\r\n"
+    head += "Accept-Ranges: bytes\r\n"
+    if let cr = http.value(forHTTPHeaderField: "Content-Range") {
+      head += "Content-Range: \(cr)\r\n"
+    }
+    if let len = explicitLength {
+      head += "Content-Length: \(len)\r\n"
+    } else if let cl = http.value(forHTTPHeaderField: "Content-Length") {
+      head += "Content-Length: \(cl)\r\n"
+    }
+    head += "Connection: close\r\n\r\n"
+    ctx.conn.send(content: Data(head.utf8), completion: .idempotent)
   }
 
   private func streamProxyURL(_ target: String, baseUrl: URL, referer: String, ua: String, cookie: String, origin: String) -> String {
@@ -432,12 +645,14 @@ final class LocalServer {
       sendSimple(conn: conn, status: 404, body: "Not Found")
       return
     }
+    let ext = target.pathExtension.lowercased()
+    let cacheControl = (ext == "html" || ext == "htm") ? "no-cache" : "public, max-age=3600"
     sendResponse(
       conn: conn,
       status: 200,
       headers: [
-        "Content-Type": mimeType(for: target.pathExtension.lowercased()),
-        "Cache-Control": "no-cache",
+        "Content-Type": mimeType(for: ext),
+        "Cache-Control": cacheControl,
       ],
       body: req.method == "HEAD" ? Data() : data,
       overrideLength: req.method == "HEAD" ? data.count : nil
@@ -503,6 +718,7 @@ final class LocalServer {
     case 400: return "Bad Request"
     case 403: return "Forbidden"
     case 404: return "Not Found"
+    case 416: return "Range Not Satisfiable"
     case 502: return "Bad Gateway"
     case 599: return "Relay Error"
     default: return "Status"

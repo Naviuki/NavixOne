@@ -73,6 +73,7 @@ const DEFAULTS = {
   FORCE_SHOULD_USE_MIRROR_URLS: false,
   SHOULD_USE_MIRROR_URLS: false,
   ECONOMY_MODE: false,
+  REDUCED_FX: false,
   // Навигация и Android TV
   NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'top'
   TV_MODE: 'auto', // 'auto' | 'on' | 'off'

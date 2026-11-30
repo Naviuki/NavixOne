@@ -940,6 +940,38 @@ html.economy *, html.economy *::before, html.economy *::after { animation-durati
 html.economy .spinner, html.economy .ai-spin { animation-duration: 1.1s !important; }
 html.economy .sk, html.economy .ai-typing span { animation: none !important; }
 
+/* Опциональные «Упрощённые визуальные эффекты» (REDUCED_FX): убираем тяжёлый backdrop-filter и тени */
+html.reduced-fx *, html.reduced-fx *::before, html.reduced-fx *::after {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html.reduced-fx[data-nav="dock"] #bottomnav {
+  background: var(--nav-bg);
+  box-shadow: none;
+  border-color: var(--sep);
+}
+html.reduced-fx .player-menu,
+html.reduced-fx .party-panel,
+html.reduced-fx .p-hint,
+html.reduced-fx .dialog,
+html.reduced-fx .sheet,
+html.reduced-fx .menu-pop {
+  box-shadow: none !important;
+}
+html.reduced-fx .player-menu,
+html.reduced-fx .party-panel,
+html.reduced-fx .p-hint {
+  background: rgba(24, 24, 24, .97) !important;
+}
+html.reduced-fx .poster,
+html.reduced-fx .card,
+html.reduced-fx .player-overlay.mini {
+  box-shadow: none !important;
+}
+
+/* Изоляция перерасчёта раскладки на карточках списков — заметно плавнее скролл на мобильных WebView без потерь в дизайне */
+.release-row, .release-card, .ep-row, .comment, .article, .type-row { contain: layout style; }
+
 /* ---------- Скелетоны (вместо лоадеров: та же раскладка, что у контента, без прыжков) ---------- */
 :root { --sk: rgba(0,0,0,.07); --sk-hi: rgba(0,0,0,.025); }
 :root[data-theme="dark"] { --sk: rgba(255,255,255,.07); --sk-hi: rgba(255,255,255,.14); }

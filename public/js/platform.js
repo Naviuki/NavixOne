@@ -30,7 +30,7 @@ export const has = {
   discord: !MOBILE,
   externalPlayer: !MOBILE,
   sharpen: MOBILE, // улучшение картинки на телефоне: резкость и Anime4K (player.js)
-  framegen: hasFrameGenGpu(), // генератор кадров (WebGL2)
+  framegen: !MOBILE && hasFrameGenGpu(), // генератор кадров (WebGL2, десктоп)
 };
 
 // Название приложения в «О приложении» и подсказках

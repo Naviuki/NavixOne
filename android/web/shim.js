@@ -677,11 +677,14 @@
   // Встроенный плеер: открыт (не мини-плеер) — горизонталь без системных полос; идёт серия — экран не гаснет,
   // а при сворачивании — «картинка в картинке» (MainActivity)
   let lastOpen = null; let lastPlaying = null;
-  const playerVideo = () => document.querySelector('.player-overlay video');
+  let watchedOverlay = null;
+  let syncScheduled = false;
+  const playerVideo = () => (watchedOverlay && watchedOverlay.isConnected ? watchedOverlay.querySelector('video') : document.querySelector('.player-overlay video'));
   const syncPlayer = () => {
-    const ov = document.querySelector('.player-overlay');
+    syncScheduled = false;
+    const ov = (watchedOverlay && watchedOverlay.isConnected) ? watchedOverlay : document.querySelector('.player-overlay');
     const open = !!ov && !ov.classList.contains('mini');
-    const v = playerVideo();
+    const v = ov ? ov.querySelector('video') : null;
     const playing = !!v && !v.paused && !v.ended;
     if (open !== lastOpen) {
       lastOpen = open;
@@ -691,8 +694,29 @@
     }
     if (playing !== lastPlaying) { lastPlaying = playing; bridge.setPlaying(playing); }
   };
-  new MutationObserver(syncPlayer).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-  for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) document.addEventListener(ev, syncPlayer, true);
+  const scheduleSync = () => {
+    if (syncScheduled) return;
+    syncScheduled = true;
+    requestAnimationFrame(syncPlayer);
+  };
+  const overlayClassObs = new MutationObserver(scheduleSync);
+  const trackOverlay = () => {
+    const ov = document.querySelector('.player-overlay');
+    if (ov !== watchedOverlay) {
+      overlayClassObs.disconnect();
+      watchedOverlay = ov;
+      if (ov) overlayClassObs.observe(ov, { attributes: true, attributeFilter: ['class'] });
+    }
+    scheduleSync();
+  };
+  const attachBodyObserver = () => {
+    if (!document.body) return;
+    new MutationObserver(trackOverlay).observe(document.body, { childList: true });
+    trackOverlay();
+  };
+  if (document.body) attachBodyObserver();
+  else document.addEventListener('DOMContentLoaded', attachBodyObserver, { once: true });
+  for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) document.addEventListener(ev, scheduleSync, true);
   window.__anixPip = (on) => { document.documentElement.classList.toggle('android-pip', !!on); };
   // приложение скрыто (ушли без PiP, закрыли окно PiP, погас экран — MainActivity.onStop): вход в PiP onStop не вызывает
   window.__anixPause = () => { const v = playerVideo(); if (v && !v.paused) v.pause(); };

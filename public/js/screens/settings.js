@@ -95,6 +95,12 @@ function lookSection() {
     toggle('ic_tune', 'Режим Android TV',
       'Активирует D-pad навигацию с пульта и оптимизирует сетки для ТВ-экрана (на Android TV включается автоматически)',
       { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); } }),
+    toggle('ic_preference_appearance', 'Упрощённые визуальные эффекты',
+      'Отключает размытие фона (blur) и декоративные тени — делает интерфейс плавнее на слабых устройствах',
+      'REDUCED_FX', (on) => {
+        document.documentElement.classList.toggle('reduced-fx', !!on);
+        try { localStorage.setItem('anixart.reducedfx.resolved', on ? '1' : '0'); } catch { /* ignore */ }
+      }),
     cat('Отображение'),
     choice('ic_preference_appearance', 'Вид списков', [[0, 'Список'], [1, 'Сетка']], () => prefs.get('VIEW_TYPE') || 0, (v) => prefs.set('VIEW_TYPE', v)),
     // то же, что «Вкладка по умолчанию» в ic_tune на Главной (home.js)

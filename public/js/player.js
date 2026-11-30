@@ -252,6 +252,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (on) { closeMenu(); pop?.close(); showUnlock(); hint('Касания отключены — снять: замок или «Назад»', 2200); } else { unlockBtn.classList.remove('show'); poke(); }
     window.anixartNative?.lockOrientation?.(on);
   }
+  let fg = null;
   function setFit(i, say) {
     fit = i;
     if (MOBILE) video.style.objectFit = FITS[i][0];
@@ -314,7 +315,6 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   }, 3000);
   applyEnhance();
   if (sharpen) video.addEventListener('loadedmetadata', () => { a4kFrom = 0; applyEnhance(); }); // новая серия — снова лучшая
-  if (MOBILE) setFit(fit);
   const ov = h('div', { class: 'player-overlay', tabindex: '-1' }, top, stage, skipRow, controls, unlockBtn);
 
   // --- Улучшение картинки (апскейл нейросетью, upscale/index.js) и шторка сравнения ---
@@ -323,7 +323,6 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     h('div', { class: 'line' }), splitKnob, h('span', { class: 'lbl l' }, 'Оригинал'), h('span', { class: 'lbl r' }, 'Улучшено'));
   stage.append(splitEl);
   let upLogged = '';
-  let fg = null;
   let splitVal = 0;
   function syncSplit(v = splitVal) {
     splitVal = v;
@@ -350,13 +349,26 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     onFrameDrawn: (cv, mt) => { if (fg && fg.mode !== 'off') fg.pushFrame(cv, mt); },
   });
   const upCanvas = stage.querySelector('.up-canvas');
-  fg = createFrameGen({
+  fg = has.framegen ? createFrameGen({
     video, stage,
     getSource: () => up.activeCanvas || (a4k?.active?.() ? a4k.canvas : null) || (sharpen && (prefs.get('PLAYER_SHARPEN') || 'off') !== 'off' && !sharpen.canvas.hidden ? sharpen.canvas : null) || video,
     isExternalDriven: () => !!up.activeCanvas,
     onChange: () => { syncSplit(splitVal); refreshMenu(); },
     onNotice: (text) => { toast(text); window.__anixLog?.(`framegen: ${text}`); },
-  });
+  }) : {
+    canvas: { hidden: true },
+    mode: 'off',
+    smoothness: 'balanced',
+    status: { state: 'off', text: '' },
+    setMode() {},
+    setSmoothness() {},
+    setSplit() {},
+    setHoldOriginal() {},
+    pushFrame() {},
+    relayout() {},
+    destroy() {},
+  };
+  if (MOBILE) setFit(fit);
   ov.upscale = up; // для тестов и отладки
   ov.framegen = fg;
   ov.sharpen = sharpen; Object.defineProperty(ov, 'anime4k', { get: () => a4k }); Object.defineProperty(ov, 'anime4kChain', { get: () => a4kChain }); // для тестов

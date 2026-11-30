@@ -244,6 +244,8 @@ export async function startEpisode({ release, type, source, episodes, index, sor
     if (player === 2) openBuiltinPlayer({ release, episodes, index, sort, resolved: res, dub: type.name, typeId: type.id, startAt });
     else openThirdParty(ep, release, res, { start: startAt == null ? undefined : startAt / 1000 }); // без места — с сохранённого
   } catch (e) {
+    console.error('startEpisode:', e);
+    window.__anixLog?.(`player error: ${(e && (e.stack || e.message)) || e}`);
     dialog({
       title: t('error_cannot_launch_player'),
       content: h('p', null, `${t('error_cannot_play_in_selected_player')}`),

@@ -616,11 +616,13 @@
 
   // Плеер: скрывать системную полосу и не гасить экран во время воспроизведения
   let lastOpen = null; let lastPlaying = null;
-  const playerVideo = () => document.querySelector('.player-overlay video');
+  let watchedOverlay = null;
+  let syncScheduled = false;
   const syncPlayer = () => {
-    const ov = document.querySelector('.player-overlay');
+    syncScheduled = false;
+    const ov = (watchedOverlay && watchedOverlay.isConnected) ? watchedOverlay : document.querySelector('.player-overlay');
     const open = !!ov && !ov.classList.contains('mini');
-    const v = playerVideo();
+    const v = ov ? ov.querySelector('video') : null;
     const playing = !!v && !v.paused && !v.ended;
     if (open !== lastOpen) {
       lastOpen = open;
@@ -633,8 +635,29 @@
       post('setPlaying', { playing });
     }
   };
-  new MutationObserver(syncPlayer).observe(document.documentElement, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-  for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) document.addEventListener(ev, syncPlayer, true);
+  const scheduleSync = () => {
+    if (syncScheduled) return;
+    syncScheduled = true;
+    requestAnimationFrame(syncPlayer);
+  };
+  const overlayClassObs = new MutationObserver(scheduleSync);
+  const trackOverlay = () => {
+    const ov = document.querySelector('.player-overlay');
+    if (ov !== watchedOverlay) {
+      overlayClassObs.disconnect();
+      watchedOverlay = ov;
+      if (ov) overlayClassObs.observe(ov, { attributes: true, attributeFilter: ['class'] });
+    }
+    scheduleSync();
+  };
+  const attachBodyObserver = () => {
+    if (!document.body) return;
+    new MutationObserver(trackOverlay).observe(document.body, { childList: true });
+    trackOverlay();
+  };
+  if (document.body) attachBodyObserver();
+  else document.addEventListener('DOMContentLoaded', attachBodyObserver, { once: true });
+  for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) document.addEventListener(ev, scheduleSync, true);
 
   // Цвет статус-бара по теме приложения
   const syncTheme = () => post('setTheme', { dark: document.documentElement.dataset.theme !== 'light' });

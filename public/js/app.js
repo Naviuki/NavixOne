@@ -64,6 +64,7 @@ async function main() {
   applyTheme();
   initTitlebar(); // шапка окна в приложении для Windows: полоса и кнопки окна в цвет экрана
   if (prefs.get('ECONOMY_MODE')) document.documentElement.classList.add('economy'); // режим экономии: без анимаций
+  if (prefs.get('REDUCED_FX')) document.documentElement.classList.add('reduced-fx'); // упрощённые эффекты: без blur/теней
   initDragScroll(); // ЛКМ + движение = прокрутка, как пальцем в мобильном приложении
   // Двойной клик = одно нажатие: второй клик серии (detail > 1) до кнопок не доходит — иначе он повторяет
   // действие или попадает в только что открытый экран. Плеер ловит двойное нажатие сам (pointerdown),
@@ -101,17 +102,9 @@ async function main() {
   A.toggles().then((tg) => { prefs.applyToggles(tg); window.__toggles = tg; }).catch(() => {});
   switchTab(TABS[0]);
   initLinks(); // ссылки на Anixart — в приложении (links.js)
-  // телефон: тянет ли он нейросеть Anime4K — проверка один раз в фоне, когда плеер закрыт (upscale/phone-check.js)
-  if (MOBILE) {
-    const later = () => setTimeout(async () => {
-      const pc = await import('./upscale/phone-check.js');
-      if (!pc.checkDue()) return;
-      if (document.querySelector('.player-overlay') || document.hidden) { later(); return; }
-      pc.runCheck(); // та же проверка, что запускает меню настроек, если открыли его раньше (одна на приложение)
-    }, 40000); // в простое: на старте приложение грузит главную, и замер ловил её нагрузку
-    later();
-  }
   // телефон: диагностика апскейла по ссылке anixdesktop://upscale-diag — замеры в журнал
+  // (проверка Anime4K phone-check.js запускается по запросу при открытии раздела «Улучшение картинки» в настройках,
+  // чтобы не нагружать GPU в фоне во время обычного просмотра каталога)
   if (MOBILE && window.anixartNative?.onDeepLink) {
     const diag = (u) => { if (/^anixdesktop:\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
     window.anixartNative.onDeepLink(diag); launchLink().then(diag);

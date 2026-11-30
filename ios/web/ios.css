@@ -14,6 +14,11 @@ html {
   --safe-r: env(safe-area-inset-right, 0px);
 }
 
+.ios #app {
+  height: 100%;
+  height: 100dvh;
+}
+
 .ios #viewport .screen .appbar {
   padding-top: var(--safe-t);
   min-height: calc(56px + var(--safe-t));
@@ -23,15 +28,26 @@ html {
   --stick-top: calc(56px + var(--safe-t));
   padding-left: var(--safe-l);
   padding-right: var(--safe-r);
+  -webkit-overflow-scrolling: touch;
 }
 
-.ios #bottomnav {
-  padding-bottom: var(--safe-b);
-  height: calc(var(--bottomnav-h, 74px) + var(--safe-b));
+/* ВАЖНО: не задавать height через var(--bottomnav-h) — layout.js записывает offsetHeight обратно в --bottomnav-h */
+.ios:not([data-nav="dock"]) #bottomnav {
+  height: auto;
+  padding-bottom: calc(8px + var(--safe-b));
+}
+
+.ios[data-nav="dock"] #bottomnav {
+  bottom: calc(12px + var(--safe-b));
+}
+
+.ios[data-nav="top"] #topnav {
+  padding-top: var(--safe-t);
+  height: calc(56px + var(--safe-t));
 }
 
 .ios #toast {
-  bottom: calc(var(--bottomnav-h, 74px) + var(--safe-b) + 16px);
+  bottom: calc(var(--bottomnav-h, 74px) + 16px);
 }
 
 /* Увеличенные зоны касания для пальца */
@@ -43,7 +59,7 @@ html {
 .ios .player-overlay.mini {
   width: min(62vw, 300px);
   right: calc(12px + var(--safe-r));
-  bottom: calc(var(--bottomnav-h, 74px) + var(--safe-b) + 10px);
+  bottom: calc(var(--bottomnav-h, 74px) + 10px);
 }
 .ios .player-overlay.mini .mini-bar { opacity: 1; padding-top: 14px; }
 

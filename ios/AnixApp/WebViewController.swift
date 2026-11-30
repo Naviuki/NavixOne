@@ -107,9 +107,10 @@ final class WebViewController: UIViewController,
     wv.autoresizingMask = [.flexibleWidth, .flexibleHeight]
     wv.navigationDelegate = self
     wv.uiDelegate = self
-    wv.isOpaque = false
-    wv.backgroundColor = .clear
-    wv.scrollView.backgroundColor = .clear
+    let bg = UIColor(red: 18/255, green: 18/255, blue: 18/255, alpha: 1)
+    wv.isOpaque = true
+    wv.backgroundColor = bg
+    wv.scrollView.backgroundColor = bg
     wv.scrollView.contentInsetAdjustmentBehavior = .never
     wv.scrollView.bounces = false
     wv.allowsBackForwardNavigationGestures = true
@@ -157,6 +158,16 @@ final class WebViewController: UIViewController,
     if let link = pendingDeepLink {
       let escaped = jsString(link)
       evalJS("window.__anixPendingLink = \(escaped); window.__anixDeepLink && window.__anixDeepLink(\(escaped));")
+    }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    logger.warning("WKWebView content process terminated — reloading")
+    webLoaded = false
+    if let p = server?.port, p > 0, let url = URL(string: "http://127.0.0.1:\(p)/") {
+      webView.load(URLRequest(url: url))
+    } else {
+      webView.reload()
     }
   }
 
@@ -238,9 +249,12 @@ final class WebViewController: UIViewController,
     case "setTheme":
       let dark = payload["dark"] as? Bool ?? true
       isDarkTheme = dark
-      view.backgroundColor = dark
+      let bg = dark
         ? UIColor(red: 18/255, green: 18/255, blue: 18/255, alpha: 1)
         : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 1)
+      view.backgroundColor = bg
+      webView?.backgroundColor = bg
+      webView?.scrollView.backgroundColor = bg
       setNeedsStatusBarAppearanceUpdate()
     case "consumeDeepLink":
       if let link = pendingDeepLink {

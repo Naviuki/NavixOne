@@ -138,7 +138,8 @@ npm install
 npm start
 ```
 
-Подробная техническая документация: [docs/TECHNICAL.md](docs/TECHNICAL.md).
+Подробная инструкция по локальной сборке под все 5 платформ, настройке CI и решению частых ошибок: **[docs/BUILD.md](docs/BUILD.md)**.
+Техническая документация: [docs/TECHNICAL.md](docs/TECHNICAL.md).
 
 ## Лицензия
 

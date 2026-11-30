@@ -21,6 +21,7 @@
         var nav = localStorage.getItem('anixart.nav.resolved');
         if (nav) document.documentElement.dataset.nav = nav;
         if (localStorage.getItem('anixart.tv.resolved') === '1') document.documentElement.classList.add('tv-mode');
+        if (localStorage.getItem('anixart.reducedfx.resolved') === '1') document.documentElement.classList.add('reduced-fx');
       } catch (e) {}
       // своя шапка окна (electron/main.js, js/titlebar.js): место под кнопки окна — с первого кадра, без сдвига
       if (window.anixartNative && window.anixartNative.titlebar) {
