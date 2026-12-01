@@ -109,7 +109,7 @@ class MainActivity : Activity() {
             // страница — как приложение, а не сайт: двумя пальцами её не масштабировать (щипок в плеере — режим кадра,
             // его ловит сама страница). И метатег viewport в сборке (sync-web.mjs)
             setSupportZoom(false); builtInZoomControls = false; displayZoomControls = false
-            userAgentString = "$userAgentString AnixAndroid/${packageManager.getPackageInfo(packageName, 0).versionName}"
+            userAgentString = "$userAgentString NavixOneAndroid/${packageManager.getPackageInfo(packageName, 0).versionName}"
         }
         web.addJavascriptInterface(Bridge(), "anixAndroid")
         web.webViewClient = object : WebViewClient() {

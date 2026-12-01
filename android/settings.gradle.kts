@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "AnixAndroid"
+rootProject.name = "NavixOne"
 include(":app")

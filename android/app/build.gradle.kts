@@ -10,6 +10,10 @@ val repoRoot = rootProject.projectDir.parentFile
 val packageVersion = Regex("\"version\"\\s*:\\s*\"([^\"]+)\"")
     .find(File(repoRoot, "package.json").readText())!!.groupValues[1]
 
+base {
+    archivesName.set("NavixOne-$packageVersion")
+}
+
 // Фронтенд (public/) и модули server/, которые работают в WebView (подпись, парсеры), собирает
 // android/tools/sync-web.mjs в build/ — в репозиторий копия не попадает
 abstract class SyncWeb @Inject constructor(private val exec: ExecOperations) : DefaultTask() {

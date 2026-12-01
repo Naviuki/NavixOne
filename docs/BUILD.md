@@ -45,7 +45,7 @@
 | **Windows** | Windows 10/11 (x64) | Node.js 22–24, npm | `release/NavixOne-Setup-<v>.exe`, `release/NavixOne-Setup-<v>.msi`, `latest.yml` |
 | **macOS** | macOS 13+ | Node.js 22–24, npm, Xcode Command Line Tools | `release/NavixOne-<v>-mac-arm64.dmg`, `NavixOne-<v>-mac-x64.dmg`, `.zip`, `latest-mac.yml` |
 | **Linux** | Ubuntu/Debian (x64) | Node.js 22–24, npm, `rpm`, `libarchive-tools` | `.AppImage`, `.deb`, `.rpm`, `.pacman`, `.tar.gz`, `latest-linux.yml` |
-| **Android** | Windows / macOS / Linux | Node.js 22–24, **JDK 21** (Temurin), Android SDK (`compileSdk 35`, `platform-tools`) | `android/app/build/outputs/apk/release/app-release.apk` |
+| **Android** | Windows / macOS / Linux | Node.js 22–24, **JDK 21** (Temurin), Android SDK (`compileSdk 37`, `platform-tools`) | `android/app/build/outputs/apk/release/NavixOne-<v>-release.apk` |
 | **iOS** | **Только macOS** | Node.js 22–24, **Xcode 15+**, **XcodeGen** (`brew install xcodegen`), `zip` | `NavixOne-<v>.ipa` |
 
 ---
@@ -81,7 +81,7 @@ npm test
 ## 4. Локальный запуск в браузере и тесты
 
 ```bash
-# Запуск веб-версии с открытием браузера на http://127.0.0.1:3000
+# Запуск веб-версии с открытием браузера на http://127.0.0.1:8371/
 npm start
 
 # Запуск десктопного приложения Electron без упаковки
@@ -207,7 +207,7 @@ cd android
 .\gradlew.bat assembleRelease --no-daemon
 ```
 
-Готовый файл: `android/app/build/outputs/apk/release/app-release.apk`.
+Готовый файл: `android/app/build/outputs/apk/release/NavixOne-<версия>-release.apk`.
 
 ### Вариант Б — Release APK со своим ключом подписи (для обновлений поверх старой версии)
 
@@ -228,13 +228,13 @@ cd android
 ### Проверка собранного APK перед установкой
 Убедитесь, что веб-бандл действительно попал в APK:
 ```bash
-unzip -l android/app/build/outputs/apk/release/app-release.apk | grep -E "assets/www/(index\.html|android/shim\.js|js/player\.js)"
+unzip -l android/app/build/outputs/apk/release/NavixOne-*-release.apk | grep -E "assets/www/(index\.html|android/shim\.js|js/player\.js)"
 ```
 Должны присутствовать `assets/www/index.html`, `assets/www/android/shim.js`, `assets/www/android/server.js` и `assets/www/js/player.js`.
 
 Установка на подключённый телефон через ADB:
 ```bash
-adb install -r android/app/build/outputs/apk/release/app-release.apk
+adb install -r android/app/build/outputs/apk/release/NavixOne-*-release.apk
 ```
 
 ---
@@ -363,8 +363,8 @@ git push origin v2.0.1
   ```
 
 ### 3. Android: ошибка Gradle `Unsupported class file major version` или `compileSdk`
-- **Причина:** используется JDK ниже 21 (например, JDK 11/17) или не установлен Android SDK 35.
-- **Решение:** установите **JDK 21** (`JAVA_HOME` должен указывать на JDK 21) и Android SDK Platform 35.
+- **Причина:** используется JDK ниже 21 (например, JDK 11/17) или не установлен Android SDK 37.
+- **Решение:** установите **JDK 21** (`JAVA_HOME` должен указывать на JDK 21) и Android SDK Platform 37.
 
 ### 4. Android: «Приложение не установлено / конфликт пакета» при обновлении
 - **Причина:** старый APK и новый APK подписаны разными ключами (например, debug-ключ vs release-ключ).

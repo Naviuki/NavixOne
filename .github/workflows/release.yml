@@ -8,7 +8,7 @@
 # Запуск релиза:
 #   git tag -a v2.0.0 -m "NavixOne 2.0.0" && git push origin v2.0.0
 # При ручном запуске (workflow_dispatch) собираются все артефакты без создания GitHub Release.
-name: Release
+name: Build & Release NavixOne
 
 on:
   push:
@@ -229,7 +229,8 @@ jobs:
           chmod +x android/gradlew
           (cd android && ./gradlew assembleRelease --no-daemon)
           v="${{ needs.plan.outputs.version }}"
-          cp android/app/build/outputs/apk/release/app-release.apk "NavixOne-$v.apk"
+          apk=$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -1)
+          cp "$apk" "NavixOne-$v.apk"
       - uses: actions/upload-artifact@v4
         with:
           name: NavixOne-Android

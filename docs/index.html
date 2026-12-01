@@ -204,12 +204,12 @@
         <article class="feature feature-rev">
           <div class="feature-copy">
             <span class="feat-ico"><svg class="ico"><use href="#i-bot"/></svg></span>
-            <h3>AI-помощник, который знает ваши списки <span class="tag">Windows</span></h3>
+            <h3>AI-помощник, который знает ваши списки</h3>
             <p>Спросите: «что посмотреть на вечер?», «найди похожее на Мастера Муси» или «собери коллекцию лучших аниме
               про спорт». Помощник видит ваши оценки и закладки, поэтому советует под вас, а по просьбе сам добавит
               аниме в закладки, поставит оценку или создаст коллекцию.</p>
-            <p class="note">Работает на Claude: нужен аккаунт с подпиской Pro или Max (или оплата по API). Всё остальное
-              в приложении работает и без него.</p>
+            <p class="note">Поддерживает встроенный Google Gemini, любые OpenAI-совместимые и Gemini API провайдеры
+              (OpenRouter, Groq, DeepSeek, Ollama, LM Studio), а на ПК — также Claude. Всё остальное в приложении работает и без него.</p>
           </div>
           <button class="shot" type="button" data-zoom="site/img/ai-1600.webp" data-caption="Чат с AI-помощником">
             <img src="site/img/ai-960.webp" srcset="site/img/ai-960.webp 960w, site/img/ai-1600.webp 1600w"
@@ -343,17 +343,18 @@
         <div class="table-wrap">
           <table class="matrix">
             <thead>
-              <tr><th scope="col"><span class="sr">Возможность</span></th><th scope="col">Windows</th><th scope="col">Android</th></tr>
+              <tr><th scope="col"><span class="sr">Возможность</span></th><th scope="col">ПК (Win / Mac / Linux)</th><th scope="col">Android / TV и iOS</th></tr>
             </thead>
             <tbody>
-              <tr><th scope="row">Каталог, закладки, история, комментарии, уведомления</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
+              <tr><th scope="row">Каталог, закладки, история, комментарии, синхронизация</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
               <tr><th scope="row">Пропуск опенинга и филлеров, смена озвучки на ходу</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
               <tr><th scope="row">Мини-плеер и «Картинка в картинке»</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
               <tr><th scope="row">Смотреть вместе (общие комнаты)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
-              <tr><th scope="row">Улучшение картинки</th><td>нейросеть, ускорение NVIDIA RTX</td><td>резкость и Anime4K</td></tr>
-              <tr><th scope="row">Жесты: перемотка свайпом, режим кадра щипком</th><td><span class="no" aria-label="нет">—</span></td><td><span class="yes" aria-label="есть"></span></td></tr>
-              <tr><th scope="row">Горячие клавиши, открытие в mpv и VLC</th><td><span class="yes" aria-label="есть"></span></td><td><span class="no" aria-label="нет">—</span></td></tr>
-              <tr><th scope="row">AI-помощник, статус в Discord</th><td><span class="yes" aria-label="есть"></span></td><td><span class="no" aria-label="нет">—</span></td></tr>
+              <tr><th scope="row">Улучшение картинки</th><td>WebGPU + NVIDIA RTX</td><td>Anime4K + резкость</td></tr>
+              <tr><th scope="row">Генератор кадров v2 (2× / 60 / Авто)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="no" aria-label="нет">—</span></td></tr>
+              <tr><th scope="row">Режим Android TV и управление пультом</th><td><span class="yes" aria-label="есть"></span></td><td>Android TV (авто)</td></tr>
+              <tr><th scope="row">AI-помощник (Gemini, OpenRouter/Ollama, Claude на ПК)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
+              <tr><th scope="row">Горячие клавиши, mpv / VLC, статус в Discord</th><td><span class="yes" aria-label="есть"></span></td><td>клавиатура</td></tr>
             </tbody>
           </table>
         </div>
@@ -424,7 +425,7 @@
         <div class="faq">
           <details>
             <summary>Это бесплатно?</summary>
-            <p>Да. Приложение бесплатное и с открытым кодом. Платный только AI-помощник — точнее, подписка Claude, если она вам нужна.</p>
+            <p>Да. Приложение бесплатное и с открытым кодом (MIT). Встроенный AI-помощник поддерживает бесплатный Gemini, локальные модели (Ollama / LM Studio), а также ваши ключи OpenAI-совместимых сервисов или подписку Claude.</p>
           </details>
           <details>
             <summary>Нужен ли аккаунт Anixart?</summary>

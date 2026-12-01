@@ -37,7 +37,7 @@
     const q = new URLSearchParams(location.search);
     const n = q.get('n');
     // телефон (LocalServer.kt): после входа — сразу обратно в приложение ссылкой intent:// (MainActivity, singleTask);
-    // если браузер не пустит переход без нажатия — кнопка «Вернуться в Anix»
+    // если браузер не пустит переход без нажатия — кнопка «Вернуться в NavixOne»
     const android = q.get('app') === 'android';
     const APP = 'NavixOne';
     const BACK = 'intent://auth-done#Intent;scheme=anixdesktop;package=com.arigandores.anix;end';
@@ -61,12 +61,12 @@
         if (!r.ok) throw new Error('Сеанс входа устарел — начните вход в приложении заново');
         btn.remove();
         if (android) {
-          sub.textContent = 'Готово! Возвращаемся в Anix…';
-          const a = document.createElement('a'); a.className = 'back'; a.href = BACK; a.textContent = 'Вернуться в Anix';
+          sub.textContent = `Готово! Возвращаемся в ${APP}…`;
+          const a = document.createElement('a'); a.className = 'back'; a.href = BACK; a.textContent = `Вернуться в ${APP}`;
           sub.after(a);
           location.href = BACK;
         } else {
-          sub.textContent = 'Готово! Вернитесь в Anix — вкладку можно закрыть.';
+          sub.textContent = `Готово! Вернитесь в ${APP} — вкладку можно закрыть.`;
           setTimeout(() => window.close(), 1500);
         }
       } catch (e) {

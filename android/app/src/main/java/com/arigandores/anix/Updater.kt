@@ -20,12 +20,12 @@ import java.io.IOException
 // update.js (окно «Вышла новая версия»); события уходят в страницу через report(код JS)
 class Updater(private val activity: Activity, private val report: (String) -> Unit) {
     private val http = OkHttpClient()
-    private val file get() = File(activity.cacheDir, "update/Anix-update.apk")
+    private val file get() = File(activity.cacheDir, "update/NavixOne-update.apk")
     @Volatile private var call: Call? = null
 
     fun download(url: String) {
         call?.cancel()
-        val c = http.newCall(Request.Builder().url(url).header("User-Agent", "AnixAndroid").build())
+        val c = http.newCall(Request.Builder().url(url).header("User-Agent", "NavixOneAndroid").build())
         call = c
         Thread {
             try {
@@ -82,7 +82,7 @@ class Updater(private val activity: Activity, private val report: (String) -> Un
         }
         val id = pi.createSession(params)
         pi.openSession(id).use { s ->
-            s.openWrite("anix.apk", 0, f.length()).use { out ->
+            s.openWrite("navixone.apk", 0, f.length()).use { out ->
                 f.inputStream().use { it.copyTo(out) }
                 s.fsync(out)
             }

@@ -13,7 +13,7 @@ const IS_WIN = process.platform === 'win32';
 const IS_MAC = process.platform === 'darwin';
 const IS_LINUX = process.platform === 'linux';
 
-// Папка данных на Windows — прежняя «Anix Desktop» (совместимость со старыми версиями); на macOS/Linux — «Anix».
+// Папка данных на Windows — прежняя «Anix Desktop» (совместимость со старыми версиями); на macOS/Linux — «NavixOne».
 if (IS_WIN && app.getPath('userData') === path.join(app.getPath('appData'), app.getName())) {
   app.setPath('userData', path.join(app.getPath('appData'), 'Anix Desktop'));
 }
@@ -70,11 +70,11 @@ function setupMenu() {
     {
       label: app.name,
       submenu: [
-        { role: 'about', label: 'О приложении Anix' },
+        { role: 'about', label: 'О приложении NavixOne' },
         { type: 'separator' },
         { role: 'services' },
         { type: 'separator' },
-        { role: 'hide', label: 'Скрыть Anix' },
+        { role: 'hide', label: 'Скрыть NavixOne' },
         { role: 'hideOthers' },
         { role: 'unhide' },
         { type: 'separator' },
