@@ -1,4 +1,6 @@
 node_modules/
+.aistudio/
+public/assets/aistudio/
 dist/
 release/
 test/shots/

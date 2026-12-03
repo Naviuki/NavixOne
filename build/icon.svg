@@ -1,11 +1,22 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="128 128 512 512">
+  <!-- Иконка приложения: то же, что launcher-иконка Android (android/app/src/main/res/drawable/ic_launcher_*).
+       Канва — видимая часть адаптивной иконки (72 dp из 108), фон — градиент, буква «A» и треугольник «play». -->
   <defs>
-    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#26232e"/><stop offset="1" stop-color="#121116"/></linearGradient>
-    <linearGradient id="fg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff7a59"/><stop offset=".55" stop-color="#f04e5c"/><stop offset="1" stop-color="#b9387e"/></linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#26232E"/>
+      <stop offset="1" stop-color="#121116"/>
+    </linearGradient>
+    <linearGradient id="a" gradientUnits="userSpaceOnUse" x1="108" y1="76" x2="404" y2="444">
+      <stop offset="0" stop-color="#FF7A59"/>
+      <stop offset="0.55" stop-color="#F04E5C"/>
+      <stop offset="1" stop-color="#B9387E"/>
+    </linearGradient>
   </defs>
-  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#bg)"/>
-  <g transform="translate(76 76) scale(.703)">
-    <path d="M108 444 256 76l148 368" fill="none" stroke="url(#fg)" stroke-width="76" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M226 300v86l70-43z" fill="#fff" stroke="#fff" stroke-width="28" stroke-linejoin="round"/>
+  <rect x="0" y="0" width="768" height="768" fill="url(#bg)"/>
+  <g transform="translate(204,204) scale(0.703)">
+    <path d="M108,444 L256,76 L404,444" fill="none" stroke="url(#a)" stroke-width="76"
+          stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M226,300 L226,386 L296,343 Z" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="28"
+          stroke-linejoin="round"/>
   </g>
 </svg>
