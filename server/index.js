@@ -14,6 +14,7 @@ const crypto = require('crypto');
 const { URL } = require('url');
 const { apiHeaders, setCodecProfile, VERSION_CODE } = require('./sign');
 const { parse } = require('./parsers');
+const { findFallbackEpisodes, lookupExternalSkipMarks } = require('./parsers/fallback');
 const social = require('./social');
 const config = require('./config');
 const ai = require('./ai');
@@ -158,6 +159,36 @@ async function handleParse(req, res, url) {
     sendJson(res, 200, result);
   } catch (e) {
     sendJson(res, 200, { error: String(e && e.message || e), playback: {}, download: {} });
+  }
+}
+
+async function handleFallbackEpisodes(req, res, url) {
+  try {
+    const data = await findFallbackEpisodes({
+      title: url.searchParams.get('title') || '',
+      orig: url.searchParams.get('orig') || '',
+      alt: url.searchParams.get('alt') || '',
+      year: Number(url.searchParams.get('year') || 0),
+    });
+    sendJson(res, 200, data);
+  } catch (e) {
+    sendJson(res, 200, { found: false, error: String(e && e.message || e), types: [], sources: [], episodes: [] });
+  }
+}
+
+async function handleSkipMarks(req, res, url) {
+  try {
+    const skip = await lookupExternalSkipMarks({
+      title: url.searchParams.get('title') || '',
+      orig: url.searchParams.get('orig') || '',
+      episode: Number(url.searchParams.get('episode') || 0),
+      duration: Number(url.searchParams.get('duration') || 0),
+      year: Number(url.searchParams.get('year') || 0),
+      malId: Number(url.searchParams.get('mal_id') || 0),
+    });
+    sendJson(res, 200, { skip });
+  } catch (e) {
+    sendJson(res, 200, { skip: null, error: String(e && e.message || e) });
   }
 }
 
@@ -415,6 +446,8 @@ function createServer() {
     try {
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
       if (url.pathname === '/parse') return await handleParse(req, res, url);
+      if (url.pathname === '/fallback/episodes') return await handleFallbackEpisodes(req, res, url);
+      if (url.pathname === '/skip-marks') return await handleSkipMarks(req, res, url);
       if (url.pathname === '/probe') return await handleProbe(req, res, url);
       if (url.pathname === '/stream') return await handleStream(req, res, url);
       if (url.pathname === '/external' && req.method === 'POST') return await handleExternal(req, res);

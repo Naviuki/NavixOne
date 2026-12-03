@@ -6,9 +6,9 @@
 // тогда интро и опенинг сливаются в один пропуск. Если есть только OP и ED — пропуск внутри OP, не с 0:00.
 // Результат: { opening: {start, end} | null, ending: {start, end} | null } в секундах, или null.
 
-const INTRO_MAX_DURATION = 45; // короче — «бампер» озвучки, а не опенинг
-const OP_MIN_DURATION = 50; // типичная длина опенинга
-const OP_MAX_DURATION = 200;
+const INTRO_MAX_DURATION = 32; // короче — «бампер» озвучки, а не опенинг
+const OP_MIN_DURATION = 35; // короткие и стандартные опенинги (35–210 с)
+const OP_MAX_DURATION = 210;
 
 function parseClock(str) {
   const p = String(str).trim().split(':').map(Number);
@@ -36,7 +36,7 @@ function isVoiceoverIntro(range) {
 function looksLikeOpening(range) {
   if (!range || isVoiceoverIntro(range)) return false;
   const dur = rangeDuration(range);
-  return dur >= OP_MIN_DURATION && dur <= OP_MAX_DURATION && range.start < 720;
+  return dur >= OP_MIN_DURATION && dur <= OP_MAX_DURATION && range.start < 900;
 }
 
 function pickOpening(candidates) {
@@ -44,7 +44,7 @@ function pickOpening(candidates) {
   const longest = (list) => list.slice().sort((a, b) => rangeDuration(b) - rangeDuration(a))[0];
   const typical = candidates.filter(looksLikeOpening);
   if (typical.length) return longest(typical);
-  const early = candidates.filter((r) => r.start < 600 && !isVoiceoverIntro(r));
+  const early = candidates.filter((r) => r.start < 720 && !isVoiceoverIntro(r));
   if (early.length) return longest(early);
   if (candidates.length === 1 && isVoiceoverIntro(candidates[0])) return null; // чистое интро — не опенинг
   return candidates.find((r) => !isVoiceoverIntro(r)) || null;
@@ -86,12 +86,14 @@ function classifySkipRanges(ranges) {
   }
   const only = list[0];
   if (isVoiceoverIntro(only)) return null;
-  return only.start >= 600 ? { opening: null, ending: only } : { opening: only, ending: null };
+  return only.start >= 480 ? { opening: null, ending: only } : { opening: only, ending: null };
 }
 
-// Kodik: parseSkipButton("1:49-3:19,23:32-25:13", "anime") на странице плеера
+// Kodik: parseSkipButton("1:49-3:19,23:32-25:13", "anime") или '...', или skip_button в JSON плеера
 function parseKodikSkipButton(html) {
-  const m = String(html || '').match(/parseSkipButton\(\s*"([^"]*)"\s*,\s*"[^"]*"\s*\)/);
+  const src = String(html || '');
+  const m = src.match(/parseSkipButton\(\s*["']([^"']*)["']\s*(?:,\s*["'][^"']*["'])?\s*\)/)
+    || src.match(/["']?skip_?button["']?\s*[:=]\s*["'](\d{1,2}:\d{2}(?::\d{2})?\s*-\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*,\s*\d{1,2}:\d{2}(?::\d{2})?\s*-\s*\d{1,2}:\d{2}(?::\d{2})?)*)["']/i);
   if (!m || !m[1].trim()) return null;
   const ranges = m[1].trim().split(',').map((part) => {
     const bits = part.split('-');

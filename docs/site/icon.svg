@@ -1,26 +1,32 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <radialGradient id="bg" cx="35%" cy="22%" r="85%">
-      <stop offset="0%" stop-color="#26242d"/>
-      <stop offset="55%" stop-color="#151419"/>
-      <stop offset="100%" stop-color="#0b0a0e"/>
+    <radialGradient id="bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#1D1236"/>
+      <stop offset="100%" stop-color="#090912"/>
     </radialGradient>
-    <linearGradient id="body" x1="25%" y1="15%" x2="78%" y2="88%">
-      <stop offset="0%" stop-color="#ff5b73"/>
-      <stop offset="48%" stop-color="#e32945"/>
-      <stop offset="100%" stop-color="#9e1329"/>
+    <radialGradient id="glow" cx="50%" cy="50%" r="48%">
+      <stop offset="0%" stop-color="#E845F5" stop-opacity=".42"/>
+      <stop offset="55%" stop-color="#7C3AED" stop-opacity=".18"/>
+      <stop offset="100%" stop-color="#090912" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="left" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#FF6D91"/>
+      <stop offset="100%" stop-color="#C81E49"/>
     </linearGradient>
-    <linearGradient id="ear" x1="30%" y1="0%" x2="70%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="100%" stop-color="#dcdbe2"/>
+    <linearGradient id="right" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#9D7BFF"/>
+      <stop offset="100%" stop-color="#5B21B6"/>
     </linearGradient>
-    <filter id="drop" x="-15%" y="-15%" width="130%" height="135%">
-      <feDropShadow dx="0" dy="14" stdDeviation="14" flood-color="#000000" flood-opacity="0.5"/>
-    </filter>
+    <linearGradient id="diag" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF749A"/>
+      <stop offset="48%" stop-color="#E845F5"/>
+      <stop offset="100%" stop-color="#7E3AF2"/>
+    </linearGradient>
   </defs>
-  <rect x="8" y="8" width="496" height="496" rx="112" fill="url(#bg)"/>
-  <g filter="url(#drop)">
-    <path d="M132 98c-14 0-22 10-20 26l6 44c2 15 15 21 28 13l44-27c13-8 14-21 1-29l-44-22c-5-3-10-5-15-5zm248 0c-5 0-10 2-15 5l-44 22c-13 8-12 21 1 29l44 27c13 8 26 2 28-13l6-44c2-16-6-26-20-26z" fill="url(#ear)"/>
-    <path fill-rule="evenodd" d="M256 138c-86 0-154 67-154 152 0 51 24 96 62 124 14 10 28 4 30-13l3-24c2-12 10-16 20-12 12 5 25 8 39 8s27-3 39-8c10-4 18 0 20 12l3 24c2 17 16 23 30 13 38-28 62-73 62-124 0-85-68-152-154-152zm0 86a66 66 0 1 0 0 132 66 66 0 1 0 0-132z" fill="url(#body)"/>
-  </g>
+  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
+  <circle cx="256" cy="256" r="210" fill="url(#glow)"/>
+  <rect x="128" y="132" width="70" height="248" rx="35" fill="url(#left)" stroke="#FFD6E2" stroke-opacity=".45" stroke-width="4"/>
+  <path d="M314 167c0-19.3 15.7-35 35-35h24c6.6 0 12 5.4 12 12v201c0 19.3-15.7 35-35 35s-36-15.7-36-35V167z" fill="url(#right)" stroke="#D8B4FE" stroke-opacity=".45" stroke-width="4"/>
+  <path d="M142 142c16-14 40-12 54 4l172 184c14 15 13 39-3 52-16 13-39 11-53-5L139 193c-14-15-13-38 3-51z" fill="url(#diag)" stroke="#F8D4FF" stroke-opacity=".65" stroke-width="4.5"/>
+  <path d="M234 218l56 32c6 3.5 6 12.1 0 15.6l-56 32c-6 3.5-13.5-.8-13.5-7.8v-64c0-7 7.5-11.3 13.5-7.8z" fill="#F9F5FF" fill-opacity=".92" stroke="#FFFFFF" stroke-width="4"/>
 </svg>

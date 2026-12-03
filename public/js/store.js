@@ -74,6 +74,8 @@ const DEFAULTS = {
   SHOULD_USE_MIRROR_URLS: false,
   ECONOMY_MODE: false,
   REDUCED_FX: false,
+  UI_ANIMATIONS: true, // плавные анимации переходов, панелей и графиков (отключается без перезапуска)
+  UI_SCALE: 100, // масштаб интерфейса в процентах (80–130) для всех платформ
   // Навигация и Android TV
   NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'top'
   TV_MODE: 'auto', // 'auto' | 'on' | 'off'

@@ -60,17 +60,20 @@ export function iconButton(name, title, onClick, cls = '') {
   return h('button', { class: `icon-btn ${cls}`, title, 'aria-label': title, onclick: onClick }, name === 'ic_bell' ? bellIcon() : actionIcon(name));
 }
 
+// Отключены ли анимации (переключатель «Анимации интерфейса» или режим экономии)
+export const animationsOff = () => document.documentElement.classList.contains('economy') || document.documentElement.classList.contains('no-animations');
+
 // Короткий отклик на действие: Web Animations (не CSS: CSS-анимация перезапускалась бы при каждой вставке в DOM),
-// поэтому режим экономии проверяем сами. nudge(el, кадры, мс) — общий; bump — голос «плюс»/«минус»: иконка
+// поэтому отключение анимаций проверяем сами. nudge(el, кадры, мс) — общий; bump — голос «плюс»/«минус»: иконка
 // подскакивает вверх (dir = -1) или вниз (1)
 export function nudge(el, frames, duration = 320) {
-  if (!el || document.documentElement.classList.contains('economy')) return null;
-  return el.animate(frames, { duration, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  if (!el || animationsOff()) return null;
+  return el.animate(frames, { duration, easing: 'cubic-bezier(.22,1,.36,1)' });
 }
 // Полосы (рейтинг, «в списках у людей», статистика) вырастают от нуля до своей ширины — один раз, когда впервые
 // видны (возврат на экран не повторяет). sel — какие элементы растут (по умолчанию дети контейнера)
 export function growBars(el, sel = ':scope > *', step = 0) {
-  if (document.documentElement.classList.contains('economy')) return el;
+  if (animationsOff()) return el;
   const io = new IntersectionObserver((es) => {
     if (!es.some((e) => e.isIntersecting)) return;
     io.disconnect();
@@ -131,14 +134,17 @@ export function hintOnce(key, target, text, { delay = 600 } = {}) {
     const el = typeof target === 'function' ? target() : target;
     if (!el || !el.isConnected || !el.getClientRects().length || document.querySelector('.backdrop:not(.closing), .player-overlay:not(.mini)')) return;
     try { localStorage.setItem(k, '1'); } catch { /* storage */ }
+    const z = parseFloat(document.documentElement.style.zoom) || 1;
     const r = el.getBoundingClientRect();
+    const vw = innerWidth / z; const vh = innerHeight / z;
+    const rl = r.left / z; const rt = r.top / z; const rb = r.bottom / z; const rw = r.width / z;
     const tip = h('div', { class: 'hint-tip', role: 'status' }, text);
     document.body.append(tip);
-    const below = r.top < innerHeight / 2;
-    const x = Math.min(Math.max(12, r.left + r.width / 2 - tip.offsetWidth / 2), innerWidth - tip.offsetWidth - 12);
+    const below = rt < vh / 2;
+    const x = Math.min(Math.max(12, rl + rw / 2 - tip.offsetWidth / 2), vw - tip.offsetWidth - 12);
     tip.style.left = `${x}px`;
-    tip.style.top = `${below ? r.bottom + 10 : r.top - tip.offsetHeight - 10}px`;
-    tip.style.setProperty('--arrow-x', `${r.left + r.width / 2 - x}px`);
+    tip.style.top = `${below ? rb + 10 : rt - tip.offsetHeight - 10}px`;
+    tip.style.setProperty('--arrow-x', `${rl + rw / 2 - x}px`);
     tip.classList.add(below ? 'below' : 'above');
     requestAnimationFrame(() => tip.classList.add('show'));
     const close = () => { document.removeEventListener('pointerdown', close, true); tip.classList.remove('show'); setTimeout(() => tip.remove(), 200); };
@@ -233,15 +239,19 @@ export function popover(anchor, content, { host, align = 'start', cls = '', onCl
   let closed = false;
   const place = () => {
     if (!anchor.isConnected) { close(); return; }
+    const inPlayer = !!host?.closest?.('.player-overlay');
+    const z = inPlayer ? 1 : (parseFloat(document.documentElement.style.zoom) || 1);
     const a = anchor.getBoundingClientRect();
+    const al = a.left / z; const ar = a.right / z; const at = a.top / z; const ab = a.bottom / z;
+    const vw = innerWidth / z; const vh = innerHeight / z;
     el.style.maxHeight = '';
     const w = el.offsetWidth; const hh = el.offsetHeight;
-    const left = Math.max(8, Math.min(align === 'end' ? a.right - w : a.left, innerWidth - w - 8));
+    const left = Math.max(8, Math.min(align === 'end' ? ar - w : al, vw - w - 8));
     const tb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tb-safe')) || 0; // шапка окна: под кнопки окна не заходим
-    const below = innerHeight - a.bottom - 14; const above = a.top - 14 - tb;
+    const below = vh - ab - 14; const above = at - 14 - tb;
     const up = hh > below && above > below;
     el.style.left = `${left}px`;
-    el.style.top = up ? `${Math.max(8 + tb, a.top - 6 - Math.min(hh, above))}px` : `${a.bottom + 6}px`;
+    el.style.top = up ? `${Math.max(8 + tb, at - 6 - Math.min(hh, above))}px` : `${ab + 6}px`;
     el.style.maxHeight = `${up ? above : below}px`;
   };
   const onDown = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); };
@@ -478,16 +488,19 @@ function softAppear(el) {
 // joinEnter — блоку, сменившему скелетон: пока въезд идёт, блок подхватывает его с того же места (одно движение,
 // скелетон незаметно становится контентом); въезд кончился — блок встаёт сразу, без своей анимации
 const ENTER = {
-  forward: [{ opacity: 0.35, transform: 'translateX(28px)' }, { opacity: 1, transform: 'none' }],
-  back: [{ opacity: 0.35, transform: 'translateX(-28px)' }, { opacity: 1, transform: 'none' }],
-  fade: [{ opacity: 0 }, { opacity: 1 }],
+  forward: [{ opacity: 0.2, transform: 'translate3d(24px, 0, 0) scale(.992)' }, { opacity: 1, transform: 'none' }],
+  back: [{ opacity: 0.25, transform: 'translate3d(-20px, 0, 0)' }, { opacity: 1, transform: 'none' }],
+  fade: [{ opacity: 0, transform: 'translate3d(0, 8px, 0) scale(.995)' }, { opacity: 1, transform: 'none' }],
 };
 export function enterScreen(screen, direction) {
-  // экономия или окно не видно (свёрнуто, скрытое окно тестов): анимировать некому — в скрытом окне она к тому же
-  // замирала бы в первом кадре со сдвигом
-  if (document.documentElement.classList.contains('economy') || document.visibilityState !== 'visible') { screen.__enter = null; return; }
+  // анимации отключены или окно не видно (свёрнуто, скрытое окно тестов): анимировать некому
+  if (animationsOff() || document.visibilityState !== 'visible') { screen.__enter = null; return; }
   const frames = ENTER[direction] || ENTER.fade;
-  const timing = { duration: direction === 'fade' ? 220 : 280, easing: direction === 'fade' ? 'cubic-bezier(.4,0,.2,1)' : 'cubic-bezier(.2,.8,.2,1)', id: `screen-${direction}` };
+  const timing = {
+    duration: direction === 'fade' ? 230 : direction === 'back' ? 240 : 270,
+    easing: 'cubic-bezier(.22, 1, .36, 1)',
+    id: `screen-${direction}`,
+  };
   const anims = enterParts(screen.firstElementChild).map((el) => stopLate(el.animate(frames, timing), timing.duration));
   screen.__enter = { frames, timing, start: performance.now(), anims };
 }
@@ -529,8 +542,8 @@ export function joinEnter(node) {
 // как мелькание). Web Animations — разово, при возврате на экран не повторяется
 // Шапка (.appbar) не проявляется: она и так была видна над скелетоном — её мигание читалось как блик
 export function swapIn(node) {
-  if (!node?.animate || document.documentElement.classList.contains('economy')) return node;
-  const fade = (el) => el.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'cubic-bezier(.2,.8,.2,1)' });
+  if (!node?.animate || animationsOff()) return node;
+  const fade = (el) => el.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 200, easing: 'cubic-bezier(.22,1,.36,1)' });
   if (node.matches?.('.appbar')) return node;
   if (node.querySelector?.(':scope > .appbar')) [...node.children].forEach((el) => { if (!el.matches('.appbar')) fade(el); });
   else fade(node);
@@ -744,7 +757,7 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
     if (y != null && Math.abs(sc.scrollTop - y) > 0.5) { sc.__jump = true; sc.scrollTop = y; }
     // переключили вкладку — содержимое проявляется (разово); при первом показе экрана — нет: там уже идёт въезд
     // экрана, и своё проявление с нуля поверх него давало блик (экран «Списки просмотра»)
-    if (!first && !swiped) nudge(cache.get(i), [{ opacity: 0 }, { opacity: 1 }], 200);
+    if (!first && !swiped) nudge(cache.get(i), [{ opacity: 0, transform: 'translate3d(0, 6px, 0)' }, { opacity: 1, transform: 'none' }], 220);
     centerTab(!first);
     onChange && onChange(i);
     // палец: соседние вкладки строятся заранее, в свободное время (как ViewPager в Anixart) — свайп к ещё не открытой
@@ -818,7 +831,7 @@ export function swipePages(body, { count, current, page, peek, select, offset = 
   body.classList.add('swipe-pages');
   routeSwipes();
   let g = null;
-  const calm = () => document.documentElement.classList.contains('economy');
+  const calm = () => animationsOff();
   const EASE = { duration: 240, easing: 'cubic-bezier(.2,.8,.2,1)' };
   // вкладка вне потока, поверх .tabbody (высоту задаёт та, что в потоке)
   const aside = (el) => Object.assign(el.style, { position: 'absolute', inset: '0 auto auto 0', width: '100%', pointerEvents: 'none' });

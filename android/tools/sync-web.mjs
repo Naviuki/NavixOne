@@ -61,7 +61,7 @@ const cssFile = path.join(out, 'css', 'app.css');
 fs.writeFileSync(cssFile, forTouch(fs.readFileSync(cssFile, 'utf8')));
 
 // Модули server/ в обёртке CommonJS. Node-модули, которые им нужны, — маленькие замены ниже (SHIMS)
-const MODULES = ['server/sign.js', 'server/config.js', 'server/social.js', 'server/parsers/index.js', 'server/parsers/skip-marks.js'];
+const MODULES = ['server/sign.js', 'server/config.js', 'server/social.js', 'server/parsers/index.js', 'server/parsers/skip-marks.js', 'server/parsers/fallback.js'];
 const wrapped = MODULES.map((m) => {
   const src = fs.readFileSync(path.join(root, m), 'utf8');
   return `${JSON.stringify('/' + m)}: function (module, exports, require, __dirname, __filename, process, Buffer, fetch) {\n${src}\n}`;

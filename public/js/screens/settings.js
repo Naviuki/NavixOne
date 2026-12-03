@@ -14,7 +14,7 @@ import { AUDIO_OPTS } from '../audio.js';
 import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
 import { has, APP_NAME, touch, MOBILE, allowedNavLayouts } from '../platform.js';
-import { NAV_LABELS, applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive } from '../layout.js';
+import { NAV_LABELS, applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive, getUiScale, setUiScale, getAnimationsEnabled, setAnimationsEnabled } from '../layout.js';
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
 import { neuralState, runCheck, NEURAL_HINT, onNeuralChecked } from '../upscale/phone-check.js';
@@ -86,12 +86,44 @@ function lookSection() {
     },
   }, icon('ic_preference_appearance'), h('div', { class: 'grow' }, h('div', null, 'Панель навигации'), navSub));
 
+  // Интерактивный регулятор масштаба интерфейса (80%–130%): подходит для ПК, телефонов, планшетов и ТВ
+  const scaleVal = h('span', { class: 'scale-val' });
+  const scaleInput = h('input', { type: 'range', class: 'scale-slider', min: 80, max: 130, step: 5, value: getUiScale(), 'aria-label': 'Масштаб интерфейса' });
+  const scaleReset = h('button', { class: 'scale-reset', type: 'button', title: 'Сбросить масштаб до 100%', onclick: () => updateScale(100) }, 'Сброс');
+  const presets = [85, 100, 115, 125].map((p) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pct: String(p) }, onclick: () => updateScale(p),
+  }, `${p}%`));
+  const paintScale = (s) => {
+    scaleVal.textContent = `${s}%`;
+    scaleInput.value = String(s);
+    scaleReset.hidden = s === 100;
+    presets.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === s));
+  };
+  const updateScale = (v) => { const s = setUiScale(v); paintScale(s); };
+  scaleInput.addEventListener('input', () => updateScale(Number(scaleInput.value)));
+  paintScale(getUiScale());
+  const scaleCard = h('div', { class: 'scale-control' },
+    h('div', { class: 'scale-head' },
+      icon('ic_tune_variant'),
+      h('div', { class: 'scale-title grow' }, 'Масштаб интерфейса'),
+      h('div', { class: 'scale-head-end' }, scaleVal, scaleReset)),
+    h('div', { class: 'scale-sub' }, 'Подходит под все экраны и платформы; видеоплеер всегда остаётся в исходном разрешении'),
+    h('div', { class: 'scale-bar' },
+      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить масштаб', onclick: () => updateScale(getUiScale() - 5) }, '−'),
+      scaleInput,
+      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить масштаб', onclick: () => updateScale(getUiScale() + 5) }, '+')),
+    h('div', { class: 'scale-presets' }, ...presets));
+
   return [
     choice('ic_preference_night', 'Тёмная тема', [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']], theme, setTheme),
     cat('Интерфейс и навигация'),
     navItem,
+    scaleCard,
     toggle('ic_preference_appearance', 'Компактная нижняя панель / док', 'Только значки, без подписей — больше места для контента', 'COMPACT_NAV',
       () => applyLayout()),
+    toggle('ic_tune', 'Анимации интерфейса',
+      'Плавные переходы по вкладкам, пружинный док, появление панелей и графиков (можно отключить без перезапуска)',
+      { get: () => getAnimationsEnabled(), set: (on) => setAnimationsEnabled(on) }),
     toggle('ic_tune', 'Режим Android TV',
       'Активирует D-pad навигацию с пульта и оптимизирует сетки для ТВ-экрана (на Android TV включается автоматически)',
       { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); } }),

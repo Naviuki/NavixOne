@@ -44,6 +44,20 @@ function takeEpisodes(rid, tid, sid, sort) {
   return p;
 }
 
+// Резервный поиск серий (AniLibria), если Anixart скрыл озвучки/серии у лицензированного тайтла
+async function fallbackForRelease(release) {
+  const key = `fb:${release?.id || release?.title_ru || ''}`;
+  return cached(key, async () => {
+    const q = new URLSearchParams();
+    if (release?.title_ru) q.set('title', release.title_ru);
+    if (release?.title_original) q.set('orig', release.title_original);
+    if (release?.title_alt) q.set('alt', release.title_alt);
+    if (release?.year) q.set('year', String(release.year));
+    const r = await fetch(`/fallback/episodes?${q}`);
+    return r.ok ? r.json() : { found: false, types: [], sources: [], episodes: [] };
+  }).promise;
+}
+
 // --- Качество источника ---
 // Проверено на сериях: Kodik отдаёт до 720p; Libria (AniLibria), Liberty (AniLiberty — она же, новое название) и
 // TSM (Творческая студия МИР) — до 1080p. Остальные — каким оказалось при запуске
@@ -465,14 +479,18 @@ registerScreen('episodes', async (params, ctx) => {
     paintChips();
     listEl.replaceChildren(skeleton('episodes'));
     body.replaceChildren(listEl);
-    try {
-      sources = await sourcesOf(rid, ty.id);
-    } catch (e) { await skeletonSettled(listEl); listEl.replaceChildren(errorView(e, () => setType(ty))); return; }
+    if (ty._fallback && fallbackData) {
+      sources = fallbackData.sources || [];
+    } else {
+      try {
+        sources = await sourcesOf(rid, ty.id);
+      } catch (e) { await skeletonSettled(listEl); listEl.replaceChildren(errorView(e, () => setType(ty))); return; }
+    }
     if (type !== ty) return; // успели выбрать другую
     const ch = db.choice(rid);
     source = pickSource(sources, ch?.typeId === ty.id ? ch.sourceId : null);
     if (!source) { paintChips(); await skeletonSettled(listEl); listEl.replaceChildren(emptyView('Источники не найдены')); return; }
-    remember();
+    if (!ty._fallback) remember();
     paintChips();
     await loadEpisodes();
   }
@@ -496,22 +514,29 @@ registerScreen('episodes', async (params, ctx) => {
   // --- Список серий ---
   let instant = false; // серии сменили видимый скелетон — ставим сразу, без проявления
   let loadSeq = 0;
+  let fallbackData = null;
   async function loadEpisodes() {
     const seq = ++loadSeq;
     const ty = type; const src = source;
     if (!listEl.isConnected || !listEl.querySelector('.sk-root')) listEl.replaceChildren(skeleton('episodes'));
     body.replaceChildren(listEl);
     let r;
-    try {
-      r = await (firstLoad ? takeEpisodes(rid, ty.id, src.id, sort) : A.episodes(rid, ty.id, src.id, sort));
-    } catch (e) { if (seq !== loadSeq) return; await skeletonSettled(listEl); listEl.replaceChildren(errorView(e, loadEpisodes)); return; }
+    if (src?._fallback && fallbackData) {
+      const eps = (fallbackData.episodes || []).slice();
+      if (sort === 2) eps.reverse();
+      r = { episodes: eps };
+    } else {
+      try {
+        r = await (firstLoad ? takeEpisodes(rid, ty.id, src.id, sort) : A.episodes(rid, ty.id, src.id, sort));
+      } catch (e) { if (seq !== loadSeq) return; await skeletonSettled(listEl); listEl.replaceChildren(errorView(e, loadEpisodes)); return; }
+    }
     if (seq !== loadSeq) return; // пока грузилось, выбрали другую озвучку, источник или сортировку
     firstLoad = false;
     episodes = r.episodes || [];
     instant = await skeletonSettled(listEl);
     // Слияние с локальной БД — для этого источника (сервер хранит отметки по источнику)
     for (const ep of episodes) { ep.releaseId = rid; ep.sourceId = src.id; }
-    mergeServerMarks(rid, src.id, episodes);
+    if (!src?._fallback) mergeServerMarks(rid, src.id, episodes);
     paint({ first: true });
   }
 
@@ -611,16 +636,25 @@ registerScreen('episodes', async (params, ctx) => {
   }
 
   // --- Первая загрузка: до возврата экрана (пока идёт, на экране остаётся его скелетон из роутера) ---
-  types = await typesOf(rid);
+  try { types = await typesOf(rid); } catch { types = []; }
+  if (!types.length) {
+    try {
+      const fb = await fallbackForRelease(release);
+      if (fb && fb.found && fb.types?.length) {
+        fallbackData = fb;
+        types = fb.types;
+      }
+    } catch { /* резервный источник недоступен */ }
+  }
   if (params.type) {
     type = types.find((x) => x.id === params.type.id) || params.type;
-    sources = await sourcesOf(rid, type.id);
+    sources = type._fallback && fallbackData ? (fallbackData.sources || []) : await sourcesOf(rid, type.id);
     source = params.source || pickSource(sources, params.sourceId);
   } else {
     const at = autoType(release, types, params.pick);
     if (at) {
       type = at.type;
-      sources = await sourcesOf(rid, type.id);
+      sources = type._fallback && fallbackData ? (fallbackData.sources || []) : await sourcesOf(rid, type.id);
       source = pickSource(sources, at.sourceId);
     }
   }

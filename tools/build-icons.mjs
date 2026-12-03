@@ -1,12 +1,12 @@
-// Генерирует иконки приложения для всех платформ (Web, Windows .ico, macOS .icns, Linux PNG, iOS AppIcon)
-// из мастер-изображения src/assets/images/anix_app_icon_1795985815609.jpg (или переданного аргументом).
+// Генерирует иконки приложения для всех платформ (Web, Windows .ico, macOS .icns, Linux PNG, Android PNG, iOS AppIcon)
+// из мастер-изображения src/assets/images/navixone_neon_icon_1796296708461.jpg (или переданного аргументом).
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const srcArg = process.argv[2] || path.join(root, 'src', 'assets', 'images', 'anix_app_icon_1795985815609.jpg');
+const srcArg = process.argv[2] || path.join(root, 'src', 'assets', 'images', 'navixone_neon_icon_1796296708461.jpg');
 
 if (!fs.existsSync(srcArg)) {
   throw new Error(`Исходник иконки не найден: ${srcArg}`);
@@ -26,17 +26,10 @@ fs.mkdirSync(tmpDir, { recursive: true });
 
 try {
   // 1. iOS AppIcon: 1024x1024 строго БЕЗ альфа-канала (Apple требует непрозрачный PNG)
-  // Заполняем белые углы исходного скруглённого квадрата тёмным фоном #100f14, чтобы iOS-маска ложилась чисто
   const iosPng = path.join(iosIconDir, 'AppIcon-1024.png');
   execFileSync('convert', [
     srcArg,
     '-resize', '1024x1024!',
-    '-fuzz', '18%',
-    '-fill', '#100f14',
-    '-draw', 'color 0,0 floodfill',
-    '-draw', 'color 1023,0 floodfill',
-    '-draw', 'color 0,1023 floodfill',
-    '-draw', 'color 1023,1023 floodfill',
     '-alpha', 'off',
     '-strip',
     `PNG24:${iosPng}`,

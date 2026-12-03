@@ -1,11 +1,20 @@
 // Профиль и подэкраны (друзья, списки, оценки, комментарии)
-import { h, icon, actionIcon, iconButton, growBars, img, toast, tabs, pagedList, emptyView, sheet, confirmDialog, skeleton, markAppeared, morph } from '../ui.js';
+import { h, icon, actionIcon, iconButton, img, toast, tabs, pagedList, emptyView, sheet, confirmDialog, skeleton, markAppeared, morph, animationsOff } from '../ui.js';
 import { A, api, auth, remembered } from '../api.js';
 import { t, tp, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
 import { mainToolbar, backToolbar, relTime, digits, needAuthView, releaseRow, commentItem, collectionCard, avatarEl, profileName, report, openRelease } from './common.js';
 import { BOOKMARK_TABS, bookmarkReleaseTab } from './bookmarks.js';
 import { articleCard } from './feed.js';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+let chartUid = 0;
+function svgEl(tag, attrs, ...children) {
+  const el = document.createElementNS(SVG_NS, tag);
+  if (attrs) for (const [k, v] of Object.entries(attrs)) if (v != null && v !== false) el.setAttribute(k, String(v));
+  for (const c of children.flat()) if (c != null && c !== false) el.append(typeof c === 'string' ? document.createTextNode(c) : c);
+  return el;
+}
 
 function watchedTime(min) {
   if (!min) return '0 мин.';
@@ -14,12 +23,44 @@ function watchedTime(min) {
   if (!d && !hh) return `${min} мин.`;
   return `~ ${d ? `${d} ${['день', 'дня', 'дней'][pl(d)]} ` : ''}${hh} ${['час', 'часа', 'часов'][pl(hh)]}`;
 }
-// Динамика просмотра (как в Anixart): серий за день — 8 дней подряд по последний день с просмотрами, дни без
-// просмотров — «0» и короткий столбик (а не пропуск: один день не висит посреди пустой карточки). Число — над каждым
-// столбцом (на телефоне нет наведения), дата — под ним наискосок; столбцы узкие, со скруглённым верхом, с промежутками
+
+// Монотонный кубический сплайн (Fritsch–Carlson): плавная кривая без провалов ниже 0
+function monotonePath(pts) {
+  if (!pts.length) return '';
+  if (pts.length === 1) return `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  const n = pts.length;
+  const dx = []; const dy = []; const m = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx[i] = pts[i + 1].x - pts[i].x || 1;
+    dy[i] = pts[i + 1].y - pts[i].y;
+    m[i] = dy[i] / dx[i];
+  }
+  const tangents = new Array(n).fill(0);
+  tangents[0] = m[0];
+  tangents[n - 1] = m[n - 2];
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1] * m[i] <= 0) tangents[i] = 0;
+    else {
+      const w1 = 2 * dx[i] + dx[i - 1];
+      const w2 = dx[i] + 2 * dx[i - 1];
+      tangents[i] = (w1 + w2) / (w1 / m[i - 1] + w2 / m[i]);
+    }
+  }
+  let d = `M ${pts[0].x.toFixed(1)} ${pts[0].y.toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const hStep = dx[i] / 3;
+    const cp1x = pts[i].x + hStep;
+    const cp1y = pts[i].y + tangents[i] * hStep;
+    const cp2x = pts[i + 1].x - hStep;
+    const cp2y = pts[i + 1].y - tangents[i + 1] * hStep;
+    d += ` C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${pts[i + 1].x.toFixed(1)} ${pts[i + 1].y.toFixed(1)}`;
+  }
+  return d;
+}
+
+// Динамика просмотра серий: плавный area-график за 8 дней с интерактивной подсветкой и сводкой
 const DYN_DAYS = 8;
-const BAR_MAX = 120; // px — самый высокий столбец
-export function watchDynamics(dyn) {
+export function watchDynamics(dyn, { animate = true } = {}) {
   const dayStart = (ts) => { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); return d; };
   const counts = new Map();
   for (const d of dyn) { const k = dayStart(d.timestamp).getTime(); counts.set(k, (counts.get(k) || 0) + (d.count || 0)); }
@@ -28,16 +69,260 @@ export function watchDynamics(dyn) {
     const d = new Date(last); d.setDate(d.getDate() - (DYN_DAYS - 1 - i));
     return { date: d, count: counts.get(d.getTime()) || 0 };
   });
-  const max = Math.max(1, ...days.map((d) => d.count));
+
+  const sum = days.reduce((a, d) => a + d.count, 0);
+  const peak = Math.max(0, ...days.map((d) => d.count));
+  const avg = (sum / days.length).toFixed(1).replace(/\.0$/, '');
+  const niceMax = peak <= 4 ? Math.max(4, peak) : Math.ceil(peak / 4) * 4;
   const label = (d) => `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}`;
   const episodes = (n) => `${n} ${['серия', 'серии', 'серий'][pl(n)]}`;
-  return h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Динамика просмотра серий'),
-    h('div', { class: 'wdyn', role: 'img', 'aria-label': days.map((d) => `${label(d.date)}: ${episodes(d.count)}`).join(', ') },
-      days.map((d) => h('div', { class: 'wdyn-col', title: `${label(d.date)}: ${episodes(d.count)}` },
-        h('span', { class: 'wdyn-n' }, String(d.count)),
-        h('div', { class: `wdyn-bar ${d.count ? '' : 'zero'}`, style: d.count ? { height: `${Math.max(16, Math.round((d.count / max) * BAR_MAX))}px` } : null }),
-        h('span', { class: 'wdyn-d' }, label(d.date))))));
+
+  const W = 560; const H = 204;
+  const padL = 36; const padR = 22; const padT = 30; const padB = 32;
+  const plotW = W - padL - padR;
+  const plotH = H - padT - padB;
+  const baseY = padT + plotH;
+  const pts = days.map((d, i) => ({
+    x: padL + (plotW * i) / (days.length - 1),
+    y: baseY - (d.count / niceMax) * plotH,
+    ...d,
+  }));
+
+  const gradId = `wdyn-grad-${++chartUid}`;
+  const lineD = monotonePath(pts);
+  const areaD = `${lineD} L ${pts[pts.length - 1].x.toFixed(1)} ${baseY.toFixed(1)} L ${pts[0].x.toFixed(1)} ${baseY.toFixed(1)} Z`;
+
+  const gridVals = [0, Math.round(niceMax / 2), niceMax];
+  const gridGroup = svgEl('g', { class: 'wdyn-grid' }, gridVals.map((val) => {
+    const y = baseY - (val / niceMax) * plotH;
+    return [
+      svgEl('line', { x1: padL, y1: y.toFixed(1), x2: W - padR, y2: y.toFixed(1), class: val === 0 ? 'wdyn-axis' : 'wdyn-gridline' }),
+      svgEl('text', { x: padL - 9, y: (y + 4).toFixed(1), 'text-anchor': 'end', class: 'wdyn-ylab' }, String(val)),
+    ];
+  }));
+
+  const areaPath = svgEl('path', { d: areaD, fill: `url(#${gradId})`, class: 'wdyn-area' });
+  const linePath = svgEl('path', { d: lineD, fill: 'none', stroke: 'var(--chart-accent, #f04e5c)', 'stroke-width': '2.6', class: 'wdyn-line' });
+  const cursorLine = svgEl('line', { x1: 0, y1: padT, x2: 0, y2: baseY, class: 'wdyn-cursor', opacity: '0' });
+
+  const dotEls = [];
+  const valEls = [];
+  const hitEls = [];
+  const slotW = plotW / (days.length - 1);
+
+  pts.forEach((pt, i) => {
+    const dot = svgEl('circle', { cx: pt.x.toFixed(1), cy: pt.y.toFixed(1), r: pt.count ? '4.2' : '3', class: `wdyn-dot${pt.count ? '' : ' zero'}` });
+    const valY = Math.max(15, pt.y - 11);
+    const val = svgEl('text', { x: pt.x.toFixed(1), y: valY.toFixed(1), 'text-anchor': 'middle', class: `wdyn-val${pt.count ? '' : ' zero'}` }, String(pt.count));
+    const xLab = svgEl('text', { x: pt.x.toFixed(1), y: (H - 8).toFixed(1), 'text-anchor': 'middle', class: 'wdyn-xlab' }, label(pt.date));
+    const hit = svgEl('rect', {
+      x: Math.max(0, pt.x - slotW / 2).toFixed(1),
+      y: padT - 14,
+      width: slotW.toFixed(1),
+      height: (plotH + 28).toFixed(1),
+      fill: 'transparent',
+      class: 'wdyn-hit',
+    });
+    dotEls.push(dot);
+    valEls.push(val);
+    hitEls.push({ hit, xLab, i });
+  });
+
+  const defs = svgEl('defs', null,
+    svgEl('linearGradient', { id: gradId, x1: '0', y1: '0', x2: '0', y2: '1' },
+      svgEl('stop', { offset: '0%', 'stop-color': 'var(--chart-accent, #f04e5c)', 'stop-opacity': '0.32' }),
+      svgEl('stop', { offset: '78%', 'stop-color': 'var(--chart-accent, #f04e5c)', 'stop-opacity': '0.05' }),
+      svgEl('stop', { offset: '100%', 'stop-color': 'var(--chart-accent, #f04e5c)', 'stop-opacity': '0' })));
+
+  const svg = svgEl('svg', {
+    class: 'wdyn-svg',
+    width: W,
+    height: H,
+    viewBox: `0 0 ${W} ${H}`,
+    preserveAspectRatio: 'xMidYMid meet',
+    role: 'img',
+    'aria-label': days.map((d) => `${label(d.date)}: ${episodes(d.count)}`).join(', '),
+  }, defs, gridGroup, areaPath, linePath, cursorLine,
+    svgEl('g', null, hitEls.map((x) => x.xLab)),
+    svgEl('g', null, valEls),
+    svgEl('g', null, dotEls),
+    svgEl('g', null, hitEls.map((x) => x.hit)));
+
+  const tip = h('div', { class: 'wdyn-tip', hidden: true });
+  const chartBox = h('div', { class: 'wdyn-chart' }, svg, tip);
+
+  let activeIdx = -1;
+  const setActive = (idx) => {
+    if (activeIdx === idx) return;
+    activeIdx = idx;
+    dotEls.forEach((d, i) => d.classList.toggle('active', i === idx));
+    valEls.forEach((v, i) => v.classList.toggle('active', i === idx));
+    if (idx < 0) {
+      cursorLine.setAttribute('opacity', '0');
+      tip.hidden = true;
+      return;
+    }
+    const pt = pts[idx];
+    cursorLine.setAttribute('x1', pt.x.toFixed(1));
+    cursorLine.setAttribute('x2', pt.x.toFixed(1));
+    cursorLine.setAttribute('opacity', '1');
+    tip.textContent = `${label(pt.date)} · ${episodes(pt.count)}`;
+    tip.hidden = false;
+    const pctX = (pt.x / W) * 100;
+    tip.style.left = `${Math.max(14, Math.min(86, pctX))}%`;
+    tip.style.top = `${Math.max(8, ((pt.y - 16) / H) * 100)}%`;
+  };
+
+  hitEls.forEach(({ hit, i }) => {
+    hit.addEventListener('pointerenter', () => setActive(i));
+    hit.addEventListener('click', () => setActive(activeIdx === i ? -1 : i));
+  });
+  chartBox.addEventListener('pointerleave', () => setActive(-1));
+
+  if (animate && !animationsOff()) {
+    chartBox.classList.add('anim-prep');
+    requestAnimationFrame(() => {
+      try {
+        const len = Math.ceil(linePath.getTotalLength());
+        if (len > 0) {
+          linePath.style.strokeDasharray = `${len} ${len}`;
+          linePath.style.strokeDashoffset = `${len}`;
+        }
+      } catch {}
+      requestAnimationFrame(() => {
+        chartBox.classList.remove('anim-prep');
+        chartBox.classList.add('anim-in');
+        linePath.style.strokeDashoffset = '0';
+        setTimeout(() => {
+          linePath.style.strokeDasharray = '';
+          linePath.style.strokeDashoffset = '';
+        }, 900);
+      });
+    });
+  }
+
+  return h('div', { class: 'card wdyn-card' },
+    h('div', { class: 'wdyn-head' },
+      h('div', { class: 'card-title' }, 'Динамика просмотра серий'),
+      h('div', { class: 'wdyn-metrics' },
+        h('span', { class: 'wdyn-metric' }, h('span', null, 'Всего'), h('b', null, digits(sum))),
+        h('span', { class: 'wdyn-metric' }, h('span', null, 'Сред.'), h('b', null, `${avg}/д`)),
+        h('span', { class: 'wdyn-metric' }, h('span', null, 'Пик'), h('b', null, digits(peak))))),
+    chartBox);
 }
+
+// Кольцевая диаграмма статистики списков просмотра с плавной анимацией и синхронной подсветкой плиток
+function createStatsSection(p, rows, { animate = true } = {}) {
+  const rawTotal = rows.reduce((a, x) => a + (x[1] || 0), 0);
+  const total = rawTotal || 1;
+  const nonZero = rows.filter((x) => (x[1] || 0) > 0);
+  const R = 68;
+  const C = 2 * Math.PI * R;
+  const gap = nonZero.length > 1 ? 3.5 : 0;
+
+  const track = svgEl('circle', { cx: '90', cy: '90', r: String(R), fill: 'none', 'stroke-width': '16', class: 'donut-track' });
+  const segEls = new Map();
+  let offset = 0;
+
+  rows.forEach(([label, n, color, st], idx) => {
+    const count = n || 0;
+    if (!count) return;
+    const rawArc = (count / total) * C;
+    const arcLen = Math.max(3, rawArc - gap);
+    const segOffset = offset + gap / 2;
+    offset += rawArc;
+    const circle = svgEl('circle', {
+      cx: '90', cy: '90', r: String(R), fill: 'none',
+      'stroke-width': '16',
+      class: 'donut-seg',
+      stroke: `var(--${color})`,
+      'stroke-dasharray': animate && !animationsOff() ? `0 ${C.toFixed(2)}` : `${arcLen.toFixed(2)} ${C.toFixed(2)}`,
+      'stroke-dashoffset': (-segOffset).toFixed(2),
+      transform: 'rotate(-90 90 90)',
+      'data-idx': String(idx),
+    });
+    circle.dataset.targetDash = `${arcLen.toFixed(2)} ${C.toFixed(2)}`;
+    circle.dataset.delay = String(idx * 55);
+    segEls.set(idx, { circle, label, count, color, st, pct: Math.round((count / total) * 100) });
+  });
+
+  const donutSvg = svgEl('svg', {
+    class: 'donut-svg',
+    width: '176',
+    height: '176',
+    viewBox: '0 0 180 180',
+    role: 'img',
+    'aria-label': `Всего ${rawTotal}: ` + rows.map(([l, n]) => `${l} — ${n || 0}`).join(', '),
+  }, track, [...segEls.values()].map((s) => s.circle));
+
+  const titleWord = (n) => ['тайтл', 'тайтла', 'тайтлов'][pl(n)];
+  const centerNum = h('b', { class: 'donut-num' }, digits(rawTotal));
+  const centerSub = h('span', { class: 'donut-sub' }, titleWord(rawTotal));
+  const centerPct = h('span', { class: 'donut-pct' }, '');
+  const donutWrap = h('div', { class: 'donut-wrap' }, donutSvg, h('div', { class: 'donut-center' }, centerNum, centerSub, centerPct));
+
+  const tileEls = [];
+  const setFocus = (idx) => {
+    const seg = idx >= 0 ? segEls.get(idx) : null;
+    donutWrap.classList.toggle('has-focus', !!seg);
+    segEls.forEach((s, i) => s.circle.classList.toggle('active', i === idx));
+    tileEls.forEach((el, i) => el.classList.toggle('active', i === idx));
+    if (seg) {
+      centerNum.textContent = digits(seg.count);
+      centerNum.style.color = `var(--${seg.color})`;
+      centerSub.textContent = seg.label;
+      centerPct.textContent = `${seg.pct}%`;
+    } else {
+      centerNum.textContent = digits(rawTotal);
+      centerNum.style.color = '';
+      centerSub.textContent = titleWord(rawTotal);
+      centerPct.textContent = '';
+    }
+  };
+
+  const openList = (st) => {
+    if (p.is_my_profile) import('../router.js').then((m) => m.switchTab('bookmarks'));
+    else navigate('profile-lists', { profile: p, status: st });
+  };
+
+  segEls.forEach((s, idx) => {
+    s.circle.addEventListener('pointerenter', () => setFocus(idx));
+    s.circle.addEventListener('pointerleave', () => setFocus(-1));
+    s.circle.addEventListener('click', () => openList(s.st));
+  });
+
+  const grid = h('div', { class: 'stat-grid' }, rows.map(([l, n, c, st], idx) => {
+    const pct = rawTotal ? Math.round(((n || 0) / total) * 100) : 0;
+    const tile = h('div', {
+      class: 'stat clickable',
+      onclick: () => openList(st),
+      onpointerenter: () => setFocus(idx),
+      onpointerleave: () => setFocus(-1),
+    },
+    h('div', { class: 'stat-top' },
+      h('span', { class: 'stat-dot', style: { background: `var(--${c})` } }),
+      h('span', { class: 'stat-pct' }, `${pct}%`)),
+    h('b', { style: { color: `var(--${c})` } }, digits(n)),
+    h('span', { class: 'stat-lbl' }, l));
+    tileEls.push(tile);
+    return tile;
+  }));
+
+  if (animate && !animationsOff()) {
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      segEls.forEach((s) => {
+        s.circle.style.transitionDelay = `${s.circle.dataset.delay}ms`;
+        s.circle.setAttribute('stroke-dasharray', s.circle.dataset.targetDash);
+      });
+      setTimeout(() => {
+        segEls.forEach((s) => { s.circle.style.transitionDelay = '0ms'; });
+      }, 950);
+    }));
+  }
+
+  return h('div', { class: 'stats-visual' }, donutWrap, grid);
+}
+
 function pl(n) { const a = n % 100; const b = n % 10; if (a > 10 && a < 20) return 2; if (b > 1 && b < 5) return 1; if (b === 1) return 0; return 2; }
 
 function registered(sec) {
@@ -95,61 +380,87 @@ async function profileView(id, { fromMain = false, blog = null } = {}) {
   };
   // target — куда собрать: при фоновом обновлении — в отдельное дерево, которое вливается в показанное (morph)
   let building = false;
+  let statsSig = '';
+  let dynSig = '';
   const build = (target = root) => {
     building = target !== root;
     target.replaceChildren();
     target.append(fromMain ? mainToolbar({ hint: 'Поиск пользователей', onSearch: () => navigate('search', { scope: 'profiles' }) })
       : backToolbar(t('profile'), [iconButton('ic_more', 'Ещё', () => moreSheet(p))]));
     if (p.is_deleted) { target.append(emptyView('Профиль удалён')); return; }
+
+    const socials = !p.is_social_hidden ? [
+      p.vk_page ? iconButton('ic_vk', 'ВКонтакте', () => window.open(`https://vk.com/${p.vk_page}`, '_blank'), 'sm') : null,
+      p.tg_page ? iconButton('ic_telegram', 'Telegram', () => window.open(`https://t.me/${p.tg_page}`, '_blank'), 'sm') : null,
+      p.tt_page ? iconButton('ic_tiktok', 'TikTok', () => window.open(`https://tiktok.com/@${p.tt_page}`, '_blank'), 'sm') : null,
+      p.discord_page ? iconButton('ic_discord', `Discord: ${p.discord_page}`, () => { navigator.clipboard?.writeText(p.discord_page); toast('Скопировано', { ok: true }); }, 'sm') : null,
+    ].filter(Boolean) : [];
+
     const head = h('div', { class: 'profile-head' },
-      h('div', { style: { position: 'relative' } }, img(p.avatar, 'avatar lg'), p.is_online ? h('span', { style: { position: 'absolute', right: '6px', bottom: '6px', width: '16px', height: '16px', borderRadius: '50%', background: 'var(--green)', border: '3px solid var(--bg)' } }) : null),
-      h('div', { class: 'grow' },
-        h('div', { class: 'name' }, p.login, p.is_verified ? icon('ic_verified', 'sm verified') : null, p.badge?.image_url ? h('img', { src: p.badge.image_url, referrerpolicy: 'no-referrer', style: { width: '24px', height: '24px' } }) : null),
-        h('div', { class: 'muted' }, p.status || 'Статус не установлен'),
-        h('div', { class: 'row muted', style: { fontSize: '13px', marginTop: '4px', flexWrap: 'wrap' } },
-          h('span', { title: 'Уровень репутации пользователя' }, icon('ic_stars', 'xs'), ` ${p.rating_score ?? 0}`),
+      h('div', { class: 'profile-avatar-wrap' },
+        img(p.avatar, 'avatar lg'),
+        p.is_online ? h('span', { class: 'profile-online-dot', title: 'В сети' }) : null),
+      h('div', { class: 'profile-info' },
+        h('div', { class: 'name' },
+          h('span', null, p.login),
+          p.is_verified ? icon('ic_verified', 'sm verified') : null,
+          p.badge?.image_url ? h('img', { src: p.badge.image_url, alt: '', width: 24, height: 24, referrerpolicy: 'no-referrer', class: 'profile-badge-img' }) : null),
+        h('div', { class: 'profile-status muted' }, p.status || 'Статус не установлен'),
+        h('div', { class: 'profile-meta muted' },
+          h('span', { class: 'profile-rep', title: 'Уровень репутации пользователя' }, icon('ic_stars', 'xs'), ` ${p.rating_score ?? 0}`),
           p.is_online ? h('span', { class: 'online' }, 'в сети') : p.last_activity_time ? h('span', null, `был(а) в сети ${relTime(p.last_activity_time)}`) : null,
           h('span', null, `в Anixart ${registered(p.register_date)}`)),
-        (p.roles || []).length ? h('div', { class: 'chips', style: { marginTop: '8px' } }, p.roles.map((ro) => h('span', { class: 'badge', style: { background: ro.color ? `#${String(ro.color).replace('#', '')}33` : '' } }, ro.name))) : null,
-        !p.is_social_hidden ? h('div', { class: 'row', style: { marginTop: '8px' } },
-          p.vk_page ? iconButton('ic_vk', 'ВКонтакте', () => window.open(`https://vk.com/${p.vk_page}`, '_blank'), 'sm') : null,
-          p.tg_page ? iconButton('ic_telegram', 'Telegram', () => window.open(`https://t.me/${p.tg_page}`, '_blank'), 'sm') : null,
-          p.tt_page ? iconButton('ic_tiktok', 'TikTok', () => window.open(`https://tiktok.com/@${p.tt_page}`, '_blank'), 'sm') : null,
-          p.discord_page ? iconButton('ic_discord', `Discord: ${p.discord_page}`, () => { navigator.clipboard?.writeText(p.discord_page); toast('Скопировано', { ok: true }); }, 'sm') : null) : null,
-        h('div', { class: 'row', style: { marginTop: '12px', flexWrap: 'wrap' } }, friendButtons(p, build))));
-    target.append(head);
-    if (p.is_banned) target.append(h('div', { class: 'rel-note', style: { margin: '0 24px 10px' } }, p.is_perm_banned ? 'Пользователь был заблокирован за нарушение правил навсегда' : `Пользователь был заблокирован за нарушение правил до ${new Date(p.ban_expires * 1000).toLocaleDateString('ru-RU')}`));
-    if (p.is_me_blocked) { target.append(h('div', { class: 'rel-note', style: { margin: '0 24px' } }, 'Пользователь внес Вас в свой блоклист. Вы не можете просматривать информацию этого профиля.')); return; }
-    if (p.is_private && !p.is_my_profile) target.append(h('div', { class: 'rel-note', style: { margin: '0 24px 10px' } }, 'У пользователя установлены настройки приватности. Некоторая информация для Вас может быть недоступна.'));
+        (p.roles || []).length ? h('div', { class: 'profile-roles chips' }, p.roles.map((ro) => h('span', { class: 'badge', style: { background: ro.color ? `#${String(ro.color).replace('#', '')}33` : '' } }, ro.name))) : null,
+        socials.length ? h('div', { class: 'profile-socials' }, socials) : null,
+        h('div', { class: 'profile-actions' }, friendButtons(p, build))));
 
-    const body = h('div', { class: 'container', style: { padding: '0 var(--page-pad) 40px' } });
+    const body = h('div', { class: 'container profile-body' });
+    body.append(head);
+    if (p.is_banned) body.append(h('div', { class: 'rel-note', style: { marginBottom: '12px' } }, p.is_perm_banned ? 'Пользователь был заблокирован за нарушение правил навсегда' : `Пользователь был заблокирован за нарушение правил до ${new Date(p.ban_expires * 1000).toLocaleDateString('ru-RU')}`));
+    if (p.is_me_blocked) {
+      body.append(h('div', { class: 'rel-note' }, 'Пользователь внес Вас в свой блоклист. Вы не можете просматривать информацию этого профиля.'));
+      target.append(body);
+      return;
+    }
+    if (p.is_private && !p.is_my_profile) body.append(h('div', { class: 'rel-note', style: { marginBottom: '12px' } }, 'У пользователя установлены настройки приватности. Некоторая информация для Вас может быть недоступна.'));
+
     // Друзья
     body.append(h('div', { class: 'card', role: 'button', tabindex: '0', 'data-tv-focusable': '1', style: { cursor: 'pointer' }, onclick: () => navigate('friends', { profile: p }) },
       h('div', { class: 'row' }, icon('ic_person_add'), h('b', { class: 'grow' }, p.friend_count ? `${p.friend_count} ${tp('friends', p.friend_count)}` : 'Нет друзей'),
         h('div', { class: 'row', style: { gap: '0' } }, (p.friends_preview || []).slice(0, 3).map((f) => img(f.avatar, 'avatar', f.login))), icon('ic_chevron_end'))));
-    // Витрина
+
+    // Витрина статистики + кольцевая диаграмма
     if (!(p.is_stats_hidden && p.is_counts_hidden)) {
       const rows = [['Смотрю', p.watching_count, 'green', 1], ['В планах', p.plan_count, 'purple', 2], ['Просмотрено', p.completed_count, 'blue', 3], ['Отложено', p.hold_on_count, 'yellow', 4], ['Брошено', p.dropped_count, 'red', 5]];
-      const total = rows.reduce((a, x) => a + (x[1] || 0), 0) || 1;
+      const nextSig = rows.map((x) => x[1] || 0).join('-');
+      const keepStats = building && nextSig === statsSig;
+      statsSig = nextSig;
       const pref = (arr) => (arr || []).slice().sort((a, b) => b.percentage - a.percentage).map((x) => `${x.name} ${x.percentage}%`).join(', ');
-      body.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Статистика'),
-        growBars(h('div', { class: 'progress-multi' }, rows.map(([, n, c]) => h('div', { style: { width: `${((n || 0) * 100) / total}%`, background: `var(--${c})` } })))),
-        h('div', { class: 'stat-grid' }, rows.map(([l, n, c, st]) => h('div', { class: 'stat clickable', onclick: () => (p.is_my_profile ? null : navigate('profile-lists', { profile: p, status: st })) },
-          h('b', { style: { color: `var(--${c})` } }, digits(n)), h('span', null, l)))),
-        h('div', { class: 'info-rows', style: { marginTop: '12px' } },
+      const statsVisual = keepStats ? h('div', { class: 'stats-visual', 'data-keep': '' }) : createStatsSection(p, rows, { animate: !building });
+      body.append(h('div', { class: 'card stats-card' }, h('div', { class: 'card-title' }, 'Статистика'),
+        statsVisual,
+        h('div', { class: 'info-rows', style: { marginTop: '14px' } },
           p.preferred_genres ? h('div', null, h('b', null, 'Жанры: '), pref(p.preferred_genres)) : null,
           p.preferred_audiences ? h('div', null, h('b', null, 'Аудитория: '), pref(p.preferred_audiences)) : null,
           p.preferred_themes ? h('div', null, h('b', null, 'Тематика: '), pref(p.preferred_themes)) : null,
           h('div', null, h('b', null, 'Просмотрено серий: '), digits(p.watched_episode_count)),
           h('div', null, h('b', null, 'Время просмотра: '), watchedTime(p.watched_time))),
-        h('div', { class: 'row', style: { marginTop: '12px', flexWrap: 'wrap' } },
+        h('div', { class: 'row', style: { marginTop: '14px', flexWrap: 'wrap' } },
           h('button', { class: 'btn btn-tonal', onclick: () => (p.is_my_profile ? import('../router.js').then((m) => m.switchTab('bookmarks')) : navigate('profile-lists', { profile: p, status: 1 })) }, 'Списки просмотра'),
           h('button', { class: 'btn btn-tonal', onclick: () => navigate('profile-votes', { profile: p }) }, 'Оценки'),
           h('button', { class: 'btn btn-tonal', onclick: () => navigate('profile-comments', { profile: p }) }, `Комментарии ${p.comment_count ?? ''}`),
           h('button', { class: 'btn btn-tonal', onclick: () => navigate('profile-collections', { profileId: p.id }) }, `Коллекции ${p.collection_count ?? ''}`))));
     }
+
+    // Динамика просмотра серий (гладкий area-график)
     const dyn = (p.watch_dynamics || []).filter((d) => d && d.timestamp);
-    if (dyn.length && !p.is_stats_hidden) body.append(watchDynamics(dyn));
+    if (dyn.length && !p.is_stats_hidden) {
+      const nextDynSig = dyn.map((d) => `${d.timestamp}:${d.count}`).join(',');
+      const keepDyn = building && nextDynSig === dynSig;
+      dynSig = nextDynSig;
+      body.append(keepDyn ? h('div', { class: 'card wdyn-card', 'data-keep': '' }) : watchDynamics(dyn, { animate: !building }));
+    }
+
     if ((p.votes || []).length) {
       // название — всегда на две строки: звёзды под всеми релизами на одной высоте (короткое название поднимало их)
       body.append(h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Оценки релизов'),

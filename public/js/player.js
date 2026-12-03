@@ -73,10 +73,12 @@ export function resolveEpisode(ep, { fresh = false } = {}) {
 
 async function parseEpisode(ep) {
   let url = ep.url;
-  try {
-    const r = await A.episodeTarget(ep.releaseId ?? ep.release?.id, ep.sourceId ?? ep.source?.id, ep.position);
-    if (r && r.episode && r.episode.url) url = r.episode.url;
-  } catch { /* fallback на url из списка */ }
+  if (!ep._fallbackUrl) {
+    try {
+      const r = await A.episodeTarget(ep.releaseId ?? ep.release?.id, ep.sourceId ?? ep.source?.id, ep.position);
+      if (r && r.episode && r.episode.url) url = r.episode.url;
+    } catch { /* fallback на url из списка */ }
+  }
   const q = new URLSearchParams({ url });
   const ua = prefs.sibnetUA(); if (ua) q.set('sibnet_ua', ua);
   const p = await (await fetch(`/parse?${q}`)).json();
@@ -84,8 +86,8 @@ async function parseEpisode(ep) {
   const qualities = {};
   for (const k of QUALITIES) if (p.playback && p.playback[k]) qualities[k] = p.playback[k];
   if (!Object.keys(qualities).length) throw new Error('Return 1#null 5#null');
-  db.setSourceQuality(ep.source?.name, maxQuality(Object.keys(qualities))); // для значка качества у источника
-  return { url, qualities, referer: p.referer || url, cookie: p.cookie || '', download: p.download || {}, skip: p.skip || null };
+  if (!ep._fallbackUrl) db.setSourceQuality(ep.source?.name, maxQuality(Object.keys(qualities))); // для значка качества у источника
+  return { url, qualities, referer: p.referer || url, cookie: p.cookie || '', download: p.download || {}, skip: p.skip || ep._skip || null };
 }
 
 // --- Опенинг и эндинг (логика из anixapp, src/views/Watch/_skipMarks.ts) ---
@@ -688,7 +690,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     rp.episode(ep);
     ensureTypeIcon();
     paintPChips();
-    segKey = ''; skipState.kind = null; skipState.dismissed = null; hideSkipRow();
+    segKey = '';
+    skipState.kind = null; skipState.dismissed = null; skipState.countKind = null;
+    skipState.elapsed = 0; skipState.last = 0; skipState.lastMediaTime = -1;
+    hideSkipRow();
     updateButtons();
     up.setSourceKey(`${ep.releaseId}:${ep.sourceId}:${quality}`);
     attach(streamSrc(res.qualities[quality], res.referer, res.cookie));
@@ -697,6 +702,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     onNextMetadata(async () => {
       if (seq !== loadSeq || !ov.isConnected) return;
       showMsg('');
+      enrichSkipMarks(seq, ep, res, video.duration || 0);
       if (pc) { loading = false; playerEpisode(contentOf(ep), startAt > 0 ? { pos: startAt / 1000, wait: true } : null, loadWhy); loadWhy = null; return; }
       if (saved > 0 && startAt == null && inPip()) video.currentTime = saved / 1000;
       else if (saved > 0 && startAt == null) {
@@ -708,6 +714,37 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       loading = false;
       video.play().catch(() => {});
     });
+  }
+
+  // Фоновый добор таймкодов OP/ED (AniSkip + AniLibria), если видеоисточник не отдал метки целиком или частично
+  async function enrichSkipMarks(seq, ep, res, duration) {
+    if (res.skip && res.skip.opening && res.skip.ending) return;
+    if (res._skipEnriched) return;
+    res._skipEnriched = true;
+    const epNum = Number(ep.position);
+    if (!Number.isFinite(epNum) || epNum <= 0) return;
+    try {
+      const q = new URLSearchParams();
+      if (release.title_ru) q.set('title', release.title_ru);
+      if (release.title_original) q.set('orig', release.title_original);
+      q.set('episode', String(epNum));
+      if (duration > 60) q.set('duration', String(Math.round(duration)));
+      if (release.year) q.set('year', String(release.year));
+      const r = await fetch(`/skip-marks?${q}`);
+      if (!r.ok) return;
+      const data = await r.json();
+      const ext = data && data.skip;
+      if (!ext || (!ext.opening && !ext.ending)) return;
+      if (seq !== loadSeq || !ov.isConnected || !cur || cur.ep !== ep) return;
+      const prev = cur.res.skip || {};
+      cur.res.skip = {
+        opening: prev.opening || ext.opening || null,
+        ending: prev.ending || ext.ending || null,
+      };
+      segKey = '';
+      paintTime();
+      updateSkip();
+    } catch { /* сеть/таймаут — не мешаем воспроизведению */ }
   }
 
   // Список-диалог «Воспроизведение» [«Начать с начала», «Продолжить»],
@@ -856,11 +893,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const cb = h('input', { type: 'checkbox' });
     if (pc) {
       cb.checked = roomSkip(kind); cb.disabled = !partyIsHost();
-      cb.onchange = () => { setRoomSkip(kind, cb.checked); skipState.countKind = null; };
+      cb.onchange = () => { setRoomSkip(kind, cb.checked); skipState.countKind = null; updateSkip(); };
       return h('label', { class: 'pm-row' }, icon('ic_player_rewind_fast', 'sm'), h('span', { class: 'grow' }, label, h('small', null, partyIsHost() ? 'Для всей комнаты' : 'В комнате решает хост')), h('span', { class: 'switch' }, cb, h('span')));
     }
     cb.checked = prefs.get(SKIP_PREF[kind]) === 'auto';
-    cb.onchange = () => { prefs.set(SKIP_PREF[kind], cb.checked ? 'auto' : 'watch'); skipState.countKind = null; };
+    cb.onchange = () => { prefs.set(SKIP_PREF[kind], cb.checked ? 'auto' : 'watch'); skipState.countKind = null; updateSkip(); };
     return h('label', { class: 'pm-row' }, icon('ic_player_rewind_fast', 'sm'), h('span', { class: 'grow' }, label), h('span', { class: 'switch' }, cb, h('span')));
   }
   // «Пропускать филлеры»: вне комнаты — личная настройка (та же, что в настройках), в комнате — настройка комнаты
@@ -1204,10 +1241,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   // Внутри отмеченной секции — ряд «Смотреть …» / «Пропустить». Выбор «пропускать» (общий) — кнопка
   // «Пропустить» заполняется отсчётом и пропускает сама; иначе ряд прячется через 10 с. «Смотреть» —
   // ряд прячется до выхода из секции. Отсчёт идёт только во время воспроизведения.
-  const skipState = { kind: null, dismissed: null, countKind: null, elapsed: 0, last: 0, raf: 0 };
-  // и на перемотке: после пропуска видео может буферизоваться без единого timeupdate, и выход из секции
+  const skipState = { kind: null, dismissed: null, countKind: null, elapsed: 0, last: 0, lastMediaTime: -1, lastAdvanceAt: 0, raf: 0 };
+  // и на перемотке/возобновлении: после пропуска видео может буферизоваться без единого timeupdate, и выход из секции
   // иначе не заметить — повторный вход в неё (перемотка назад) не предложил бы пропуск
   video.addEventListener('seeking', () => updateSkip());
+  video.addEventListener('playing', () => updateSkip());
   const nextEpisode = () => episodes[stepIndex(1).ni];
   function skipTarget(kind) {
     const marks = marksNow();
@@ -1259,7 +1297,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       window.dispatchEvent(new CustomEvent('player-skip-shown', { detail: { btn: skipGoBtn, kind } }));
     }
     if (skipState.countKind !== kind) { // новый отсчёт: при входе в секцию и после смены настройки
-      skipState.countKind = kind; skipState.elapsed = 0; skipState.last = performance.now();
+      const now = performance.now();
+      skipState.countKind = kind; skipState.elapsed = 0; skipState.last = now;
+      skipState.lastMediaTime = video.currentTime || 0;
+      skipState.lastAdvanceAt = now;
       cancelAnimationFrame(skipState.raf);
       skipState.raf = requestAnimationFrame(countdown);
     }
@@ -1267,11 +1308,20 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   function countdown(now) {
     const kind = skipState.kind;
     if (!kind || skipState.dismissed === kind) return;
-    if (!video.paused && video.readyState >= 3) skipState.elapsed += now - skipState.last; // не во время буферизации
+    const curTime = video.currentTime || 0;
+    const dt = Math.min(250, Math.max(0, now - skipState.last));
+    if (Math.abs(curTime - skipState.lastMediaTime) > 0.001) {
+      skipState.lastMediaTime = curTime;
+      skipState.lastAdvanceAt = now;
+    }
+    // При HLS + GPU-нагрузке (FrameGen/апскейл) Chromium часто держит readyState === 2 во время реального воспроизведения:
+    // засчитываем прогресс 1:1, пока видео идёт (readyState >= 3 или currentTime двигался < 450 мс назад), и паузим при буферизации
+    const advancing = !video.paused && !video.ended && (video.readyState >= 3 || (video.readyState >= 2 && (now - skipState.lastAdvanceAt) < 450));
+    if (advancing) skipState.elapsed += dt;
     skipState.last = now;
     const auto = skipAuto(kind);
     const range = skipTarget(kind)?.range;
-    const total = auto ? Math.min(SKIP_AUTO_MS, Math.max(1500, ((range ? range.end - (video.currentTime || 0) : 7) * 1000) + skipState.elapsed)) : WATCH_AUTO_MS;
+    const total = auto ? Math.min(SKIP_AUTO_MS, Math.max(1500, ((range ? range.end - curTime : 7) * 1000) + skipState.elapsed)) : WATCH_AUTO_MS;
     const pct = Math.min(100, (skipState.elapsed / total) * 100);
     goFill.style.width = auto ? `${pct}%` : '0%';
     // «Смотреть …» — без заливки: ряд сам прячется через 10 с, а заливка на ней выглядела, будто кнопка из

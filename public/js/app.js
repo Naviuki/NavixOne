@@ -13,7 +13,7 @@ import { initLinks } from './links.js';
 import { initPush } from './push.js';
 import { initSync } from './sync.js'; // история просмотра — общая для ПК и телефона
 import { hideBarOnScroll } from './hidebar.js';
-import { initLayout } from './layout.js';
+import { initLayout, syncDockIndicator } from './layout.js';
 import { initTvNavigation } from './tv.js';
 
 const NAV = [
@@ -29,6 +29,7 @@ function buildNav(container, withLogo) {
   if (!container) return;
   container.replaceChildren();
   if (withLogo) container.append(h('div', { class: 'logo' }, icon('logo', 'logo')));
+  if (container.id === 'bottomnav') container.append(h('span', { class: 'dock-indicator', 'aria-hidden': 'true' }));
   for (const n of NAV) {
     const btn = h('button', { class: 'nav-item', dataset: { tab: n.tab }, onclick: () => switchTab(n.tab) },
       h('span', { class: 'pill' }, icon(n.icon, 'off'), navIcon(n.tab, n.iconOn, 'on')), // залитая — с жестом «выбрано» (lottie.js)
@@ -45,6 +46,7 @@ function onTabChange(tab) {
     b.dataset.seen = '1';
     b.classList.toggle('active', on); // иконки переключает CSS (.nav-item.active .ic.on)
   });
+  syncDockIndicator(true);
 }
 
 async function refreshNotifBadge() {

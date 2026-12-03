@@ -100,12 +100,18 @@ function fakeQuality(src, q) {
 }
 
 async function kodik(r) {
-  const page = `https://kodikplayer.com${new URL(r.input).pathname}`;
-  // страница плеера — параллельно: в ней таймкоды опенинга и эндинга (parseSkipButton)
+  const u = new URL(r.input);
+  const page = `https://kodikplayer.com${u.pathname}${u.search}`;
+  // страница плеера — параллельно: сохраняем query-параметры (season/episode), иначе Kodik не отдаёт parseSkipButton
   const htmlP = getText(page, { ua: KODIK_UA, headers: { Referer: 'https://kodikplayer.com/' } });
   try { await kodikFtor(r, page, htmlP); } catch { /* запасной путь ниже */ }
   if (!Object.keys(r.playback).length && config.get('kodik.token')) await kodikApi(r);
-  r.skip = parseKodikSkipButton(await htmlP);
+  let html = await htmlP;
+  r.skip = parseKodikSkipButton(html);
+  if (!r.skip && u.host !== 'kodikplayer.com') {
+    const altHtml = await getText(r.input, { ua: KODIK_UA, headers: { Referer: `${u.origin}/` } });
+    if (altHtml && altHtml !== html) r.skip = parseKodikSkipButton(altHtml);
+  }
 }
 
 async function kodikApi(r) {

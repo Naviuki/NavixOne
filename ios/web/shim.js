@@ -7,6 +7,7 @@
   const nativeFetch = window.fetch.bind(window);
   const { apiHeaders, setCodecProfile, VERSION_CODE } = __anixRequire('/server/sign.js');
   const { parse } = __anixRequire('/server/parsers/index.js');
+  const { findFallbackEpisodes, lookupExternalSkipMarks } = __anixRequire('/server/parsers/fallback.js');
   const config = __anixRequire('/server/config.js');
   const social = __anixRequire('/server/social.js');
 
@@ -511,9 +512,40 @@
     return new NativeEventSource(url, opts);
   };
 
+  async function fallbackEpisodesRoute(url) {
+    try {
+      const data = await findFallbackEpisodes({
+        title: url.searchParams.get('title') || '',
+        orig: url.searchParams.get('orig') || '',
+        alt: url.searchParams.get('alt') || '',
+        year: Number(url.searchParams.get('year') || 0),
+      });
+      return json(data);
+    } catch (e) {
+      return json({ found: false, error: String(e && e.message || e), types: [], sources: [], episodes: [] });
+    }
+  }
+  async function skipMarksRoute(url) {
+    try {
+      const skip = await lookupExternalSkipMarks({
+        title: url.searchParams.get('title') || '',
+        orig: url.searchParams.get('orig') || '',
+        episode: Number(url.searchParams.get('episode') || 0),
+        duration: Number(url.searchParams.get('duration') || 0),
+        year: Number(url.searchParams.get('year') || 0),
+        malId: Number(url.searchParams.get('mal_id') || 0),
+      });
+      return json({ skip });
+    } catch (e) {
+      return json({ skip: null, error: String(e && e.message || e) });
+    }
+  }
+
   const ROUTES = [
     [(p) => p.startsWith('/api/'), api],
     [(p) => p === '/parse', parseRoute],
+    [(p) => p === '/fallback/episodes', fallbackEpisodesRoute],
+    [(p) => p === '/skip-marks', skipMarksRoute],
     [(p) => p === '/probe', probe],
     [(p) => p === '/__info', async () => { await apiReady; return json({ apiBase, versionCode: VERSION_CODE, appVersion: APP_VERSION, platform: 'ios' }); }],
     [(p) => p === '/__features', async () => json(features())],

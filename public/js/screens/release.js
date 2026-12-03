@@ -250,14 +250,61 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
     paintPanel();
 
     // --- Кнопка просмотра ---
+    // Региональные и лицензионные флаги (is_view_blocked, is_play_disabled, is_tpp_disabled) больше не
+    // блокируют просмотр: уведомление сохраняется, а пользователь может отметить «Принимаю» и смотреть
+    // тайтл прямо в приложении (при пустом ответе Anixart экран серий подтянет резервный источник).
     const st = rel.status?.id ?? rel.status_id;
+    const restricted = !!(rel.is_view_blocked || rel.is_play_disabled || rel.is_tpp_disabled);
+    const acceptKey = `anixart.license.ok.${rel.id}`;
+    const isAccepted = () => { try { return localStorage.getItem(acceptKey) === '1'; } catch { return false; } };
+    const setAccepted = (v) => { try { if (v) localStorage.setItem(acceptKey, '1'); else localStorage.removeItem(acceptKey); } catch { /* ignore */ } };
     let watch;
     // анонс — раньше «недоступно»: у не вышедшего сервер тоже ставит is_play_disabled, и вместо «Анонс» было «Недоступно»
-    if (st === 3 && !rel.episodes_released) watch = h('div', { class: 'muted' }, rel.aired_on_date ? `Анонс — выйдет ${new Date(rel.aired_on_date * 1000).toLocaleDateString('ru-RU')}` : 'Анонс — серии ещё не вышли');
-    else if (rel.is_view_blocked) watch = h('div', { class: 'muted' }, 'Недоступно в вашей стране');
-    else if (rel.is_play_disabled) watch = h('div', { class: 'muted' }, 'Недоступно');
-    else if (rel.is_tpp_disabled) watch = h('div', { class: 'muted' }, 'Недоступно в вашем регионе');
-    else {
+    if (st === 3 && !rel.episodes_released) {
+      watch = h('div', { class: 'muted' }, rel.aired_on_date ? `Анонс — выйдет ${new Date(rel.aired_on_date * 1000).toLocaleDateString('ru-RU')}` : 'Анонс — серии ещё не вышли');
+    } else if (restricted) {
+      let wb = null;
+      const mountWatch = () => {
+        if (wb) return wb;
+        prefetchWatch(rel);
+        wb = watchBlock(rel, partyWatchButton(rel, () => navigate('episodes', { release: rel })));
+        ctx.setOnShow(() => wb?.repaint?.());
+        ctx.setDispose(() => wb?.dispose?.());
+        return wb;
+      };
+      const slot = h('div', { class: 'license-watch-slot' });
+      const cb = h('input', { type: 'checkbox', class: 'license-cb' });
+      cb.checked = isAccepted();
+      const reasonText = rel.note
+        ? 'На тайтл действуют региональные или лицензионные ограничения.'
+        : 'Данный материал лицензирован на территории вашей страны.';
+      const gate = h('div', { class: `license-gate ${cb.checked ? 'unlocked' : ''}` },
+        h('div', { class: 'license-gate-head' },
+          icon('ic_info_outline', 'sm'),
+          h('span', null, reasonText)),
+        h('label', { class: 'license-check' },
+          cb,
+          h('span', { class: 'license-box', 'aria-hidden': 'true' }, icon('ic_check', 'xs')),
+          h('span', { class: 'license-lbl' }, 'Принимаю уведомление и хочу продолжить просмотр в приложении')));
+      const syncGate = () => {
+        const ok = cb.checked;
+        setAccepted(ok);
+        gate.classList.toggle('unlocked', ok);
+        if (ok) {
+          slot.replaceChildren(mountWatch());
+          slot.hidden = false;
+        } else {
+          slot.replaceChildren();
+          slot.hidden = true;
+        }
+      };
+      cb.addEventListener('change', syncGate);
+      syncGate();
+      const wrap = h('div', { class: 'license-wrap' }, gate, slot);
+      wrap.repaint = () => wb?.repaint?.();
+      wrap.dispose = () => wb?.dispose?.();
+      watch = wrap;
+    } else {
       // «Смотреть» / «Продолжить» (episodes.js): озвучки, источники и серии запрашиваем заранее, в фоне
       prefetchWatch(rel);
       watch = watchBlock(rel, partyWatchButton(rel, () => navigate('episodes', { release: rel }))); // «Смотреть вместе» / «Предложить комнате» (party/ui.js)
