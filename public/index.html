@@ -23,6 +23,21 @@
         if (localStorage.getItem('anixart.tv.resolved') === '1') document.documentElement.classList.add('tv-mode');
         if (localStorage.getItem('anixart.reducedfx.resolved') === '1') document.documentElement.classList.add('reduced-fx');
         if (localStorage.getItem('anixart.anim.resolved') === '0') document.documentElement.classList.add('no-animations');
+        var ns = localStorage.getItem('anixart.navsize.resolved');
+        if (ns) document.documentElement.dataset.navSize = ns;
+        var cs = localStorage.getItem('anixart.cardsize.resolved');
+        if (cs) document.documentElement.dataset.cardSize = cs;
+        var glRaw = localStorage.getItem('anixart.glass.resolved');
+        if (glRaw) {
+          var gl = JSON.parse(glRaw);
+          if (gl && gl.preset && gl.preset !== 'off') {
+            document.documentElement.dataset.glass = gl.preset;
+            document.documentElement.style.setProperty('--glass-blur', (gl.blur ?? 22) + 'px');
+            document.documentElement.style.setProperty('--glass-alpha', (gl.alpha ?? 62) + '%');
+            document.documentElement.style.setProperty('--glass-refract', ((gl.refract ?? 55) / 100).toFixed(2));
+            document.documentElement.style.setProperty('--glass-sat', (gl.sat ?? 145) + '%');
+          }
+        }
         var sc = Number(localStorage.getItem('anixart.uiscale.resolved') || 100);
         var ratio = (sc >= 80 && sc <= 130) ? sc / 100 : 1;
         if (ratio !== 1) {

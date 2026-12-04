@@ -3,7 +3,7 @@ import { h, icon, actionIcon, iconButton, img, toast, tabs, pagedList, emptyView
 import { A, api, auth, remembered } from '../api.js';
 import { t, tp, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
-import { mainToolbar, backToolbar, relTime, digits, needAuthView, releaseRow, commentItem, collectionCard, avatarEl, profileName, report, openRelease } from './common.js';
+import { mainToolbar, backToolbar, relTime, digits, needAuthView, releaseRow, commentItem, collectionCard, avatarEl, profileName, report, openRelease, imageViewer } from './common.js';
 import { BOOKMARK_TABS, bookmarkReleaseTab } from './bookmarks.js';
 import { articleCard } from './feed.js';
 
@@ -216,11 +216,11 @@ function createStatsSection(p, rows, { animate = true } = {}) {
   const rawTotal = rows.reduce((a, x) => a + (x[1] || 0), 0);
   const total = rawTotal || 1;
   const nonZero = rows.filter((x) => (x[1] || 0) > 0);
-  const R = 68;
+  const R = 64;
   const C = 2 * Math.PI * R;
-  const gap = nonZero.length > 1 ? 3.5 : 0;
+  const gap = nonZero.length > 1 ? 3 : 0;
 
-  const track = svgEl('circle', { cx: '90', cy: '90', r: String(R), fill: 'none', 'stroke-width': '16', class: 'donut-track' });
+  const track = svgEl('circle', { cx: '90', cy: '90', r: String(R), fill: 'none', 'stroke-width': '24', class: 'donut-track' });
   const segEls = new Map();
   let offset = 0;
 
@@ -233,7 +233,7 @@ function createStatsSection(p, rows, { animate = true } = {}) {
     offset += rawArc;
     const circle = svgEl('circle', {
       cx: '90', cy: '90', r: String(R), fill: 'none',
-      'stroke-width': '16',
+      'stroke-width': '24',
       class: 'donut-seg',
       stroke: `var(--${color})`,
       'stroke-dasharray': animate && !animationsOff() ? `0 ${C.toFixed(2)}` : `${arcLen.toFixed(2)} ${C.toFixed(2)}`,
@@ -295,15 +295,17 @@ function createStatsSection(p, rows, { animate = true } = {}) {
     const pct = rawTotal ? Math.round(((n || 0) / total) * 100) : 0;
     const tile = h('div', {
       class: 'stat clickable',
+      style: { '--stat-c': `var(--${c})` },
       onclick: () => openList(st),
       onpointerenter: () => setFocus(idx),
       onpointerleave: () => setFocus(-1),
     },
-    h('div', { class: 'stat-top' },
-      h('span', { class: 'stat-dot', style: { background: `var(--${c})` } }),
-      h('span', { class: 'stat-pct' }, `${pct}%`)),
+    h('span', { class: 'stat-lbl' }, l),
     h('b', { style: { color: `var(--${c})` } }, digits(n)),
-    h('span', { class: 'stat-lbl' }, l));
+    h('div', { class: 'stat-foot' },
+      h('span', { class: 'stat-pct' }, `${pct}%`),
+      h('span', { class: 'stat-bar', 'aria-hidden': 'true' },
+        h('span', { class: 'stat-bar-fill', style: { width: `${pct}%`, background: `var(--${c})` } }))));
     tileEls.push(tile);
     return tile;
   }));
@@ -353,8 +355,8 @@ function friendButtons(p, rebuild) {
 }
 
 // blog — блок «Записи» прежнего вида того же профиля: при тихом обновлении переносится как есть,
-// чтобы не грузить его заново со скелетоном
-async function profileView(id, { fromMain = false, blog = null } = {}) {
+// чтобы не грузить его заново со скелетоном; cover — уже известная обложка канала, чтобы не мигала при возврате
+async function profileView(id, { fromMain = false, blog = null, cover = '' } = {}) {
   const root = h('div');
   // повторный заход — сразу из памяти; свежие данные фоном: изменились — профиль пересобирается (api.js remembered)
   const r = await remembered(`profile:${id}`, () => A.profile(id), (fresh) => {
@@ -366,13 +368,52 @@ async function profileView(id, { fromMain = false, blog = null } = {}) {
   const p = r.profile;
   if (!p) { root.append(fromMain ? mainToolbar() : backToolbar(t('profile')), emptyView('Профиль не найден')); return root; }
   p.is_my_profile = r.is_my_profile || p.id === auth.profileId;
+  let coverUrl = cover || p.cover || p.banner || '';
+  let headEl = null;
+  let coverSlotEl = null;
+  const renderCover = (slot, head) => {
+    if (!slot || !head) return;
+    head.classList.toggle('has-cover', !!coverUrl);
+    slot.replaceChildren();
+    if (!coverUrl) return;
+    const coverBox = h('div', {
+      class: 'profile-cover',
+      onclick: () => imageViewer(coverUrl, { title: p.login }),
+      title: 'Открыть обложку',
+    },
+    img(coverUrl, 'profile-cover-img', p.login),
+    h('div', { class: 'profile-cover-fade', 'aria-hidden': 'true' }),
+    p.is_my_profile ? h('button', {
+      class: 'profile-cover-edit',
+      title: 'Изменить обложку',
+      'aria-label': 'Изменить обложку',
+      onclick: (e) => { e.stopPropagation(); navigate('profile-settings'); },
+    }, icon('ic_edit', 'xs'), h('span', null, 'Обложка')) : null);
+    slot.append(coverBox);
+  };
+  const applyCover = (url) => {
+    const clean = typeof url === 'string' ? url.trim() : '';
+    if (clean === coverUrl) return;
+    coverUrl = clean;
+    root.coverUrl = coverUrl;
+    renderCover(coverSlotEl, headEl);
+  };
   let blogHolder = blog;
   const blogSection = () => {
-    if (blogHolder) return blogHolder.isConnected && building ? h('div', { 'data-keep': '' }) : blogHolder; // в дереве для morph — заглушка
+    if (blogHolder) {
+      // Если блог уже загружен ранее, всё равно тихо проверим свежую обложку канала
+      remembered(`blog:${p.id}`, () => A.blog(p.id), (freshB) => {
+        if (root.isConnected && freshB?.channel?.cover != null) applyCover(freshB.channel.cover);
+      }).then((b) => { if (b?.channel?.cover) applyCover(b.channel.cover); }).catch(() => {});
+      return blogHolder.isConnected && building ? h('div', { 'data-keep': '' }) : blogHolder; // в дереве для morph — заглушка
+    }
     blogHolder = h('div', { 'data-keep': '' }); // подгружается сам — при фоновом обновлении не трогаем (morph)
     const holder = blogHolder;
-    remembered(`blog:${p.id}`, () => A.blog(p.id)).then((b) => { // блог и первая страница записей — тоже из памяти
-      if (!b.channel) return;
+    remembered(`blog:${p.id}`, () => A.blog(p.id), (freshB) => {
+      if (root.isConnected && freshB?.channel?.cover != null) applyCover(freshB.channel.cover);
+    }).then((b) => { // блог и первая страница записей — тоже из памяти
+      if (b?.channel?.cover) applyCover(b.channel.cover);
+      if (!b?.channel) return;
       holder.append(h('div', { class: 'section-head', style: { padding: '18px 0 6px' } }, h('div', { class: 'section-title' }, 'Записи')),
         pagedList({ skeleton: 'articles', load: (page) => A.channelArticles(b.channel.id, page), remember: `channel-articles:${b.channel.id}`, render: (a) => articleCard(a), empty: () => emptyView('Похоже, нет ни одной записи', null, 'ic_info_outline', { inline: true }) }));
     }).catch(() => {});
@@ -396,10 +437,16 @@ async function profileView(id, { fromMain = false, blog = null } = {}) {
       p.discord_page ? iconButton('ic_discord', `Discord: ${p.discord_page}`, () => { navigator.clipboard?.writeText(p.discord_page); toast('Скопировано', { ok: true }); }, 'sm') : null,
     ].filter(Boolean) : [];
 
-    const head = h('div', { class: 'profile-head' },
-      h('div', { class: 'profile-avatar-wrap' },
-        img(p.avatar, 'avatar lg'),
-        p.is_online ? h('span', { class: 'profile-online-dot', title: 'В сети' }) : null),
+    const coverSlot = h('div', { class: 'profile-cover-slot' });
+    const head = h('div', { class: `profile-head${coverUrl ? ' has-cover' : ''}` },
+      coverSlot,
+      h('div', {
+        class: 'profile-avatar-wrap',
+        onclick: p.avatar ? () => imageViewer(p.avatar, { title: p.login }) : null,
+        style: p.avatar ? { cursor: 'zoom-in' } : null,
+      },
+      img(p.avatar, 'avatar lg'),
+      p.is_online ? h('span', { class: 'profile-online-dot', title: 'В сети' }) : null),
       h('div', { class: 'profile-info' },
         h('div', { class: 'name' },
           h('span', null, p.login),
@@ -413,6 +460,8 @@ async function profileView(id, { fromMain = false, blog = null } = {}) {
         (p.roles || []).length ? h('div', { class: 'profile-roles chips' }, p.roles.map((ro) => h('span', { class: 'badge', style: { background: ro.color ? `#${String(ro.color).replace('#', '')}33` : '' } }, ro.name))) : null,
         socials.length ? h('div', { class: 'profile-socials' }, socials) : null,
         h('div', { class: 'profile-actions' }, friendButtons(p, build))));
+    renderCover(coverSlot, head);
+    if (!building) { headEl = head; coverSlotEl = coverSlot; }
 
     const body = h('div', { class: 'container profile-body' });
     body.append(head);
@@ -484,6 +533,7 @@ async function profileView(id, { fromMain = false, blog = null } = {}) {
   };
   build();
   root.blog = blogHolder;
+  root.coverUrl = coverUrl;
   return root;
 }
 
@@ -509,7 +559,7 @@ registerScreen('tab:profile', async (_p, ctx) => {
   const load = async () => {
     const prev = holder.firstChild;
     try {
-      const view = await profileView(auth.profileId, { fromMain: true, blog: prev?.blog || null });
+      const view = await profileView(auth.profileId, { fromMain: true, blog: prev?.blog || null, cover: prev?.coverUrl || '' });
       holder.replaceChildren(prev ? markAppeared(view) : view);
     } catch { /* оставляем прежний вид */ }
   };

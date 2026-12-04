@@ -23,6 +23,8 @@ final class WebViewController: UIViewController,
   private var pendingDeepLink: String?
   private var webLoaded = false
   private var exportTempURL: URL?
+  private var lastResumeCheck: TimeInterval = 0
+  private var isRecovering = false
 
   override var preferredStatusBarStyle: UIStatusBarStyle {
     isDarkTheme ? .lightContent : .darkContent
@@ -151,21 +153,99 @@ final class WebViewController: UIViewController,
     }
   }
 
+  // MARK: - Foreground Resume Recovery
+
+  /// Вызывается при возврате из фона: проверяет локальный сервер и живость WKWebView,
+  /// чтобы приложение никогда не оставалось на пустом сером/белом экране.
+  func handleForegroundResume() {
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self, let srv = self.server, self.webView != nil else { return }
+      let now = ProcessInfo.processInfo.systemUptime
+      if now - self.lastResumeCheck < 0.8 || self.isRecovering { return }
+      self.lastResumeCheck = now
+
+      srv.ensureRunning { [weak self] port in
+        guard let self = self, let wv = self.webView, port > 0 else { return }
+        let currentURL = wv.url
+        let needsLoad = !self.webLoaded
+          || currentURL == nil
+          || currentURL?.absoluteString == "about:blank"
+          || currentURL?.port != Int(port)
+        if needsLoad {
+          self.reloadLocalApp(port: port)
+          return
+        }
+
+        var settled = false
+        let triggerRecover = { [weak self] in
+          guard let self = self, !settled else { return }
+          settled = true
+          self.logger.warning("WKWebView unresponsive or blank after background — recovering")
+          self.reloadLocalApp(port: port)
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+          if !settled { triggerRecover() }
+        }
+
+        wv.evaluateJavaScript("window.__anixAlive ? window.__anixAlive() : false") { result, error in
+          if settled { return }
+          if error != nil || (result as? Bool) != true {
+            triggerRecover()
+          } else {
+            settled = true
+          }
+        }
+      }
+    }
+  }
+
+  private func reloadLocalApp(port: UInt16) {
+    guard let url = URL(string: "http://127.0.0.1:\(port)/") else { return }
+    isRecovering = true
+    webLoaded = false
+    webView?.load(URLRequest(url: url))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+      self?.isRecovering = false
+    }
+  }
+
   // MARK: - WKNavigationDelegate
 
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     webLoaded = true
+    isRecovering = false
     if let link = pendingDeepLink {
       let escaped = jsString(link)
       evalJS("window.__anixPendingLink = \(escaped); window.__anixDeepLink && window.__anixDeepLink(\(escaped));")
     }
   }
 
-  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    logger.warning("WKWebView content process terminated — reloading")
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    let nsErr = error as NSError
+    if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
+    logger.warning("Provisional navigation failed (\(nsErr.localizedDescription)) — retrying after server check")
     webLoaded = false
-    if let p = server?.port, p > 0, let url = URL(string: "http://127.0.0.1:\(p)/") {
-      webView.load(URLRequest(url: url))
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+      guard let self = self else { return }
+      self.server?.ensureRunning { [weak self] p in
+        if p > 0 { self?.reloadLocalApp(port: p) }
+      }
+    }
+  }
+
+  func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    logger.warning("WKWebView content process terminated — ensuring server & reloading")
+    webLoaded = false
+    if let srv = server {
+      srv.ensureRunning { [weak self] p in
+        guard let self = self else { return }
+        if p > 0 {
+          self.reloadLocalApp(port: p)
+        } else {
+          self.webView?.reload()
+        }
+      }
     } else {
       webView.reload()
     }

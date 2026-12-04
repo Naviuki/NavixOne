@@ -37,4 +37,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       webVC?.receiveDeepLink(url.absoluteString)
     }
   }
+
+  func sceneWillEnterForeground(_ scene: UIScene) {
+    webVC?.handleForegroundResume()
+  }
+
+  func sceneDidBecomeActive(_ scene: UIScene) {
+    webVC?.handleForegroundResume()
+  }
 }

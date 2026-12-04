@@ -1,8 +1,8 @@
-// Кастомизация навигации (сбоку / снизу / плавающий док / сверху), масштаб интерфейса, анимации и режим Android TV.
-// Следит за фактическими размерами панелей (--bottomnav-h, --topnav-h) и пружинным индикатором плавающего дока,
-// чтобы контент, тосты, мини-плеер и липкие шапки никогда не перекрывали навигацию и системные кнопки окна.
+// Кастомизация навигации (сбоку / снизу / плавающий док / сверху), редактор кнопок панели,
+// режим «Жидкое стекло» (пресеты + точные ползунки), масштаб интерфейса, размер карточек и панели,
+// анимации и режим Android TV.
 import { prefs } from './store.js';
-import { ANDROID, MOBILE, allowedNavLayouts, defaultNavLayout, resolveTvMode } from './platform.js';
+import { ANDROID, MOBILE, has, allowedNavLayouts, defaultNavLayout, resolveTvMode } from './platform.js';
 
 export const NAV_LABELS = {
   side: 'Боковая панель',
@@ -12,11 +12,45 @@ export const NAV_LABELS = {
 };
 
 export const NAV_DESC = {
-  side: 'Классическая боковая панель слева',
-  bottom: 'Панель во всю ширину внизу экрана',
-  dock: 'Адаптивный стеклянный док с пружинной анимацией',
-  top: 'Навигация в верхней части окна',
+  side: 'Боковая панель слева в едином стиле темы',
+  bottom: 'Закреплённая нижняя панель во всю ширину',
+  dock: 'Компактный плавающий док снизу с пружинным индикатором',
+  top: 'Горизонтальная панель навигации сверху',
 };
+
+export const NAV_SIZE_LABELS = {
+  compact: 'Компактная',
+  normal: 'Обычная',
+  large: 'Крупная',
+};
+
+export const CARD_SIZE_LABELS = {
+  compact: 'Компактные',
+  normal: 'Обычные',
+  large: 'Крупные',
+};
+
+export const GLASS_PRESET_LABELS = {
+  off: 'Выкл',
+  soft: 'Мягкое стекло',
+  liquid: 'Жидкое стекло',
+  custom: 'Своя настройка',
+};
+
+export const GLASS_PRESETS = {
+  off: { blur: 0, alpha: 100, refract: 0, sat: 100 },
+  soft: { blur: 16, alpha: 78, refract: 35, sat: 130 },
+  liquid: { blur: 28, alpha: 54, refract: 78, sat: 175 },
+};
+
+export const DEFAULT_NAV_TABS = [
+  { tab: 'home', titleKey: 'home', icon: 'ic_home', iconOn: 'ic_home_filled' },
+  { tab: 'discover', titleKey: 'discover', icon: 'ic_discover', iconOn: 'ic_discover_filled' },
+  { tab: 'bookmarks', titleKey: 'bookmarks', icon: 'ic_bookmarks', iconOn: 'ic_bookmarks_filled' },
+  { tab: 'feed', titleKey: 'feed', icon: 'ic_feed', iconOn: 'ic_feed_filled' },
+  { tab: 'profile', titleKey: 'profile', icon: 'ic_profile', iconOn: 'ic_profile_filled' },
+  { tab: 'ai', label: 'AI', icon: 'ic_ai', iconOn: 'ic_ai_filled' },
+];
 
 export const UI_SCALES = [80, 85, 90, 95, 100, 105, 110, 115, 120, 125, 130];
 
@@ -46,6 +80,181 @@ export function setTvMode(mode) {
   applyLayout();
 }
 
+// ---------- Размер панели навигации и карточек ----------
+export function getNavSize() {
+  const v = prefs.get('NAV_SIZE');
+  return v === 'compact' || v === 'large' ? v : 'normal';
+}
+
+export function applyNavSize(size = getNavSize()) {
+  const s = size === 'compact' || size === 'large' ? size : 'normal';
+  document.documentElement.dataset.navSize = s;
+  try { localStorage.setItem('anixart.navsize.resolved', s); } catch { /* ignore */ }
+  requestAnimationFrame(() => { measureBars(); syncDockIndicator(false); });
+  return s;
+}
+
+export function setNavSize(size) {
+  const s = size === 'compact' || size === 'large' ? size : 'normal';
+  prefs.set('NAV_SIZE', s);
+  return applyNavSize(s);
+}
+
+export function getCardSize() {
+  const v = prefs.get('CARD_SIZE');
+  return v === 'compact' || v === 'large' ? v : 'normal';
+}
+
+export function applyCardSize(size = getCardSize()) {
+  const s = size === 'compact' || size === 'large' ? size : 'normal';
+  document.documentElement.dataset.cardSize = s;
+  try { localStorage.setItem('anixart.cardsize.resolved', s); } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent('cardsize-changed', { detail: { size: s } }));
+  return s;
+}
+
+export function setCardSize(size) {
+  const s = size === 'compact' || size === 'large' ? size : 'normal';
+  prefs.set('CARD_SIZE', s);
+  return applyCardSize(s);
+}
+
+// ---------- Редактор кнопок панели навигации (порядок + видимость) ----------
+export function availableNavDefs() {
+  return DEFAULT_NAV_TABS.filter((n) => n.tab !== 'ai' || has.ai);
+}
+
+export function getNavConfig() {
+  const defs = availableNavDefs();
+  const byTab = new Map(defs.map((d) => [d.tab, d]));
+  const saved = prefs.get('NAV_TABS');
+  const out = [];
+  const seen = new Set();
+  if (Array.isArray(saved)) {
+    for (const entry of saved) {
+      const tab = typeof entry === 'string' ? entry : entry?.tab;
+      if (!tab || seen.has(tab) || !byTab.has(tab)) continue;
+      seen.add(tab);
+      out.push({ ...byTab.get(tab), hidden: !!entry?.hidden });
+    }
+  }
+  for (const d of defs) {
+    if (!seen.has(d.tab)) out.push({ ...d, hidden: false });
+  }
+  // Гарантируем, что хотя бы 2 вкладки видимы (чтобы пользователь не заблокировал навигацию)
+  const visible = out.filter((x) => !x.hidden);
+  if (visible.length < 2) {
+    for (const item of out) {
+      if (item.hidden) {
+        item.hidden = false;
+        if (out.filter((x) => !x.hidden).length >= 2) break;
+      }
+    }
+  }
+  return out;
+}
+
+export function getVisibleNavTabs() {
+  return getNavConfig().filter((x) => !x.hidden);
+}
+
+export function setNavConfig(items) {
+  const clean = items.map((x) => ({ tab: x.tab, hidden: !!x.hidden }));
+  if (clean.filter((x) => !x.hidden).length < 2) return false;
+  prefs.set('NAV_TABS', clean);
+  window.dispatchEvent(new CustomEvent('nav-tabs-changed', { detail: { tabs: getNavConfig() } }));
+  requestAnimationFrame(() => { measureBars(); syncDockIndicator(false); });
+  return true;
+}
+
+export function resetNavConfig() {
+  prefs.set('NAV_TABS', null);
+  window.dispatchEvent(new CustomEvent('nav-tabs-changed', { detail: { tabs: getNavConfig() } }));
+  requestAnimationFrame(() => { measureBars(); syncDockIndicator(false); });
+}
+
+// ---------- Режим «Жидкое стекло» (Liquid Glass) ----------
+const clamp = (v, min, max, fallback) => {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
+};
+
+export function getGlassSettings() {
+  const rawPreset = prefs.get('GLASS_PRESET') || 'off';
+  const preset = ['off', 'soft', 'liquid', 'custom'].includes(rawPreset) ? rawPreset : 'off';
+  const base = GLASS_PRESETS[preset] || GLASS_PRESETS.liquid;
+  if (preset === 'off') {
+    return {
+      preset: 'off',
+      blur: clamp(prefs.get('GLASS_BLUR'), 0, 40, 22),
+      alpha: clamp(prefs.get('GLASS_ALPHA'), 25, 95, 62),
+      refract: clamp(prefs.get('GLASS_REFRACT'), 0, 100, 55),
+      sat: clamp(prefs.get('GLASS_SAT'), 100, 220, 145),
+    };
+  }
+  return {
+    preset,
+    blur: clamp(prefs.get('GLASS_BLUR'), 0, 40, base.blur),
+    alpha: clamp(prefs.get('GLASS_ALPHA'), 25, 95, base.alpha),
+    refract: clamp(prefs.get('GLASS_REFRACT'), 0, 100, base.refract),
+    sat: clamp(prefs.get('GLASS_SAT'), 100, 220, base.sat),
+  };
+}
+
+export function applyGlass(settings = getGlassSettings()) {
+  const root = document.documentElement;
+  const active = settings.preset && settings.preset !== 'off';
+  root.dataset.glass = active ? settings.preset : 'off';
+  root.style.setProperty('--glass-blur', `${settings.blur}px`);
+  root.style.setProperty('--glass-alpha', `${settings.alpha}%`);
+  root.style.setProperty('--glass-refract', (settings.refract / 100).toFixed(2));
+  root.style.setProperty('--glass-sat', `${settings.sat}%`);
+  try {
+    localStorage.setItem('anixart.glass.resolved', JSON.stringify({
+      preset: active ? settings.preset : 'off',
+      blur: settings.blur,
+      alpha: settings.alpha,
+      refract: settings.refract,
+      sat: settings.sat,
+    }));
+  } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent('glass-changed', { detail: settings }));
+  return settings;
+}
+
+export function setGlassPreset(preset) {
+  const p = ['off', 'soft', 'liquid', 'custom'].includes(preset) ? preset : 'off';
+  prefs.set('GLASS_PRESET', p);
+  if (p === 'soft' || p === 'liquid') {
+    const vals = GLASS_PRESETS[p];
+    prefs.set('GLASS_BLUR', vals.blur);
+    prefs.set('GLASS_ALPHA', vals.alpha);
+    prefs.set('GLASS_REFRACT', vals.refract);
+    prefs.set('GLASS_SAT', vals.sat);
+  }
+  return applyGlass(getGlassSettings());
+}
+
+export function setGlassParam(key, value) {
+  const map = {
+    blur: ['GLASS_BLUR', 0, 40, 22],
+    alpha: ['GLASS_ALPHA', 25, 95, 62],
+    refract: ['GLASS_REFRACT', 0, 100, 55],
+    sat: ['GLASS_SAT', 100, 220, 145],
+  };
+  const spec = map[key];
+  if (!spec) return getGlassSettings();
+  const [prefKey, min, max, fb] = spec;
+  prefs.set(prefKey, clamp(value, min, max, fb));
+  if ((prefs.get('GLASS_PRESET') || 'off') === 'off') {
+    prefs.set('GLASS_PRESET', 'custom');
+  } else {
+    prefs.set('GLASS_PRESET', 'custom');
+  }
+  return applyGlass(getGlassSettings());
+}
+
+// ---------- Масштаб интерфейса (80%–130%) ----------
 export function clampUiScale(v) {
   const n = Math.round(Number(v) / 5) * 5;
   if (!Number.isFinite(n)) return 100;
@@ -65,7 +274,6 @@ export function syncViewportMetrics(ratio = getUiScale() / 100) {
   const ch = root.clientHeight || 0;
   const scaledW = Math.floor(rawW / scale);
   const scaledH = Math.floor(rawH / scale);
-  // Берём точную логическую ширину в координатах zoom, чтобы фиксированные панели никогда не выходили за края экрана
   const effW = Math.max(240, cw > 0 ? Math.min(cw, scaledW) : scaledW);
   const effH = Math.max(300, ch > 0 ? Math.min(ch, scaledH) : scaledH);
   root.style.setProperty('--vw', `${effW}px`);
@@ -122,7 +330,7 @@ export function setAnimationsEnabled(on) {
   return applyAnimations(!!on);
 }
 
-// Скользящий стеклянный индикатор активной вкладки внутри плавающего дока
+// Скользящий индикатор активной вкладки внутри плавающего дока
 export function syncDockIndicator(animate = true) {
   const bn = document.getElementById('bottomnav');
   if (!bn) return;
@@ -155,8 +363,6 @@ function measureBars() {
   const bn = document.getElementById('bottomnav');
   const tn = document.getElementById('topnav');
   const bnH = bn && bn.offsetHeight ? bn.offsetHeight : 0;
-  // Плавающий док приподнят над нижним краем экрана (с учётом safe-area на мобильных):
-  // оставляем запас, чтобы контент, тост и мини-плеер всегда находились выше дока
   let dockExtra = 0;
   if (nav === 'dock' && bnH > 0) {
     const cs = getComputedStyle(bn);
@@ -178,7 +384,6 @@ export function applyLayout() {
   root.classList.toggle('no-tv-hints', prefs.get('TV_HINTS') === false);
   const compactAllowed = nav === 'bottom' || nav === 'dock';
   root.classList.toggle('compact-nav', compactAllowed && !!prefs.get('COMPACT_NAV'));
-  // Быстрый кэш для скрипта в index.html до загрузки модулей (без FOUC)
   try {
     localStorage.setItem('anixart.nav.resolved', nav);
     localStorage.setItem('anixart.tv.resolved', tv ? '1' : '0');
@@ -206,6 +411,9 @@ export function initLayout() {
   window.addEventListener('resize', onResize);
   window.visualViewport?.addEventListener('resize', onResize);
   applyAnimations();
+  applyGlass();
+  applyNavSize();
+  applyCardSize();
   applyUiScale();
   applyLayout();
 }

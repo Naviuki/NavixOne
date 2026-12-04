@@ -55,6 +55,10 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
   private var streamTasks: [Int: StreamTaskContext] = [:]
 
   private(set) var port: UInt16 = 0
+  private var isReady = false
+  private var isStopped = false
+  private var isBinding = false
+  private var pendingWaiters: [(UInt16) -> Void] = []
 
   init(wwwRoot: URL) {
     self.wwwRoot = wwwRoot
@@ -94,7 +98,62 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
   func start(completion: @escaping (Result<UInt16, Error>) -> Void) {
     // Детерминированный порт (38371..38380), чтобы WKWebView сохранял localStorage между перезапусками
-    tryBindPort(candidates: LocalServer.preferredPorts, index: 0, completion: completion)
+    queue.async {
+      self.isStopped = false
+      self.isBinding = true
+      self.tryBindPort(candidates: LocalServer.preferredPorts, index: 0, completion: completion)
+    }
+  }
+
+  /// Проверяет, что локальный сервер активен после выхода из фона; если iOS закрыла сокет — переподнимает на том же порту.
+  func ensureRunning(completion: @escaping (UInt16) -> Void) {
+    queue.async {
+      if self.isStopped {
+        DispatchQueue.main.async { completion(0) }
+        return
+      }
+      if self.isReady, self.listener != nil, self.port > 0 {
+        let p = self.port
+        DispatchQueue.main.async { completion(p) }
+        return
+      }
+      self.pendingWaiters.append(completion)
+      if self.isBinding { return }
+      self.isBinding = true
+      self.isReady = false
+      self.listener?.cancel()
+      self.listener = nil
+      var candidates: [UInt16] = []
+      if self.port > 0 { candidates.append(self.port) }
+      for p in LocalServer.preferredPorts where !candidates.contains(p) {
+        candidates.append(p)
+      }
+      self.tryBindPort(candidates: candidates, index: 0) { [weak self] result in
+        guard let self = self else { return }
+        self.queue.async {
+          self.isBinding = false
+          let resolvedPort: UInt16
+          switch result {
+          case .success(let p): resolvedPort = p
+          case .failure: resolvedPort = 0
+          }
+          let waiters = self.pendingWaiters
+          self.pendingWaiters.removeAll()
+          DispatchQueue.main.async {
+            for cb in waiters { cb(resolvedPort) }
+          }
+        }
+      }
+    }
+  }
+
+  private func flushWaiters(port: UInt16) {
+    let waiters = pendingWaiters
+    pendingWaiters.removeAll()
+    guard !waiters.isEmpty else { return }
+    DispatchQueue.main.async {
+      for cb in waiters { cb(port) }
+    }
   }
 
   private func tryBindPort(candidates: [UInt16], index: Int, completion: @escaping (Result<UInt16, Error>) -> Void) {
@@ -116,6 +175,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
         case .ready:
           let p = listener.port?.rawValue ?? 0
           self.port = p
+          self.isReady = true
+          self.isBinding = false
+          self.flushWaiters(port: p)
           if !settled {
             settled = true
             DispatchQueue.main.async { completion(.success(p)) }
@@ -124,11 +186,25 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
           if !settled {
             settled = true
             listener.cancel()
+            if self.listener === listener { self.listener = nil }
             if index < candidates.count {
               self.tryBindPort(candidates: candidates, index: index + 1, completion: completion)
             } else {
+              self.isReady = false
+              self.isBinding = false
+              self.flushWaiters(port: 0)
               DispatchQueue.main.async { completion(.failure(err)) }
             }
+          } else if self.listener === listener {
+            // Слушатель оборвался в фоне (iOS приостановила сокет) — сбрасываем флаг, чтобы ensureRunning поднял заново
+            self.isReady = false
+            listener.cancel()
+            self.listener = nil
+          }
+        case .cancelled:
+          if self.listener === listener {
+            self.isReady = false
+            self.listener = nil
           }
         default:
           break
@@ -143,14 +219,23 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       if index < candidates.count {
         tryBindPort(candidates: candidates, index: index + 1, completion: completion)
       } else {
+        isReady = false
+        isBinding = false
+        flushWaiters(port: 0)
         DispatchQueue.main.async { completion(.failure(error)) }
       }
     }
   }
 
   func stop() {
-    listener?.cancel()
-    listener = nil
+    queue.async {
+      self.isStopped = true
+      self.isReady = false
+      self.isBinding = false
+      self.listener?.cancel()
+      self.listener = nil
+      self.flushWaiters(port: 0)
+    }
     streamSession.invalidateAndCancel()
   }
 
@@ -249,6 +334,10 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
         ],
         body: Data()
       )
+      return
+    }
+    if req.path == "/__ping" {
+      sendSimple(conn: conn, status: 200, body: "ok")
       return
     }
     if req.path == "/__relay" {

@@ -76,8 +76,17 @@ const DEFAULTS = {
   REDUCED_FX: false,
   UI_ANIMATIONS: true, // плавные анимации переходов, панелей и графиков (отключается без перезапуска)
   UI_SCALE: 100, // масштаб интерфейса в процентах (80–130) для всех платформ
-  // Навигация и Android TV
+  // Навигация, карточки, Жидкое стекло и зимнее оформление
   NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'top'
+  NAV_SIZE: 'normal', // 'compact' | 'normal' | 'large'
+  CARD_SIZE: 'normal', // 'compact' | 'normal' | 'large'
+  NAV_TABS: null, // пользовательский порядок и видимость кнопок панели: [{ tab, hidden }]
+  GLASS_PRESET: 'off', // 'off' | 'soft' | 'liquid' | 'custom'
+  GLASS_BLUR: 22, // 0..40 px
+  GLASS_ALPHA: 62, // 25..95 %
+  GLASS_REFRACT: 55, // 0..100 %
+  GLASS_SAT: 145, // 100..220 %
+  WINTER_MODE: 'auto', // 'auto' (1 дек — 31 янв) | 'on' | 'off'
   TV_MODE: 'auto', // 'auto' | 'on' | 'off'
   TV_HINTS: true, // компактная строка подсказок кнопок пульта в режиме Android TV
   // Генератор кадров (framegen.js): работает отдельно или в связке с апскейлером

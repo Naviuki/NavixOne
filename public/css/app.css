@@ -84,7 +84,7 @@ img { display: block; }
 /* ---------- Каркас: navigation rail (широкие окна) / bottom navigation (узкие) ---------- */
 #app { display: flex; height: 100%; }
 #rail { width: var(--rail-w); flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px;
-  padding: 12px 0; background: var(--bg); border-right: 1px solid var(--sep); }
+  padding: 12px 0; background: var(--nav-bg); border-right: 1px solid var(--sep); }
 #rail .logo { width: 40px; height: 40px; margin: 6px 0 18px; color: var(--carmine); }
 /* низкое окно (телефон боком): вкладки рельса не помещались по высоте («Профиль» за краем) — без логотипа и плотнее,
    а если и так не влезут — рельс листается */
@@ -160,7 +160,7 @@ img { display: block; }
   :root[data-nav="bottom"] #bottomnav .nav-item { flex: 1; max-width: none; }
 }
 
-/* Плавающий док (адаптивное матовое стекло + пружинный скользящий индикатор) */
+/* Плавающий док (единая поверхность темы --nav-bg, как у side/bottom/top; стекло включается режимом Жидкого стекла) */
 :root[data-nav="dock"] #rail { display: none; }
 #bottomnav .dock-indicator { display: none; }
 :root[data-nav="dock"] #bottomnav {
@@ -169,38 +169,27 @@ img { display: block; }
   bottom: max(14px, calc(env(safe-area-inset-bottom, 0px) + 10px));
   z-index: 90;
   width: fit-content; max-width: calc(var(--vw, 100%) - 20px);
-  padding: 7px 10px; border-radius: 28px;
-  background: color-mix(in srgb, var(--nav-bg) 74%, transparent);
-  backdrop-filter: blur(26px) saturate(1.55);
-  -webkit-backdrop-filter: blur(26px) saturate(1.55);
-  border: 1px solid rgba(0, 0, 0, .09);
+  padding: 6px 9px; border-radius: 26px;
+  background: var(--nav-bg);
+  border: 1px solid var(--sep);
   box-shadow:
-    0 12px 36px rgba(0, 0, 0, .16),
-    0 2px 8px rgba(0, 0, 0, .08),
-    inset 0 1px 0 rgba(255, 255, 255, .72);
+    0 10px 28px rgba(0, 0, 0, .14),
+    0 2px 8px rgba(0, 0, 0, .06);
   isolation: isolate;
 }
 :root[data-theme="dark"][data-nav="dock"] #bottomnav {
-  background: rgba(24, 24, 30, .74);
-  border-color: rgba(255, 255, 255, .13);
+  background: var(--nav-bg);
+  border-color: var(--sep);
   box-shadow:
-    0 16px 44px rgba(0, 0, 0, .58),
-    0 2px 10px rgba(0, 0, 0, .34),
-    inset 0 1px 0 rgba(255, 255, 255, .14),
-    inset 0 -1px 0 rgba(255, 255, 255, .03);
+    0 14px 36px rgba(0, 0, 0, .48),
+    0 2px 10px rgba(0, 0, 0, .28);
 }
 :root[data-nav="dock"] #bottomnav .dock-indicator {
   display: block; position: absolute; left: 0; top: 0; z-index: 0;
-  border-radius: 20px; pointer-events: none; opacity: 0;
-  background: color-mix(in srgb, var(--nav-ind) 90%, transparent);
-  border: 1px solid color-mix(in srgb, var(--nav-icon-on) 22%, transparent);
-  box-shadow: 0 4px 14px color-mix(in srgb, var(--nav-ind) 45%, transparent), inset 0 1px 0 rgba(255, 255, 255, .28);
+  border-radius: 19px; pointer-events: none; opacity: 0;
+  background: var(--nav-ind);
+  border: 1px solid transparent;
   will-change: transform, width;
-}
-:root[data-theme="dark"][data-nav="dock"] #bottomnav .dock-indicator {
-  background: linear-gradient(180deg, color-mix(in srgb, var(--nav-ind) 92%, #ffffff 10%), color-mix(in srgb, var(--nav-ind) 82%, transparent));
-  border-color: rgba(255, 255, 255, .14);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, .35), inset 0 1px 0 rgba(255, 255, 255, .18);
 }
 :root[data-nav="dock"] #bottomnav .dock-indicator.spring {
   transition: transform .42s cubic-bezier(.34, 1.32, .64, 1), width .36s cubic-bezier(.34, 1.25, .64, 1), opacity .18s ease;
@@ -208,12 +197,12 @@ img { display: block; }
 :root[data-nav="dock"] #bottomnav .nav-item {
   position: relative; z-index: 1;
   width: auto; min-width: 72px; min-height: 46px;
-  padding: 5px 10px 6px; gap: 3px; border-radius: 20px;
+  padding: 5px 10px 6px; gap: 3px; border-radius: 19px;
   transition: color .18s ease, transform .22s cubic-bezier(.34, 1.4, .64, 1);
 }
 :root[data-nav="dock"] #bottomnav .nav-item:hover:not(.active) {
   color: var(--text);
-  background: rgba(128, 128, 140, .1);
+  background: var(--block);
 }
 :root[data-nav="dock"] #bottomnav .nav-item:active { transform: scale(.94); }
 :root[data-nav="dock"] #bottomnav .nav-item .pill {
@@ -504,15 +493,32 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .tile .ic { color: var(--carmine); }
 :root[data-theme="dark"] .tile .ic { color: var(--text); }
 
-/* ---------- Страница релиза ---------- */
-.rel-hero { position: relative; overflow: hidden; }
-.rel-hero .bg { position: absolute; inset: -40px; background-size: cover; background-position: center; filter: blur(40px) saturate(1.2); opacity: .35; }
+/* ---------- Страница релиза (бесшовный размытый переход от шапки к описанию) ---------- */
+.screen[data-screen="release"] { overflow-x: clip; }
+.rel-hero { position: relative; overflow: visible; z-index: 1; }
+.rel-hero .bg {
+  position: absolute; left: 0; right: 0; top: -52px; bottom: -148px;
+  background-size: cover; background-position: center 22%;
+  filter: blur(44px) saturate(1.28); transform: scale(1.12); transform-origin: top center;
+  opacity: .38; pointer-events: none;
+  -webkit-mask-image: linear-gradient(180deg, #000 0%, rgba(0,0,0,.92) 48%, rgba(0,0,0,.52) 72%, rgba(0,0,0,.16) 88%, transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0%, rgba(0,0,0,.92) 48%, rgba(0,0,0,.52) 72%, rgba(0,0,0,.16) 88%, transparent 100%);
+}
+.rel-hero::after {
+  content: ''; position: absolute; left: 0; right: 0; bottom: -104px; height: 184px;
+  background: linear-gradient(180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--bg) 36%, transparent) 38%,
+    color-mix(in srgb, var(--bg) 82%, transparent) 74%,
+    var(--bg) 100%);
+  pointer-events: none; z-index: 0;
+}
 /* фон проявляется, когда картинка загрузилась (release.js heroBg): не вспыхивает поверх тёмного */
 .rel-hero .bg:not(.ready) { opacity: 0 !important; }
 .rel-hero .bg.fade-in { transition: opacity .5s var(--ease-std); }
 /* светлый постер делал фон шапки серым: в тёмной теме фон темнее, кнопки и бейджи — на плотной подложке с рамкой,
    чтобы читались на любом постере */
-:root[data-theme="dark"] .rel-hero .bg { filter: blur(40px) saturate(1.2) brightness(.55); opacity: .5; }
+:root[data-theme="dark"] .rel-hero .bg { filter: blur(44px) saturate(1.32) brightness(.58); opacity: .54; }
 /* рамка плотнее обычной --sep: подложка почти цвета фона, и на тёмном постере кнопку отличала только рамка —
    с --sep её было почти не видно (contrast.js) */
 .rel-hero { --hero-line: rgba(0,0,0,.16); }
@@ -523,13 +529,13 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
    Chromium размывал под ними другой фон — после въезда кнопки и бейджи заметно темнели */
 .rel-hero .badge:not(.rating) { border: 1px solid var(--hero-line); color: var(--text2); }
 .rel-hero .btn-tonal { border: 1px solid var(--hero-line); }
-.rel-hero .inner { position: relative; display: flex; align-items: flex-start; gap: 24px; padding: 8px var(--page-pad) 28px; }
+.rel-hero .inner { position: relative; z-index: 2; display: flex; align-items: flex-start; gap: 24px; padding: 10px var(--page-pad) 24px; }
 /* постер не растягивается по высоте колонки — держит пропорцию 2:3 */
-.rel-hero .poster { flex: none; align-self: flex-start; width: 200px; border-radius: 14px; box-shadow: 0 8px 28px rgba(0,0,0,.25); cursor: zoom-in; }
+.rel-hero .poster { flex: none; align-self: flex-start; width: 200px; border-radius: 14px; box-shadow: 0 12px 34px rgba(0,0,0,.32); cursor: zoom-in; }
 .rel-hero .head { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 6px; padding-top: 6px; }
 .rel-title { font-family: 'Google Sans','Roboto',sans-serif; font-size: 28px; font-weight: 500; line-height: 1.2; margin: 0; }
 .rel-orig { color: var(--text2); font-size: 15px; }
-.rel-note { padding: 10px 14px; border-radius: 10px; background: var(--block); font-size: 13px; margin-top: 6px; }
+.rel-note { padding: 10px 14px; border-radius: 10px; background: color-mix(in srgb, var(--bg2) 72%, transparent); border: 1px solid var(--sep); font-size: 13px; margin-top: 6px; }
 .rel-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 12px; align-items: center; }
 .rel-actions .btn-watch { min-width: 180px; }
 .list-btn { background: var(--btn2); color: var(--btn2-text); border: 2px solid transparent; }
@@ -541,11 +547,21 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .sheet-item .dot { width: 12px; height: 12px; border-radius: 50%; flex: none; margin: 0 6px; }
 .fav-btn { width: 40px; height: 40px; border-radius: 20px; display: grid; place-items: center; background: var(--btn2); color: var(--btn2-text); }
 .fav-btn.on { color: #ff4d6d; }
-.rel-body { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; padding: 16px var(--page-pad) 40px; align-items: start; }
+.rel-body { position: relative; z-index: 2; display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; padding: 10px var(--page-pad) 40px; align-items: start; }
+.rel-body .rb-info, .rel-body .rb-rating {
+  background: color-mix(in srgb, var(--bg2) 86%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sep) 85%, transparent);
+}
 .rel-body > .rel-comments { grid-column: 1; }
 @media (min-width: 981px) { .rel-body > .rel-side { grid-row: span 2; } }
 @media (max-width: 980px) { .rel-body { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 640px) { .rel-hero .inner { flex-direction: column; align-items: center; text-align: center; } .rel-hero .poster { width: 170px; align-self: center; } .rel-badges { justify-content: center; } .rel-actions { justify-content: center; } }
+@media (max-width: 640px) {
+  .rel-hero .bg { bottom: -120px; }
+  .rel-hero .inner { flex-direction: column; align-items: center; text-align: center; padding-bottom: 18px; }
+  .rel-hero .poster { width: 170px; align-self: center; }
+  .rel-badges { justify-content: center; }
+  .rel-actions { justify-content: center; }
+}
 .card { background: var(--bg2); border-radius: 16px; padding: var(--card-pad); box-shadow: var(--shadow); min-width: 0; }
 :root[data-theme="dark"] .card { box-shadow: none; }
 .card + .card { margin-top: 16px; }
@@ -660,17 +676,60 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .thread-more:hover { background: var(--block); }
 .verified { color: #42a5f5; }
 
-/* ---------- Профиль ---------- */
+/* ---------- Профиль (обложка + утолщённый донат + чистые плитки статистики) ---------- */
 .profile-body { max-width: 920px; padding-bottom: 32px; }
 .profile-head {
   display: flex; flex-direction: column; align-items: center; text-align: center;
   gap: 12px; padding: 24px 16px 22px; margin: 0 auto; max-width: 640px;
 }
+.profile-cover-slot { display: none; width: 100%; }
+.profile-head.has-cover {
+  max-width: 100%; padding: 8px 0 22px; gap: 10px;
+}
+.profile-head.has-cover .profile-cover-slot { display: block; }
+.profile-cover {
+  position: relative; width: 100%; height: clamp(164px, 24vw, 236px);
+  border-radius: 22px; overflow: hidden; cursor: zoom-in;
+  background: linear-gradient(135deg, var(--ph1), var(--ph2));
+  border: 1px solid var(--sep);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, .14);
+}
+:root[data-theme="dark"] .profile-cover { box-shadow: 0 14px 36px rgba(0, 0, 0, .42); }
+.profile-cover-img {
+  width: 100%; height: 100%; object-fit: cover; display: block;
+  transition: transform .38s var(--ease-out);
+}
+.profile-cover:hover .profile-cover-img { transform: scale(1.025); }
+.profile-cover-fade {
+  position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(180deg,
+    rgba(0, 0, 0, .06) 0%,
+    transparent 38%,
+    color-mix(in srgb, var(--bg) 52%, transparent) 82%,
+    color-mix(in srgb, var(--bg) 92%, transparent) 100%);
+}
+.profile-cover-edit {
+  position: absolute; top: 12px; right: 12px; z-index: 2;
+  display: inline-flex; align-items: center; gap: 6px;
+  height: 32px; padding: 0 12px; border-radius: 16px;
+  background: rgba(18, 18, 22, .62); color: #fff;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, .18);
+  font-size: 12.5px; font-weight: 500;
+  transition: background .18s ease, transform .18s ease;
+}
+.profile-cover-edit:hover { background: rgba(18, 18, 22, .82); }
+.profile-cover-edit:active { transform: scale(.96); }
+.profile-cover-edit .ic { color: #fff; }
 .profile-avatar-wrap {
-  position: relative; width: 102px; height: 102px; flex: none;
+  position: relative; width: 102px; height: 102px; flex: none; z-index: 2;
   border-radius: 50%; padding: 3px;
   background: linear-gradient(135deg, color-mix(in srgb, var(--carmine) 68%, transparent), color-mix(in srgb, var(--purple) 58%, transparent));
   box-shadow: 0 8px 26px rgba(0, 0, 0, .18);
+}
+.profile-head.has-cover .profile-avatar-wrap {
+  margin-top: -58px;
+  box-shadow: 0 0 0 4px var(--bg), 0 10px 28px rgba(0, 0, 0, .28);
 }
 .profile-avatar-wrap .avatar.lg {
   width: 100%; height: 100%; border-radius: 50%; object-fit: cover;
@@ -715,66 +774,79 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 }
 .online { color: var(--green); font-size: 13px; font-weight: 500; }
 
-/* Статистика профиля: компактное кольцо слева + интерактивные плитки справа */
+/* Статистика профиля: утолщённое выразительное кольцо слева + чистые плитки справа */
 .stats-visual {
-  display: grid; grid-template-columns: 176px minmax(0, 1fr);
+  display: grid; grid-template-columns: 180px minmax(0, 1fr);
   gap: 18px 22px; align-items: center; margin-top: 8px;
 }
 .donut-wrap {
-  position: relative; width: 176px; height: 176px; margin: 0 auto; flex: none;
+  position: relative; width: 180px; height: 180px; margin: 0 auto; flex: none;
 }
 .donut-svg { display: block; width: 100%; height: 100%; overflow: visible; }
-.donut-track { stroke: var(--progress-back); stroke-width: 16; opacity: .5; }
+.donut-track { stroke: var(--progress-back); stroke-width: 24; opacity: .45; }
 .donut-seg {
-  stroke-width: 16; stroke-linecap: butt; cursor: pointer;
+  stroke-width: 24; stroke-linecap: butt; cursor: pointer;
   transition: stroke-dasharray .72s cubic-bezier(.22, 1, .36, 1), stroke-width .2s ease, opacity .2s ease, filter .2s ease;
 }
 .donut-wrap.has-focus .donut-seg:not(.active) { opacity: .28; }
 .donut-seg.active {
-  stroke-width: 20;
+  stroke-width: 27;
   filter: drop-shadow(0 0 8px color-mix(in srgb, currentColor 42%, transparent));
 }
 .donut-center {
-  position: absolute; inset: 22px;
+  position: absolute; inset: 32px;
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   text-align: center; pointer-events: none; gap: 2px;
 }
 .donut-num {
-  font-family: 'Google Sans','Roboto',sans-serif; font-size: 28px; font-weight: 700;
+  font-family: 'Google Sans','Roboto',sans-serif; font-size: 27px; font-weight: 700;
   line-height: 1.05; font-variant-numeric: tabular-nums; color: var(--text);
   transition: color .18s ease;
 }
 .donut-sub {
-  font-size: 12px; font-weight: 500; color: var(--text2); line-height: 1.2;
+  font-size: 11.5px; font-weight: 500; color: var(--text2); line-height: 1.2;
   max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .donut-pct {
-  font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
-  color: var(--text3); min-height: 14px; line-height: 1.2;
+  font-size: 11px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--text3); min-height: 13px; line-height: 1.2;
 }
 
-.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(116px, 1fr)); gap: 10px; min-width: 0; }
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(118px, 1fr)); gap: 10px; min-width: 0; }
 .stat {
-  padding: 11px 12px; border-radius: 13px; background: var(--block);
+  display: flex; flex-direction: column; gap: 3px;
+  padding: 11px 13px 10px; border-radius: 14px; background: var(--block);
   border: 1px solid transparent; cursor: default; min-width: 0;
   transition: background-color .16s ease, border-color .16s ease, transform .16s ease;
 }
 .stat.clickable { cursor: pointer; }
 .stat.active {
   background: var(--btn2);
-  border-color: color-mix(in srgb, var(--text) 18%, transparent);
+  border-color: color-mix(in srgb, var(--stat-c, var(--text)) 42%, transparent);
   transform: translateY(-1px);
 }
-.stat-top { display: flex; align-items: center; justify-content: space-between; gap: 6px; margin-bottom: 5px; }
-.stat-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.stat-pct { font-size: 11.5px; font-weight: 500; font-variant-numeric: tabular-nums; color: var(--text3); }
+.stat .stat-lbl {
+  display: block; font-size: 12px; font-weight: 500; line-height: 1.25; color: var(--text2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
 .stat b {
-  display: block; font-size: 21px; font-weight: 600; line-height: 1.15;
+  display: block; font-size: 23px; font-weight: 700; line-height: 1.12; margin: 2px 0 3px;
   font-family: 'Google Sans','Roboto',sans-serif; font-variant-numeric: tabular-nums;
 }
-.stat span, .stat .stat-lbl {
-  display: block; margin-top: 2px; font-size: 12px; color: var(--text2);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.stat-foot {
+  display: flex; align-items: center; gap: 8px; margin-top: auto;
+}
+.stat-pct {
+  font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--text3); flex: none;
+}
+.stat-bar {
+  flex: 1; height: 3.5px; border-radius: 99px; overflow: hidden;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+}
+.stat-bar-fill {
+  display: block; height: 100%; border-radius: inherit;
+  transition: width .55s var(--ease-out);
 }
 .progress-multi { display: flex; height: 10px; border-radius: 5px; overflow: hidden; background: var(--progress-back); margin: 8px 0 12px; }
 .progress-multi > div { height: 100%; }
@@ -2078,4 +2150,228 @@ html.tv-mode:not(.no-tv-hints) #tv-hints:not([hidden]) { display: flex; }
 }
 html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !important; }
 
+/* ==========================================================================
+   Детальные размеры интерфейса (панель навигации и карточки аниме)
+   ========================================================================== */
+:root[data-nav-size="compact"] { --rail-w: 72px; }
+:root[data-nav-size="compact"] #rail .nav-item { width: 64px; padding: 3px 0 5px; font-size: 11px; gap: 2px; }
+:root[data-nav-size="compact"] #rail .nav-item .pill { width: 46px; height: 28px; }
+:root[data-nav-size="compact"] #rail .nav-item .ic { width: 20px; height: 20px; }
+:root[data-nav-size="compact"] #rail .logo { width: 34px; height: 34px; margin: 4px 0 12px; }
+:root[data-nav-size="compact"][data-nav="bottom"] #bottomnav { padding: 4px 8px 5px; }
+:root[data-nav-size="compact"][data-nav="bottom"] #bottomnav .nav-item { padding: 2px 2px 3px; font-size: 11px; }
+:root[data-nav-size="compact"][data-nav="bottom"] #bottomnav .nav-item .pill { width: 48px; height: 28px; }
+:root[data-nav-size="compact"][data-nav="dock"] #bottomnav { padding: 4px 6px; border-radius: 22px; }
+:root[data-nav-size="compact"][data-nav="dock"] #bottomnav .nav-item { min-width: 60px; min-height: 40px; padding: 4px 8px; gap: 2px; }
+:root[data-nav-size="compact"][data-nav="dock"] #bottomnav .nav-item .ic { width: 20px; height: 20px; }
+:root[data-nav-size="compact"][data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: 10.5px; }
+:root[data-nav-size="compact"][data-nav="top"] #topnav { height: 48px; }
+:root[data-nav-size="compact"][data-nav="top"] #topnav .nav-item { height: 32px; padding: 0 11px; font-size: 12.5px; }
 
+:root[data-nav-size="large"] { --rail-w: 102px; }
+:root[data-nav-size="large"] #rail .nav-item { width: 92px; padding: 6px 0 10px; font-size: 13px; gap: 5px; }
+:root[data-nav-size="large"] #rail .nav-item .pill { width: 64px; height: 36px; border-radius: 18px; }
+:root[data-nav-size="large"] #rail .nav-item .ic { width: 26px; height: 26px; }
+:root[data-nav-size="large"][data-nav="bottom"] #bottomnav { padding: 8px 14px 10px; }
+:root[data-nav-size="large"][data-nav="bottom"] #bottomnav .nav-item { padding: 4px 6px 6px; font-size: 13px; }
+:root[data-nav-size="large"][data-nav="bottom"] #bottomnav .nav-item .pill { width: 62px; height: 36px; }
+:root[data-nav-size="large"][data-nav="dock"] #bottomnav { padding: 8px 12px; border-radius: 30px; }
+:root[data-nav-size="large"][data-nav="dock"] #bottomnav .nav-item { min-width: 84px; min-height: 54px; padding: 7px 14px 8px; gap: 4px; }
+:root[data-nav-size="large"][data-nav="dock"] #bottomnav .nav-item .ic { width: 26px; height: 26px; }
+:root[data-nav-size="large"][data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: 12.5px; }
+:root[data-nav-size="large"][data-nav="top"] #topnav { height: 64px; }
+:root[data-nav-size="large"][data-nav="top"] #topnav .nav-item { height: 42px; padding: 0 16px; font-size: 14.5px; }
+
+:root[data-card-size="compact"] .grid { grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); gap: 14px 10px; }
+:root[data-card-size="compact"] .hscroll .release-card { width: 118px; }
+:root[data-card-size="compact"] .release-card .t { font-size: 13px; }
+:root[data-card-size="compact"] .release-row .poster { width: 86px; }
+
+:root[data-card-size="large"] .grid { grid-template-columns: repeat(auto-fill, minmax(186px, 1fr)); gap: 22px 18px; }
+:root[data-card-size="large"] .hscroll .release-card { width: 172px; }
+:root[data-card-size="large"] .release-card .t { font-size: 15px; }
+:root[data-card-size="large"] .release-row .poster { width: 122px; }
+
+/* ==========================================================================
+   Режим «Жидкое стекло» (кроссплатформенный, с гибкой настройкой пресетов и ползунков)
+   ========================================================================== */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) {
+  --g-blur: var(--glass-blur, 22px);
+  --g-alpha: var(--glass-alpha, 0.72);
+  --g-refract: var(--glass-refract, 0.24);
+  --g-sat: var(--glass-sat, 1.48);
+  --g-surf: color-mix(in srgb, var(--bg2) calc(var(--g-alpha) * 100%), transparent);
+  --g-nav: color-mix(in srgb, var(--nav-bg) calc(var(--g-alpha) * 100%), transparent);
+  --g-edge: rgba(255, 255, 255, calc(var(--g-refract) * 1.45));
+  --g-border: color-mix(in srgb, var(--text) 10%, rgba(255, 255, 255, calc(var(--g-refract) * 1.1)));
+  --g-sheen: linear-gradient(155deg, rgba(255, 255, 255, calc(var(--g-refract) * 0.95)) 0%, transparent 46%, rgba(255, 255, 255, calc(var(--g-refract) * 0.28)) 100%);
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) {
+  --g-surf: color-mix(in srgb, var(--bg2) calc(var(--g-alpha) * 100%), rgba(16, 16, 22, 0.14));
+  --g-nav: color-mix(in srgb, var(--nav-bg) calc(var(--g-alpha) * 100%), rgba(14, 14, 20, 0.18));
+  --g-edge: rgba(255, 255, 255, calc(var(--g-refract) * 0.72));
+  --g-border: rgba(255, 255, 255, calc(0.06 + var(--g-refract) * 0.42));
+  --g-sheen: linear-gradient(155deg, rgba(255, 255, 255, calc(var(--g-refract) * 0.42)) 0%, transparent 44%, rgba(255, 255, 255, calc(var(--g-refract) * 0.12)) 100%);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) body {
+  background-image:
+    radial-gradient(ellipse 68% 52% at 14% 6%, color-mix(in srgb, var(--carmine) 10%, transparent), transparent 70%),
+    radial-gradient(ellipse 60% 48% at 88% 92%, color-mix(in srgb, var(--purple) 10%, transparent), transparent 72%);
+  background-attachment: fixed;
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
+  #rail,
+  #bottomnav,
+  #topnav,
+  .appbar,
+  .tabbar,
+  .wchips,
+  .filter-actions
+) {
+  background: var(--g-nav) !important;
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  border-color: var(--g-border) !important;
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(#rail, #bottomnav, #topnav) {
+  box-shadow: inset 0 1px 0 var(--g-edge);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="dock"] #bottomnav {
+  background-image: var(--g-sheen);
+  box-shadow:
+    0 14px 38px rgba(0, 0, 0, .24),
+    0 2px 10px rgba(0, 0, 0, .12),
+    inset 0 1px 0 var(--g-edge),
+    inset 0 -1px 0 rgba(255, 255, 255, calc(var(--g-refract) * 0.22));
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="dock"] #bottomnav .dock-indicator {
+  background: color-mix(in srgb, var(--nav-ind) 84%, transparent);
+  border-color: var(--g-edge);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 4px 14px rgba(0, 0, 0, .14);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
+  .card,
+  .tile,
+  .searchbar,
+  .scale-control,
+  .glass-control,
+  .dialog,
+  .popover,
+  .party-pick-banner,
+  #tv-hints
+) {
+  background: var(--g-surf);
+  background-image: var(--g-sheen);
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  border: 1px solid var(--g-border);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, .12), inset 0 1px 0 var(--g-edge);
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
+  .card,
+  .tile,
+  .searchbar,
+  .scale-control,
+  .glass-control,
+  .dialog,
+  .popover,
+  .party-pick-banner,
+  #tv-hints
+) {
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .38), inset 0 1px 0 var(--g-edge);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .stat {
+  background: color-mix(in srgb, var(--bg2) 44%, transparent);
+  border-color: var(--g-border);
+  box-shadow: inset 0 1px 0 var(--g-edge);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.player-menu, .party-panel, .party-bubble, #toast) {
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  border: 1px solid rgba(255, 255, 255, calc(0.1 + var(--g-refract) * 0.35));
+  box-shadow: 0 14px 38px rgba(0, 0, 0, .44), inset 0 1px 0 rgba(255, 255, 255, calc(var(--g-refract) * 0.6));
+}
+
+/* ==========================================================================
+   Элементы настроек: Студия «Жидкого стекла» и Редактор кнопок навигации
+   ========================================================================== */
+.glass-control {
+  margin: 6px 14px 10px; padding: 14px 16px; border-radius: 16px;
+  background: var(--block); border: 1px solid var(--sep);
+  display: flex; flex-direction: column; gap: 12px; min-width: 0;
+}
+.glass-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.glass-sliders {
+  display: flex; flex-direction: column; gap: 10px;
+  padding-top: 8px; border-top: 1px solid var(--sep);
+}
+.glass-slider-row { display: flex; flex-direction: column; gap: 4px; }
+.glass-slider-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  font-size: 13px; color: var(--text2);
+}
+.glass-slider-val {
+  font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  color: var(--text);
+}
+
+.nav-editor-list {
+  display: flex; flex-direction: column; gap: 6px; margin-top: 4px;
+}
+.nav-ed-row {
+  display: flex; align-items: center; gap: 10px;
+  padding: 9px 10px 9px 12px; border-radius: 12px;
+  background: var(--block); border: 1px solid transparent;
+  transition: opacity .16s ease, background .16s ease;
+}
+.nav-ed-row.is-hidden { opacity: .55; }
+.nav-ed-row .ic { color: var(--icon); flex: none; }
+.nav-ed-label { flex: 1; min-width: 0; font-weight: 500; font-size: 14px; }
+.nav-ed-actions { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.nav-ed-move {
+  width: 30px; height: 30px; border-radius: 8px;
+  background: var(--btn2); color: var(--text);
+  display: grid; place-items: center; font-size: 13px; font-weight: 600;
+  transition: background .14s ease, opacity .14s ease;
+}
+.nav-ed-move:hover:not(:disabled) { background: var(--sep); }
+.nav-ed-move:disabled { opacity: .32; cursor: default; }
+
+/* ==========================================================================
+   Автоматический зимний / новогодний режим (декабрь – январь, GPU-only снег)
+   ========================================================================== */
+#winter-snow {
+  position: fixed; inset: 0; z-index: 95;
+  pointer-events: none; overflow: hidden; contain: strict;
+}
+.winter-flake {
+  position: absolute; top: -14px; left: var(--fx, 50%);
+  width: var(--fs, 4px); height: var(--fs, 4px); border-radius: 50%;
+  background: rgba(215, 236, 255, .92);
+  box-shadow: 0 0 6px rgba(185, 224, 255, .55);
+  opacity: var(--fo, .5);
+  will-change: transform;
+  animation: winter-fall var(--fd, 14s) linear var(--fdel, 0s) infinite;
+}
+:root[data-theme="light"] .winter-flake {
+  background: rgba(126, 178, 232, .72);
+  box-shadow: 0 0 5px rgba(126, 178, 232, .45);
+}
+html.winter-paused .winter-flake { animation-play-state: paused !important; }
+@keyframes winter-fall {
+  0% { transform: translate3d(0, -16px, 0); }
+  50% { transform: translate3d(var(--fdrift, 24px), 52vh, 0); }
+  100% { transform: translate3d(calc(var(--fdrift, 24px) * -0.4), 104vh, 0); }
+}
+html.winter-theme .appbar::before {
+  content: ''; position: absolute; left: 0; right: 0; top: 0; height: 2px; pointer-events: none;
+  background: linear-gradient(90deg, transparent 0%, rgba(168, 218, 255, .42) 30%, rgba(255, 255, 255, .62) 50%, rgba(168, 218, 255, .42) 70%, transparent 100%);
+}
+html.winter-theme #rail .logo, html.winter-theme #topnav .logo {
+  filter: drop-shadow(0 0 8px rgba(160, 215, 255, .42));
+}
+@media (max-width: 600px) {
+  .profile-cover { border-radius: 18px; height: clamp(144px, 36vw, 196px); }
+  .profile-head.has-cover .profile-avatar-wrap { margin-top: -48px; }
+  .profile-cover-edit { top: 9px; right: 9px; height: 30px; padding: 0 10px; font-size: 12px; }
+}

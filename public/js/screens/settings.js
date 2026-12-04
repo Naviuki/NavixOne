@@ -14,7 +14,15 @@ import { AUDIO_OPTS } from '../audio.js';
 import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
 import { has, APP_NAME, touch, MOBILE, allowedNavLayouts } from '../platform.js';
-import { NAV_LABELS, applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive, getUiScale, setUiScale, getAnimationsEnabled, setAnimationsEnabled } from '../layout.js';
+import {
+  NAV_LABELS, NAV_SIZE_LABELS, CARD_SIZE_LABELS, GLASS_PRESET_LABELS,
+  applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive,
+  getUiScale, setUiScale, getNavSize, setNavSize, getCardSize, setCardSize,
+  getNavConfig, setNavConfig, resetNavConfig,
+  getGlassSettings, setGlassPreset, setGlassParam,
+  getAnimationsEnabled, setAnimationsEnabled,
+} from '../layout.js';
+import { WINTER_LABELS, getWinterMode, setWinterMode, isWinterSeason } from '../winter.js';
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
 import { neuralState, runCheck, NEURAL_HINT, onNeuralChecked } from '../upscale/phone-check.js';
@@ -62,14 +70,128 @@ const cat = (title) => h('div', { class: 'menu-cat' }, title);
 
 // --- Разделы. Строки берутся при сборке раздела: strings.json грузится после импорта модулей ---
 
+function navTabsEditorDialog(onDone) {
+  const listWrap = h('div', { class: 'nav-editor-list' });
+  const render = () => {
+    const items = getNavConfig();
+    const visibleCount = items.filter((x) => !x.hidden).length;
+    listWrap.replaceChildren(...items.map((entry, idx) => {
+      const label = entry.label || t(entry.titleKey);
+      const canHide = entry.hidden || visibleCount > 2;
+      const upBtn = h('button', {
+        class: 'nav-ed-btn', type: 'button', title: 'Выше', disabled: idx === 0,
+        onclick: () => {
+          const next = items.slice();
+          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
+          setNavConfig(next);
+          render();
+          onDone && onDone();
+        },
+      }, '↑');
+      const downBtn = h('button', {
+        class: 'nav-ed-btn', type: 'button', title: 'Ниже', disabled: idx === items.length - 1,
+        onclick: () => {
+          const next = items.slice();
+          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
+          setNavConfig(next);
+          render();
+          onDone && onDone();
+        },
+      }, '↓');
+      const cb = h('input', { type: 'checkbox' });
+      cb.checked = !entry.hidden;
+      cb.disabled = !canHide;
+      cb.onchange = () => {
+        const next = items.map((x, i) => (i === idx ? { ...x, hidden: !cb.checked } : x));
+        if (!setNavConfig(next)) {
+          cb.checked = true;
+          toast('На панели должно остаться минимум 2 вкладки');
+          return;
+        }
+        render();
+        onDone && onDone();
+      };
+      return h('div', { class: `nav-ed-row${entry.hidden ? ' off' : ''}` },
+        icon(entry.icon),
+        h('div', { class: 'grow' }, label),
+        h('div', { class: 'nav-ed-move' }, upBtn, downBtn),
+        h('label', { class: 'switch' }, cb, h('span')));
+    }));
+  };
+  render();
+  dialog({
+    title: 'Кнопки панели навигации',
+    content: h('div', null,
+      h('div', { class: 'muted', style: { fontSize: '13px', marginBottom: '12px' } },
+        'Скройте лишние вкладки или поменяйте их порядок — изменения сразу применяются ко всем видам панели (минимум 2 вкладки).'),
+      listWrap),
+    actions: [
+      { label: 'Сбросить', onClick: () => { resetNavConfig(); render(); onDone && onDone(); return true; } },
+      { label: 'Готово', primary: true },
+    ],
+  });
+}
+
 function lookSection() {
+  // --- 1. Тема и «Жидкое стекло» ---
+  const glassState = () => getGlassSettings();
+  const glassVal = h('span', { class: 'scale-val' });
+  const glassReset = h('button', { class: 'scale-reset', type: 'button', onclick: () => { setGlassPreset('off'); paintGlass(); } }, 'Выкл');
+  const glassPresetBtns = ['off', 'soft', 'liquid'].map((p) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { preset: p },
+    onclick: () => { setGlassPreset(p); paintGlass(); },
+  }, GLASS_PRESET_LABELS[p]));
+
+  const slidersBox = h('div', { class: 'glass-sliders' });
+  const sliderSpecs = [
+    { key: 'blur', label: 'Размытие фона', min: 0, max: 40, step: 1, fmt: (v) => `${v} px` },
+    { key: 'alpha', label: 'Плотность стекла', min: 25, max: 95, step: 1, fmt: (v) => `${v}%` },
+    { key: 'refract', label: 'Преломление и блик', min: 0, max: 100, step: 5, fmt: (v) => `${v}%` },
+    { key: 'sat', label: 'Насыщенность подложки', min: 100, max: 220, step: 5, fmt: (v) => `${v}%` },
+  ];
+  const sliderRefs = sliderSpecs.map((spec) => {
+    const num = h('span', { class: 'glass-s-val' });
+    const inp = h('input', { type: 'range', class: 'scale-slider', min: spec.min, max: spec.max, step: spec.step, 'aria-label': spec.label });
+    inp.addEventListener('input', () => {
+      setGlassParam(spec.key, Number(inp.value));
+      paintGlass();
+    });
+    slidersBox.append(h('div', { class: 'glass-s-row' },
+      h('div', { class: 'glass-s-head' }, h('span', null, spec.label), num),
+      inp));
+    return { spec, inp, num };
+  });
+
+  const paintGlass = () => {
+    const g = glassState();
+    glassVal.textContent = GLASS_PRESET_LABELS[g.preset] || g.preset;
+    glassReset.hidden = g.preset === 'off';
+    glassPresetBtns.forEach((b) => b.classList.toggle('on', b.dataset.preset === g.preset));
+    slidersBox.hidden = g.preset === 'off';
+    sliderRefs.forEach(({ spec, inp, num }) => {
+      inp.value = String(g[spec.key]);
+      num.textContent = spec.fmt(g[spec.key]);
+    });
+  };
+  paintGlass();
+
+  const glassCard = h('div', { class: 'scale-control glass-control' },
+    h('div', { class: 'scale-head' },
+      icon('ic_preference_appearance'),
+      h('div', { class: 'scale-title grow' }, 'Режим «Жидкое стекло»'),
+      h('div', { class: 'scale-head-end' }, glassVal, glassReset)),
+    h('div', { class: 'scale-sub' }, 'Единый стеклянный материал для панелей, карточек, окон и плеера на всех платформах'),
+    h('div', { class: 'scale-presets' }, ...glassPresetBtns),
+    slidersBox);
+
+  // --- 2. Панель навигации и её кнопки ---
   const navSub = h('div', { class: 'sub' });
   const paintNavSub = () => { navSub.textContent = NAV_LABELS[getNavLayout()] || getNavLayout(); };
   paintNavSub();
   const navDescriptions = {
-    side: 'Классическая боковая панель слева (ПК и ТВ)',
+    side: 'Боковая панель слева в едином стиле темы',
     bottom: 'Закреплённая нижняя панель во всю ширину',
-    dock: 'Плавающий компактный док снизу с размытием',
+    dock: 'Компактный плавающий док снизу с пружинным индикатором',
     top: 'Горизонтальная панель навигации сверху',
   };
   const navItem = h('div', {
@@ -77,18 +199,30 @@ function lookSection() {
     onclick: () => {
       const allowed = allowedNavLayouts(isTvModeActive());
       const cur = getNavLayout();
-      sheet('Панель навигации', allowed.map((id) => ({
+      sheet('Стиль панели навигации', allowed.map((id) => ({
         label: NAV_LABELS[id] || id,
         sub: navDescriptions[id],
         checked: id === cur,
         onClick: () => { setNavLayout(id); paintNavSub(); },
       })));
     },
-  }, icon('ic_preference_appearance'), h('div', { class: 'grow' }, h('div', null, 'Панель навигации'), navSub));
+  }, icon('ic_preference_appearance'), h('div', { class: 'grow' }, h('div', null, 'Стиль панели навигации'), navSub));
 
-  // Интерактивный регулятор масштаба интерфейса (80%–130%): подходит для ПК, телефонов, планшетов и ТВ
+  const navTabsSub = h('div', { class: 'sub' });
+  const paintNavTabsSub = () => {
+    const cfg = getNavConfig();
+    const vis = cfg.filter((x) => !x.hidden).map((x) => x.label || t(x.titleKey));
+    navTabsSub.textContent = vis.join(' · ');
+  };
+  paintNavTabsSub();
+  const navTabsItem = h('div', {
+    class: 'menu-item',
+    onclick: () => navTabsEditorDialog(paintNavTabsSub),
+  }, icon('ic_tune_variant'), h('div', { class: 'grow' }, h('div', null, 'Кнопки панели навигации'), navTabsSub));
+
+  // --- 3. Масштаб и плотность интерфейса ---
   const scaleVal = h('span', { class: 'scale-val' });
-  const scaleInput = h('input', { type: 'range', class: 'scale-slider', min: 80, max: 130, step: 5, value: getUiScale(), 'aria-label': 'Масштаб интерфейса' });
+  const scaleInput = h('input', { type: 'range', class: 'scale-slider', min: 80, max: 130, step: 5, value: getUiScale(), 'aria-label': 'Общий масштаб интерфейса' });
   const scaleReset = h('button', { class: 'scale-reset', type: 'button', title: 'Сбросить масштаб до 100%', onclick: () => updateScale(100) }, 'Сброс');
   const presets = [85, 100, 115, 125].map((p) => h('button', {
     class: 'scale-chip', type: 'button', dataset: { pct: String(p) }, onclick: () => updateScale(p),
@@ -105,51 +239,70 @@ function lookSection() {
   const scaleCard = h('div', { class: 'scale-control' },
     h('div', { class: 'scale-head' },
       icon('ic_tune_variant'),
-      h('div', { class: 'scale-title grow' }, 'Масштаб интерфейса'),
+      h('div', { class: 'scale-title grow' }, 'Общий масштаб интерфейса'),
       h('div', { class: 'scale-head-end' }, scaleVal, scaleReset)),
-    h('div', { class: 'scale-sub' }, 'Подходит под все экраны и платформы; видеоплеер всегда остаётся в исходном разрешении'),
+    h('div', { class: 'scale-sub' }, 'Масштабирует весь интерфейс; видеоплеер всегда остаётся в исходном разрешении 1:1'),
     h('div', { class: 'scale-bar' },
       h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить масштаб', onclick: () => updateScale(getUiScale() - 5) }, '−'),
       scaleInput,
       h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить масштаб', onclick: () => updateScale(getUiScale() + 5) }, '+')),
     h('div', { class: 'scale-presets' }, ...presets));
 
+  // --- 4. Сезонное зимнее оформление (в нижней части раздела) ---
+  const winterOptions = [
+    ['auto', `${WINTER_LABELS.auto}${isWinterSeason() ? ' · сейчас активно' : ''}`],
+    ['on', WINTER_LABELS.on],
+    ['off', WINTER_LABELS.off],
+  ];
+
   return [
-    choice('ic_preference_night', 'Тёмная тема', [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']], theme, setTheme),
-    cat('Интерфейс и навигация'),
+    cat('Тема и материал'),
+    choice('ic_preference_night', 'Тема оформления', [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']], theme, setTheme),
+    glassCard,
+
+    cat('Панель навигации'),
     navItem,
-    scaleCard,
-    toggle('ic_preference_appearance', 'Компактная нижняя панель / док', 'Только значки, без подписей — больше места для контента', 'COMPACT_NAV',
+    navTabsItem,
+    choice('ic_tune', 'Размер панели навигации', Object.entries(NAV_SIZE_LABELS), getNavSize, (v) => setNavSize(v)),
+    toggle('ic_preference_appearance', 'Только значки на нижней панели и в доке', 'Скрывает подписи под иконками — больше места для контента', 'COMPACT_NAV',
       () => applyLayout()),
-    toggle('ic_tune', 'Анимации интерфейса',
-      'Плавные переходы по вкладкам, пружинный док, появление панелей и графиков (можно отключить без перезапуска)',
-      { get: () => getAnimationsEnabled(), set: (on) => setAnimationsEnabled(on) }),
-    toggle('ic_tune', 'Режим Android TV',
-      'Активирует D-pad навигацию с пульта и оптимизирует сетки для ТВ-экрана (на Android TV включается автоматически)',
-      { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); } }),
-    toggle('ic_info_outline', 'Подсказки пульта ТВ',
-      'Компактная строка с подсказками кнопок пульта внизу экрана в режиме Android TV',
-      'TV_HINTS', (on) => {
-        document.documentElement.classList.toggle('no-tv-hints', !on);
-        window.dispatchEvent(new CustomEvent('tv-hints-changed'));
-      }),
-    toggle('ic_preference_appearance', 'Упрощённые визуальные эффекты',
-      'Отключает размытие фона (blur) и декоративные тени — делает интерфейс плавнее на слабых устройствах',
-      'REDUCED_FX', (on) => {
-        document.documentElement.classList.toggle('reduced-fx', !!on);
-        try { localStorage.setItem('anixart.reducedfx.resolved', on ? '1' : '0'); } catch { /* ignore */ }
-      }),
-    cat('Отображение'),
+
+    cat('Масштаб и сетка'),
+    scaleCard,
+    choice('ic_preference_appearance', 'Размер карточек аниме', Object.entries(CARD_SIZE_LABELS), getCardSize, (v) => setCardSize(v)),
     choice('ic_preference_appearance', 'Вид списков', [[0, 'Список'], [1, 'Сетка']], () => prefs.get('VIEW_TYPE') || 0, (v) => prefs.set('VIEW_TYPE', v)),
-    // то же, что «Вкладка по умолчанию» в ic_tune на Главной (home.js)
+
+    cat('Стартовые экраны и профиль'),
     choice('ic_home', 'Вкладка Главной по умолчанию', homeTabTitles().map((l, i) => [i, l]),
       () => prefs.get('HOME_DEFAULT_PAGE') ?? 1, (v) => prefs.set('HOME_DEFAULT_PAGE', v)),
     choice('ic_bookmarks', 'Вкладка в закладках по умолчанию', ['Коллекции', 'История', 'Избранное', 'Смотрю', 'В планах', 'Просмотрено', 'Отложено', 'Брошено'].map((l, i) => [i, l]),
       () => prefs.get('BOOKMARKS_DEFAULT_PAGE') ?? 2, (v) => prefs.set('BOOKMARKS_DEFAULT_PAGE', v)),
     choice('ic_history', 'Время просмотра в профиле', [['days', 'Дни и часы'], ['hours', 'Часы']], () => prefs.get('WATCHED_TIME_FORMAT'), (v) => prefs.set('WATCHED_TIME_FORMAT', v)),
-    // значок на рабочем столе (как в Anixart — несколько на выбор); сменяется через несколько секунд
+
+    cat('Плавность, ТВ и система'),
+    toggle('ic_tune', 'Анимации интерфейса',
+      'Плавные переходы по вкладкам, пружинный док, появление панелей и графиков',
+      { get: () => getAnimationsEnabled(), set: (on) => setAnimationsEnabled(on) }),
+    toggle('ic_preference_appearance', 'Упрощённые визуальные эффекты',
+      'Отключает размытие фона (blur) и декоративные тени для слабых устройств',
+      'REDUCED_FX', (on) => {
+        document.documentElement.classList.toggle('reduced-fx', !!on);
+        try { localStorage.setItem('anixart.reducedfx.resolved', on ? '1' : '0'); } catch { /* ignore */ }
+      }),
+    toggle('ic_tune', 'Режим Android TV',
+      'D-pad навигация с пульта и крупные сетки (на Android TV включается автоматически)',
+      { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); } }),
+    toggle('ic_info_outline', 'Подсказки пульта ТВ',
+      'Компактная строка подсказок кнопок пульта внизу экрана в режиме Android TV',
+      'TV_HINTS', (on) => {
+        document.documentElement.classList.toggle('no-tv-hints', !on);
+        window.dispatchEvent(new CustomEvent('tv-hints-changed'));
+      }),
     window.anixartNative?.appIcon ? choice('ic_home', 'Значок приложения', [['default', 'Основной'], ['light', 'Светлый'], ['carmine', 'Карминовый']],
       () => window.anixartNative.appIcon.get(), (v) => { window.anixartNative.appIcon.set(v); toast('Значок на рабочем столе сменится через несколько секунд'); }) : null,
+
+    cat('Сезонное оформление'),
+    choice('ic_star_filled', 'Зимнее / новогоднее оформление', winterOptions, getWinterMode, (v) => setWinterMode(v)),
   ];
 }
 
@@ -358,10 +511,10 @@ const SECTIONS = [
   { id: 'playback', icon: 'ic_play_circle', title: 'Воспроизведение', render: playbackSection },
   has.upscale || has.sharpen || has.framegen ? { id: 'picture', icon: 'ic_upscale', title: 'Картинка и звук', render: pictureSection }
     : { id: 'picture', icon: 'ic_audio', title: 'Звук', render: pictureSection },
-  has.discord ? { id: 'discord', icon: 'ic_discord', title: 'Discord', render: () => [discordSetting()] } : null,
   has.ai ? { id: 'ai', icon: 'ic_ai', title: 'AI-помощник', render: aiSection } : null,
-  { id: 'advanced', icon: 'ic_tune', title: 'Дополнительно', render: advancedSection },
   { id: 'account', icon: 'ic_profile', title: 'Аккаунт', render: accountSection },
+  has.discord ? { id: 'discord', icon: 'ic_discord', title: 'Discord', render: () => [discordSetting()] } : null,
+  { id: 'advanced', icon: 'ic_tune', title: 'Дополнительно', render: advancedSection },
   { id: 'about', icon: 'ic_info_outline', title: 'О приложении', render: aboutSection },
 ].filter(Boolean);
 let lastSection = 'look'; // повторный заход в настройки — в тот же раздел (до перезапуска)

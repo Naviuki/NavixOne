@@ -168,6 +168,22 @@ async function createWindow() {
     if (input.key === 'I' && ((input.control && input.shift) || (IS_MAC && input.meta && input.alt))) { win.webContents.toggleDevTools(); e.preventDefault(); }
     if (input.key === 'F5' || (IS_MAC && input.meta && input.key.toLowerCase() === 'r')) { win.webContents.reload(); e.preventDefault(); }
   });
+  // Самовосстановление при падении рендерера Chromium или подвисании после сна/сброса GPU
+  win.webContents.on('render-process-gone', (_e, details) => {
+    if (details && details.reason === 'clean-exit') return;
+    if (!win || win.isDestroyed() || leaving) return;
+    setTimeout(() => {
+      if (win && !win.isDestroyed() && serverInfo) win.loadURL(serverInfo.url).catch(() => {});
+    }, 300);
+  });
+  win.on('unresponsive', () => {
+    setTimeout(() => {
+      if (!win || win.isDestroyed() || leaving) return;
+      win.webContents.executeJavaScript('window.__anixAlive ? window.__anixAlive() : false', true)
+        .then((ok) => { if (!ok && win && !win.isDestroyed() && serverInfo) win.loadURL(serverInfo.url).catch(() => {}); })
+        .catch(() => { if (win && !win.isDestroyed() && serverInfo) win.loadURL(serverInfo.url).catch(() => {}); });
+    }, 4000);
+  });
   await win.loadURL(serverInfo.url);
 }
 

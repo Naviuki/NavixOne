@@ -1,32 +1,49 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
     <radialGradient id="bg" cx="50%" cy="46%" r="68%">
-      <stop offset="0%" stop-color="#1D1236"/>
-      <stop offset="100%" stop-color="#090912"/>
+      <stop offset="0%" stop-color="#1E1E24"/>
+      <stop offset="100%" stop-color="#111116"/>
     </radialGradient>
-    <radialGradient id="glow" cx="50%" cy="50%" r="48%">
-      <stop offset="0%" stop-color="#E845F5" stop-opacity=".42"/>
-      <stop offset="55%" stop-color="#7C3AED" stop-opacity=".18"/>
-      <stop offset="100%" stop-color="#090912" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="left" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#FF6D91"/>
-      <stop offset="100%" stop-color="#C81E49"/>
+    <linearGradient id="earL" x1="15%" y1="0%" x2="85%" y2="100%">
+      <stop offset="0%" stop-color="#FF9466"/>
+      <stop offset="100%" stop-color="#FF3C6A"/>
     </linearGradient>
-    <linearGradient id="right" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#9D7BFF"/>
-      <stop offset="100%" stop-color="#5B21B6"/>
+    <linearGradient id="earR" x1="85%" y1="0%" x2="15%" y2="100%">
+      <stop offset="0%" stop-color="#F15CB8"/>
+      <stop offset="100%" stop-color="#FF3B74"/>
     </linearGradient>
-    <linearGradient id="diag" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#FF749A"/>
-      <stop offset="48%" stop-color="#E845F5"/>
-      <stop offset="100%" stop-color="#7E3AF2"/>
+    <linearGradient id="earIn" x1="50%" y1="0%" x2="50%" y2="100%">
+      <stop offset="0%" stop-color="#FFF2D6"/>
+      <stop offset="100%" stop-color="#FFC7A0"/>
+    </linearGradient>
+    <linearGradient id="rightBar" x1="30%" y1="0%" x2="70%" y2="100%">
+      <stop offset="0%" stop-color="#EC7BFF"/>
+      <stop offset="55%" stop-color="#CA62FF"/>
+      <stop offset="100%" stop-color="#9A4DFF"/>
+    </linearGradient>
+    <linearGradient id="bodyGrad" x1="8%" y1="12%" x2="92%" y2="88%">
+      <stop offset="0%" stop-color="#FF9762"/>
+      <stop offset="42%" stop-color="#FF3467"/>
+      <stop offset="78%" stop-color="#E438C8"/>
+      <stop offset="100%" stop-color="#A855F7"/>
+    </linearGradient>
+    <linearGradient id="tailTip" x1="0%" y1="100%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#FFB998"/>
+      <stop offset="55%" stop-color="#FFDFBA"/>
+      <stop offset="100%" stop-color="#FFF5E1"/>
     </linearGradient>
   </defs>
-  <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="210" fill="url(#glow)"/>
-  <rect x="128" y="132" width="70" height="248" rx="35" fill="url(#left)" stroke="#FFD6E2" stroke-opacity=".45" stroke-width="4"/>
-  <path d="M314 167c0-19.3 15.7-35 35-35h24c6.6 0 12 5.4 12 12v201c0 19.3-15.7 35-35 35s-36-15.7-36-35V167z" fill="url(#right)" stroke="#D8B4FE" stroke-opacity=".45" stroke-width="4"/>
-  <path d="M142 142c16-14 40-12 54 4l172 184c14 15 13 39-3 52-16 13-39 11-53-5L139 193c-14-15-13-38 3-51z" fill="url(#diag)" stroke="#F8D4FF" stroke-opacity=".65" stroke-width="4.5"/>
-  <path d="M234 218l56 32c6 3.5 6 12.1 0 15.6l-56 32c-6 3.5-13.5-.8-13.5-7.8v-64c0-7 7.5-11.3 13.5-7.8z" fill="#F9F5FF" fill-opacity=".92" stroke="#FFFFFF" stroke-width="4"/>
+  <rect x="4" y="4" width="504" height="504" rx="112" fill="url(#bg)"/>
+  <!-- Левое ушко Кицунэ -->
+  <path d="M148 206c-5-34 2-60 17-78 24 14 40 33 47 56-24-4-47 3-64 22z" fill="url(#earL)"/>
+  <path d="M158 190c-2-19 2-35 10-46 13 9 22 21 26 35-14-1-26 3-36 11z" fill="url(#earIn)"/>
+  <!-- Правое ушко Кицунэ -->
+  <path d="M352 199c4-31-3-55-17-72-24 14-40 34-48 59 24-7 47-2 65 13z" fill="url(#earR)"/>
+  <path d="M342 186c2-17-2-32-10-42-13 9-22 21-26 35 14-2 26 0 36 7z" fill="url(#earIn)"/>
+  <!-- Правая опора буквы N -->
+  <path d="M282 217c0-18.8 15.2-34 34-34s34 15.2 34 34v87c-18 4-36-2-51-16l-17-18v-53z" fill="url(#rightBar)"/>
+  <!-- Левая опора + диагональ + пушистый лисий хвост -->
+  <path d="M148 250c0-42 26-66 56-66 25 0 43 16 62 47l34 55c18 29 48 34 83 8 6 35-10 72-46 86-38 14-77 1-101-35l-38-58c-5-8-14-9-16-2v68c0 18.8-15.2 34-34 34s-34-15.2-34-34V250h34z" transform="translate(34 0)" fill="url(#bodyGrad)"/>
+  <!-- Кремовый кончик хвоста -->
+  <path d="M312 318c25 6 51-1 71-24 6 33-8 66-39 81 10-16 14-31 11-45-9 6-18 9-29 9 9-6 14-13 17-21-10 3-20 3-31 0z" fill="url(#tailTip)"/>
 </svg>

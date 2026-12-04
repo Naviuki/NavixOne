@@ -70,6 +70,12 @@ class MainActivity : Activity() {
     private var saveText: String? = null // файл, который страница сохраняет (экспорт закладок), — до выбора места
     private var imeShown = false // клавиатура открыта: странице — убрать нижнее меню (shim.js __anixIme)
     private var cutout = Insets.NONE // вырез камеры в плеере: видео под ним, кнопки страница отодвигает (shim.js)
+    private var isResumed = false
+    private var renderCrashed = false
+    private var webLoaded = false
+    private var lastPauseAt = 0L
+    private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
+    private var aliveWatchdog: Runnable? = null
     // Кнопки окна «картинка в картинке» → страница (__anixMedia в shim.js)
     private val mediaReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { i.getStringExtra("cmd")?.let { media(it) } }
@@ -121,11 +127,19 @@ class MainActivity : Activity() {
                 return true
             }
 
-            // Процесс страницы упал или его убила система (мало памяти) — без этого падает и приложение; пересоздаём окно
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                if (url != null && url.startsWith("http://127.0.0.1:")) webLoaded = true
+            }
+
+            // Процесс страницы упал или его убила система (мало памяти) — без этого падает и приложение.
+            // В фоне recreate() на части оболочек (MIUI/OneUI) оставляет серый экран, поэтому в фоне откладываем до onResume.
             override fun onRenderProcessGone(view: WebView, detail: android.webkit.RenderProcessGoneDetail): Boolean {
-                root.removeView(view)
-                view.destroy()
-                recreate()
+                renderCrashed = true
+                webLoaded = false
+                try { root.removeView(view) } catch (_: Exception) {}
+                try { view.destroy() } catch (_: Exception) {}
+                if (isResumed && !isFinishing && !isDestroyed) recreate()
                 return true
             }
         }
@@ -168,7 +182,8 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
-        web.loadUrl("http://127.0.0.1:${server.port}/")
+        val port = server.ensureRunning()
+        web.loadUrl("http://127.0.0.1:$port/")
     }
 
     // MIUI/HyperOS: разрешено ли создавать ярлыки (MIUIOP 10017, «Ярлыки на рабочем столе»). Не Xiaomi или не
@@ -243,7 +258,9 @@ class MainActivity : Activity() {
         return if (!asked || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS)) "ask" else "denied"
     }
 
-    private fun js(code: String) = runOnUiThread { web.evaluateJavascript(code, null) }
+    private fun js(code: String) = runOnUiThread {
+        if (!renderCrashed && !isDestroyed) try { web.evaluateJavascript(code, null) } catch (_: Exception) {}
+    }
 
     private fun openExternal(u: Uri) {
         try { startActivity(Intent(Intent.ACTION_VIEW, u).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } catch (_: Exception) {}
@@ -385,10 +402,68 @@ class MainActivity : Activity() {
         js("window.__anixPip && __anixPip($inPip)")
     }
 
+    // Возврат из фона: проверяем, не упал ли рендерер и жив ли локальный сервер + WebView (защита от серого/белого экрана)
+    override fun onResume() {
+        super.onResume()
+        isResumed = true
+        if (renderCrashed) {
+            recreate()
+            return
+        }
+        val port = server.ensureRunning()
+        try {
+            web.onResume()
+            web.resumeTimers()
+            web.invalidate()
+        } catch (_: Exception) {}
+
+        val pausedFor = if (lastPauseAt > 0L) System.currentTimeMillis() - lastPauseAt else 0L
+        if (lastPauseAt > 0L) {
+            lastPauseAt = 0L
+            val curUrl = try { web.url } catch (_: Exception) { null }
+            val needsReload = !webLoaded || curUrl.isNullOrBlank() || curUrl == "about:blank" || !curUrl.startsWith("http://127.0.0.1:$port")
+            if (needsReload) {
+                webLoaded = false
+                web.loadUrl("http://127.0.0.1:$port/")
+            } else if (pausedFor > 1500L) {
+                aliveWatchdog?.let { mainHandler.removeCallbacks(it) }
+                var settled = false
+                val recover = Runnable {
+                    if (!settled && isResumed && !renderCrashed && !isDestroyed) {
+                        settled = true
+                        webLoaded = false
+                        try { web.loadUrl("http://127.0.0.1:$port/") } catch (_: Exception) {}
+                    }
+                }
+                aliveWatchdog = recover
+                mainHandler.postDelayed(recover, 1600L)
+                try {
+                    web.evaluateJavascript("window.__anixAlive ? window.__anixAlive() : false") { res ->
+                        if (settled) return@evaluateJavascript
+                        mainHandler.removeCallbacks(recover)
+                        if (res != "true") {
+                            settled = true
+                            webLoaded = false
+                            try { web.loadUrl("http://127.0.0.1:$port/") } catch (_: Exception) {}
+                        } else {
+                            settled = true
+                        }
+                    }
+                } catch (_: Exception) {
+                    mainHandler.removeCallbacks(recover)
+                    recover.run()
+                }
+            }
+        }
+    }
+
     // Уходим с экрана — «Домой», список недавних, «картинка в картинке» (серия идёт дальше): место в серии и история
     // просмотра — сразу на сервер синхронизации (sync.js), пока процесс жив. Из недавних приложение смахивают, и
     // процесс убивается без onStop: отправка только в onStop (так было в 1.8.0) не успевала, на ПК оставалось старое место
     override fun onPause() {
+        isResumed = false
+        lastPauseAt = System.currentTimeMillis()
+        aliveWatchdog?.let { mainHandler.removeCallbacks(it) }
         super.onPause()
         js("window.__anixLeave && __anixLeave()")
     }
@@ -653,6 +728,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        aliveWatchdog?.let { mainHandler.removeCallbacks(it) }
         social?.cancel()
         session?.release()
         try { unregisterReceiver(mediaReceiver) } catch (_: Exception) {}

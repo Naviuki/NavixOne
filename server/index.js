@@ -440,6 +440,95 @@ function handleStatic(req, res, url) {
   });
 }
 
+const ROOT_DIR = path.join(__dirname, '..');
+const CRC32_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xedb88320 ^ (c >>> 1)) : (c >>> 1);
+    t[i] = c >>> 0;
+  }
+  return t;
+})();
+function crc32Buf(buf) {
+  let c = 0xffffffff;
+  for (let i = 0; i < buf.length; i++) c = CRC32_TABLE[(c ^ buf[i]) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+function buildZip(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = crc32Buf(data);
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);
+    local.writeUInt16LE(20, 4);
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    nameBuf.copy(local, 30);
+    locals.push(local, data);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0);
+    central.writeUInt16LE(20, 4);
+    central.writeUInt16LE(20, 6);
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);
+    nameBuf.copy(central, 46);
+    centrals.push(central);
+    offset += local.length + data.length;
+  }
+  const cd = Buffer.concat(centrals);
+  const eocd = Buffer.alloc(22);
+  eocd.writeUInt32LE(0x06054b50, 0);
+  eocd.writeUInt16LE(entries.length, 8);
+  eocd.writeUInt16LE(entries.length, 10);
+  eocd.writeUInt32LE(cd.length, 12);
+  eocd.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, cd, eocd]);
+}
+
+function handleIconsDownload(res, pathname) {
+  const fileName = pathname.slice('/__icons/'.length);
+  const map = {
+    'icon.png': { file: path.join(ROOT_DIR, 'build', 'icon.png'), mime: 'image/png' },
+    'icon.ico': { file: path.join(ROOT_DIR, 'build', 'icon.ico'), mime: 'image/x-icon' },
+    'icon.icns': { file: path.join(ROOT_DIR, 'build', 'icon.icns'), mime: 'image/icns' },
+    'icon.svg': { file: path.join(ROOT_DIR, 'build', 'icon.svg'), mime: 'image/svg+xml' },
+    'AppIcon-1024.png': { file: path.join(ROOT_DIR, 'ios', 'AnixApp', 'Assets.xcassets', 'AppIcon.appiconset', 'AppIcon-1024.png'), mime: 'image/png' },
+  };
+  if (fileName === 'navixone-icons.zip') {
+    const entries = [];
+    for (const [name, meta] of Object.entries(map)) {
+      if (fs.existsSync(meta.file)) entries.push({ name, data: fs.readFileSync(meta.file) });
+    }
+    const linuxDir = path.join(ROOT_DIR, 'build', 'icons');
+    if (fs.existsSync(linuxDir)) {
+      for (const f of fs.readdirSync(linuxDir)) {
+        if (f.endsWith('.png')) entries.push({ name: `icons/${f}`, data: fs.readFileSync(path.join(linuxDir, f)) });
+      }
+    }
+    const zip = buildZip(entries);
+    return send(res, 200, zip, {
+      'Content-Type': 'application/zip',
+      'Content-Disposition': 'attachment; filename="navixone-icons.zip"',
+    });
+  }
+  const hit = map[fileName];
+  if (!hit || !fs.existsSync(hit.file)) return send(res, 404, 'not found');
+  return send(res, 200, fs.readFileSync(hit.file), {
+    'Content-Type': hit.mime,
+    'Content-Disposition': `attachment; filename="${fileName}"`,
+  });
+}
+
 function createServer() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -456,6 +545,7 @@ function createServer() {
       if (url.pathname.startsWith('/ai/')) return await ai.handleAi(req, res, url);
       if (url.pathname.startsWith('/mcp/')) return await ai.handleMcp(req, res, url);
       if (url.pathname.startsWith('/discord/')) return await discord.handleDiscord(req, res, url, { readBody, sendJson });
+      if (url.pathname.startsWith('/__icons/')) return handleIconsDownload(res, url.pathname);
       if (url.pathname === '/__info') return sendJson(res, 200, { apiBase, versionCode: VERSION_CODE, appVersion: require('../package.json').version });
       if (url.pathname === '/__features') return sendJson(res, 200, { ...config.features(), discord: discord.configured() });
       if (url.pathname === '/__errors') return sendJson(res, 200, errorLog);

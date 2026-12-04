@@ -35,9 +35,13 @@ import java.util.concurrent.TimeUnit
 //   остальное — фронтенд из assets/www
 // Порт постоянный: localStorage (настройки, история, вход) привязан к адресу страницы вместе с портом
 class LocalServer(private val assets: AssetManager) {
-    private val socket = bind()
+    private val lock = Any()
+    @Volatile private var socket: ServerSocket = bind(0)
+    @Volatile private var lastPort: Int = socket.localPort
+    @Volatile private var running = false
+    @Volatile private var stopped = false
     private val pool = Executors.newCachedThreadPool()
-    val port: Int get() = socket.localPort
+    val port: Int get() = lastPort
     @Volatile var googleConfig = "{}" // { apiKey, authDomain } — присылает shim.js (ключи из config.local.json)
     // /__relay — запрос куда угодно с любыми заголовками: сервер виден всем приложениям телефона, поэтому только с ключом,
     // который знает страница приложения (мост anixAndroid.relayKey); новый при каждом запуске
@@ -53,21 +57,53 @@ class LocalServer(private val assets: AssetManager) {
     private val streamHttp = http.newBuilder().readTimeout(12, TimeUnit.SECONDS).build()
 
     fun start() {
-        Thread({
-            while (!socket.isClosed) {
-                val s = try { socket.accept() } catch (_: IOException) { break }
-                pool.execute { serve(s) }
+        synchronized(lock) {
+            if (stopped || (running && !socket.isClosed)) return
+            running = true
+            val currentSocket = socket
+            Thread({
+                try {
+                    while (!stopped && !currentSocket.isClosed) {
+                        val s = try { currentSocket.accept() } catch (_: IOException) { break }
+                        try { pool.execute { serve(s) } } catch (_: Exception) { try { s.close() } catch (_: IOException) {} }
+                    }
+                } finally {
+                    synchronized(lock) {
+                        if (socket === currentSocket) running = false
+                    }
+                }
+            }, "anix-server").apply { isDaemon = true; start() }
+        }
+    }
+
+    // Вызывается при возврате из фона (onResume): если Doze/система закрыли сокет — переподнимает сервер на том же порту
+    fun ensureRunning(): Int {
+        synchronized(lock) {
+            if (stopped) return lastPort
+            if (socket.isClosed || !running) {
+                try { socket.close() } catch (_: IOException) {}
+                val next = bind(lastPort)
+                socket = next
+                lastPort = next.localPort
+                running = false
+                start()
             }
-        }, "anix-server").apply { isDaemon = true; start() }
+            return lastPort
+        }
     }
 
     fun stop() {
-        try { socket.close() } catch (_: IOException) {}
+        synchronized(lock) {
+            stopped = true
+            running = false
+            try { socket.close() } catch (_: IOException) {}
+        }
         pool.shutdownNow()
     }
 
-    private fun bind(): ServerSocket {
-        for (p in PORTS) {
+    private fun bind(preferPort: Int): ServerSocket {
+        val candidates = if (preferPort > 0) listOf(preferPort) + PORTS.filter { it != preferPort } else PORTS.toList()
+        for (p in candidates) {
             try {
                 return ServerSocket().apply { reuseAddress = true; bind(java.net.InetSocketAddress(InetAddress.getByName("127.0.0.1"), p), 64) }
             } catch (_: IOException) { /* порт занят другим приложением — следующий */ }
@@ -86,6 +122,7 @@ class LocalServer(private val assets: AssetManager) {
                 val out = s.getOutputStream()
                 val req = readRequest(input) ?: return
                 when (req.path) {
+                    "/__ping" -> send(out, 200, "ok".toByteArray(), "text/plain")
                     "/__relay" -> if (req.headers["x-relay-key"] == relayKey) relay(req, out) else send(out, 403, "forbidden".toByteArray(), "text/plain")
                     "/stream" -> stream(req, out, s)
                     "/social/google/start" -> googleStart(out)

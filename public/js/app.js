@@ -13,32 +13,55 @@ import { initLinks } from './links.js';
 import { initPush } from './push.js';
 import { initSync } from './sync.js'; // история просмотра — общая для ПК и телефона
 import { hideBarOnScroll } from './hidebar.js';
-import { initLayout, syncDockIndicator } from './layout.js';
+import { initLayout, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics } from './layout.js';
 import { initTvNavigation } from './tv.js';
+import { initWinter } from './winter.js';
 
-const NAV = [
-  { tab: 'home', title: 'home', icon: 'ic_home', iconOn: 'ic_home_filled' },
-  { tab: 'discover', title: 'discover', icon: 'ic_discover', iconOn: 'ic_discover_filled' },
-  { tab: 'bookmarks', title: 'bookmarks', icon: 'ic_bookmarks', iconOn: 'ic_bookmarks_filled' },
-  { tab: 'feed', title: 'feed', icon: 'ic_feed', iconOn: 'ic_feed_filled' },
-  { tab: 'profile', title: 'profile', icon: 'ic_profile', iconOn: 'ic_profile_filled' },
-  { tab: 'ai', label: 'AI', icon: 'ic_ai', iconOn: 'ic_ai_filled' },
-].filter((n) => n.tab !== 'ai' || has.ai);
+let activeTab = '';
+let lastNotifCount = 0;
 
 function buildNav(container, withLogo) {
   if (!container) return;
   container.replaceChildren();
   if (withLogo) container.append(h('div', { class: 'logo' }, icon('logo', 'logo')));
   if (container.id === 'bottomnav') container.append(h('span', { class: 'dock-indicator', 'aria-hidden': 'true' }));
-  for (const n of NAV) {
-    const btn = h('button', { class: 'nav-item', dataset: { tab: n.tab }, onclick: () => switchTab(n.tab) },
-      h('span', { class: 'pill' }, icon(n.icon, 'off'), navIcon(n.tab, n.iconOn, 'on')), // залитая — с жестом «выбрано» (lottie.js)
-      h('span', null, n.label || t(n.title)));
+  for (const n of getVisibleNavTabs()) {
+    const btn = h('button', {
+      class: `nav-item${n.tab === activeTab ? ' active' : ''}`,
+      dataset: { tab: n.tab },
+      onclick: () => switchTab(n.tab),
+    },
+    h('span', { class: 'pill' }, icon(n.icon, 'off'), navIcon(n.tab, n.iconOn, 'on')), // залитая — с жестом «выбрано» (lottie.js)
+    h('span', null, n.label || t(n.titleKey)));
+    if (activeTab) btn.dataset.seen = '1';
     container.append(btn);
   }
 }
 
+function paintNotifBadge(n) {
+  lastNotifCount = n || 0;
+  document.querySelectorAll('.nav-item[data-tab="profile"] .dot').forEach((d) => d.remove());
+  if (lastNotifCount > 0) {
+    document.querySelectorAll('.nav-item[data-tab="profile"]').forEach((b) => b.append(h('span', { class: 'dot' }, lastNotifCount > 99 ? '99+' : String(lastNotifCount))));
+  }
+}
+
+function rebuildAllNavs() {
+  buildNav(document.getElementById('rail'), true);
+  buildNav(document.getElementById('topnav'), true);
+  buildNav(document.getElementById('bottomnav'), false);
+  paintNotifBadge(lastNotifCount);
+  const vis = getVisibleNavTabs().map((x) => x.tab);
+  if (activeTab && vis.length && !vis.includes(activeTab)) {
+    switchTab(vis[0]);
+  } else {
+    syncDockIndicator(false);
+  }
+}
+
 function onTabChange(tab) {
+  activeTab = tab;
+  try { sessionStorage.setItem('anixart.lastTab', tab); } catch { /* ignore */ }
   document.querySelectorAll('.nav-item').forEach((b) => {
     const on = b.dataset.tab === tab;
     // жест «выбрано» — только при переходе на вкладку (не при запуске и не при повторном выборе той же)
@@ -50,17 +73,18 @@ function onTabChange(tab) {
 }
 
 async function refreshNotifBadge() {
-  const dots = document.querySelectorAll('.nav-item[data-tab="profile"] .dot');
-  dots.forEach((d) => d.remove());
-  if (!auth.loggedIn) return;
+  if (!auth.loggedIn) { paintNotifBadge(0); return; }
   try {
     const r = await A.notifCount();
-    const n = r.count || 0;
-    if (n > 0) {
-      document.querySelectorAll('.nav-item[data-tab="profile"]').forEach((b) => b.append(h('span', { class: 'dot' }, n > 99 ? '99+' : String(n))));
-    }
+    paintNotifBadge(r.count || 0);
   } catch { /* ignore */ }
 }
+
+// Диагностика живости DOM для мобильных WebView (Android/iOS при возврате из фона)
+window.__anixAlive = () => {
+  const vp = document.getElementById('viewport');
+  return !!(vp && vp.childElementCount > 0 && document.body && document.body.offsetHeight > 0);
+};
 
 async function main() {
   applyTheme();
@@ -68,11 +92,6 @@ async function main() {
   if (prefs.get('ECONOMY_MODE')) document.documentElement.classList.add('economy'); // режим экономии: без анимаций
   if (prefs.get('REDUCED_FX')) document.documentElement.classList.add('reduced-fx'); // упрощённые эффекты: без blur/теней
   initDragScroll(); // ЛКМ + движение = прокрутка, как пальцем в мобильном приложении
-  // Двойной клик = одно нажатие: второй клик серии (detail > 1) до кнопок не доходит — иначе он повторяет
-  // действие или попадает в только что открытый экран. Плеер ловит двойное нажатие сам (pointerdown),
-  // поля ввода выделяют слово двойным кликом — их не трогаем. Только по тому же месту или когда первый клик уже сменил
-  // экран: пальцем быстрые нажатия по соседним переключателям (настройки уведомлений) — тоже серия, и второй
-  // переключатель не срабатывал
   const pressed = (el) => el.closest('button, a, label, [role="button"], [role="tab"], .menu-item') || el;
   let lastClick = null;
   document.addEventListener('click', (e) => {
@@ -80,33 +99,43 @@ async function main() {
     if (e.isTrusted) lastClick = el;
     if (e.detail > 1 && was && (was === el || !was.isConnected) && !e.target.closest('.player-overlay, input, textarea, select, [contenteditable]')) { e.stopPropagation(); e.preventDefault(); }
   }, true);
-  // Анимация появления — один раз на элемент (см. .appeared в app.css). Сам .screen не трогаем:
-  // его затухание при смене вкладки задаёт роутер.
   document.addEventListener('animationend', (e) => {
-    // и въезд экрана (screen-forward/back — у контента под шапкой): после него класс въезда снимается (router.js)
     if (/^(content-in|screen-fade|screen-forward|screen-back)$/.test(e.animationName) && !e.target.classList.contains('screen')) e.target.classList.add('appeared');
   }, true);
   await loadStrings();
-  buildNav(document.getElementById('rail'), true);
-  buildNav(document.getElementById('topnav'), true);
-  buildNav(document.getElementById('bottomnav'), false);
-  initLayout(); // применяет выбранный стиль панели (side / bottom / dock / top) и режим Android TV, измеряет высоты
+  rebuildAllNavs();
+  window.addEventListener('nav-tabs-changed', rebuildAllNavs);
+  initLayout(); // стиль панели, Жидкое стекло, масштаб, размер карточек и режим Android TV
+  initWinter(); // автоматическое зимнее оформление (1 декабря — 31 января)
   initTvNavigation(); // пространственная навигация D-pad / пульта и поддержка клавиатуры на Android
   initRouter(document.getElementById('viewport'), onTabChange);
   window.__anixTabBack = backTab; // системная «Назад» на корне вкладки (android/web/shim.js)
   if (touch) pullToRefresh(document.getElementById('viewport')); // обновление свайпом вниз (телефон)
   if (MOBILE) window.addEventListener('screen-shown', hideBarOnScroll(document.getElementById('viewport'))); // шапка прячется при прокрутке
-  // долгое нажатие открыло меню (обработчик отменил системное) — отклик вибрацией. С перехватом и после обработки:
-  // меню комментария останавливает всплытие
   document.addEventListener('contextmenu', (e) => setTimeout(() => { if (e.defaultPrevented) haptic('long'); }), true);
   centerEmpties(document.getElementById('viewport')); // пустые экраны — по центру окна (ui.js)
-  // config/toggles при старте
   A.toggles().then((tg) => { prefs.applyToggles(tg); window.__toggles = tg; }).catch(() => {});
-  switchTab(TABS[0]);
+
+  // Восстановление вкладки после перезапуска WebView (или первая доступная видимая вкладка)
+  const visTabs = getVisibleNavTabs().map((x) => x.tab);
+  let startTab = visTabs[0] || TABS[0];
+  try {
+    const savedTab = sessionStorage.getItem('anixart.lastTab');
+    if (savedTab && visTabs.includes(savedTab)) startTab = savedTab;
+  } catch { /* ignore */ }
+  switchTab(startTab);
+
+  // Мягкое обновление метрик и перерисовка при возврате окна из фона (Web / Desktop / Mobile)
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+      requestAnimationFrame(() => {
+        syncViewportMetrics();
+        syncDockIndicator(false);
+      });
+    }
+  });
+
   initLinks(); // ссылки на Anixart — в приложении (links.js)
-  // телефон: диагностика апскейла по ссылке anixdesktop://upscale-diag — замеры в журнал
-  // (проверка Anime4K phone-check.js запускается по запросу при открытии раздела «Улучшение картинки» в настройках,
-  // чтобы не нагружать GPU в фоне во время обычного просмотра каталога)
   if (MOBILE && window.anixartNative?.onDeepLink) {
     const diag = (u) => { if (/^anixdesktop:\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
     window.anixartNative.onDeepLink(diag); launchLink().then(diag);
@@ -115,22 +144,22 @@ async function main() {
   try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
   refreshNotifBadge();
   preloadLottie(); // анимации интерфейса — заранее, в простое
-  preloadIcons(); // иконки страницы аниме и шапок — заранее: иначе маска подгружалась при первом показе и иконка появлялась на кадр позже текста
+  preloadIcons(); // иконки страницы аниме и шапок — заранее
   setTimeout(startupUpdateCheck, 2000); // вышла ли новая версия — когда первый экран загрузился (update.js)
   setInterval(refreshNotifBadge, 120000);
-  window.addEventListener('auth-changed', () => { resetAllTabs(); refreshNotifBadge(); });
-  window.addEventListener('notifications-read', refreshNotifBadge);
 }
 
-// Иконки, которые видны при первом открытии страницы аниме и в шапках: в кэш заранее (картинки держим, чтобы не выгрузились)
-const PRELOAD_ICONS = ['ic_back', 'ic_bell', 'ic_more', 'ic_shuffle', 'ic_group', 'ic_arrow_drop_down', 'ic_favorite', 'ic_favorite_border',
-  'ic_comment_outline', 'ic_play', 'ic_player_next', 'ic_info_outline', 'ic_flag_japan', 'ic_flag_chinese', 'ic_flag_unknown', 'ic_episodes',
-  'ic_schedule', 'ic_studio', 'ic_source', 'ic_tune_variant', 'ic_voice', 'ic_calendar', 'ic_collection', 'ic_collection_add', 'ic_star_rate',
-  'ic_chevron_end', 'ic_arrow_downward', 'ic_arrow_upward', 'ic_eye_off_outline', 'ic_send', 'ic_copy', 'ic_check'];
-const preloaded = [];
 function preloadIcons() {
-  const go = () => { for (const n of PRELOAD_ICONS) { const im = new Image(); im.src = `/icons/${n}.svg`; preloaded.push(im); } };
-  if (window.requestIdleCallback) requestIdleCallback(go, { timeout: 2000 }); else setTimeout(go, 1000);
+  const names = [
+    'logo', 'ic_home', 'ic_home_filled', 'ic_discover', 'ic_discover_filled', 'ic_bookmarks', 'ic_bookmarks_filled',
+    'ic_feed', 'ic_feed_filled', 'ic_profile', 'ic_profile_filled', 'ic_ai', 'ic_ai_filled', 'ic_arrow_back',
+    'ic_more', 'ic_search', 'ic_notifications', 'ic_settings', 'ic_person_add', 'ic_heart_outline', 'ic_heart_filled',
+    'ic_comment', 'ic_play_arrow', 'ic_episodes', 'ic_schedule', 'ic_studio', 'ic_source', 'ic_tune_variant',
+    'ic_voice', 'ic_calendar', 'ic_star_filled', 'ic_info_outline', 'ic_chevron_end', 'ic_group', 'ic_collections',
+    'ic_collection_add', 'ic_share', 'ic_sort', 'ic_filter', 'ic_close',
+  ];
+  for (const n of names) { const i = new Image(); i.src = `/icons/${n}.svg`; }
 }
 
+window.addEventListener('auth-changed', () => { resetAllTabs(); refreshNotifBadge(); });
 main();
