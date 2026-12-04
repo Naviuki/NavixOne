@@ -1,12 +1,12 @@
 // Генерирует иконки приложения для всех платформ (Web, Windows .ico, macOS .icns, Linux PNG, Android PNG, iOS AppIcon)
-// из мастер-изображения src/assets/images/navixone_kitsune_icon_1796384732130.jpg (или переданного аргументом).
+// из единого монолитного мастер-изображения src/assets/images/navixone_kitsune_unified_a_1796399360553.jpg.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const srcArg = process.argv[2] || path.join(root, 'src', 'assets', 'images', 'navixone_kitsune_icon_1796384732130.jpg');
+const srcArg = process.argv[2] || path.join(root, 'src', 'assets', 'images', 'navixone_kitsune_unified_a_1796399360553.jpg');
 
 if (!fs.existsSync(srcArg)) {
   throw new Error(`Исходник иконки не найден: ${srcArg}`);

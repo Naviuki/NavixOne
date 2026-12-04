@@ -39,8 +39,8 @@ export const GLASS_PRESET_LABELS = {
 
 export const GLASS_PRESETS = {
   off: { blur: 0, alpha: 100, refract: 0, sat: 100 },
-  soft: { blur: 16, alpha: 78, refract: 35, sat: 130 },
-  liquid: { blur: 28, alpha: 54, refract: 78, sat: 175 },
+  soft: { blur: 12, alpha: 76, refract: 36, sat: 145 },
+  liquid: { blur: 18, alpha: 58, refract: 68, sat: 180 },
 };
 
 export const DEFAULT_NAV_TABS = [

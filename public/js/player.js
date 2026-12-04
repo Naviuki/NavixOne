@@ -1069,9 +1069,9 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   }
   function fgSmoothRows() {
     const sub = {
-      balanced: 'Оптимальный баланс плавности и чётких линий аниме',
-      smooth: 'Максимально плавные панорамы и движение камеры',
-      sharp: 'Жёсткая защита контуров от артефактов на быстрых сценах',
+      balanced: 'Плавные панорамы и жёсткие слои без «желе» и двоения (рекомендуется)',
+      smooth: 'Максимум плавности на панорамах и жёстком движении с защитой контуров',
+      sharp: 'Максимальная чистота: только идеальные панорамы и сверхчёткие контуры',
     };
     return FG_SMOOTH.map((sv) => h('button', {
       class: `pm-row pm-opt ${fg.smoothness === sv ? 'on' : ''}`,

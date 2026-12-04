@@ -1,22 +1,28 @@
-// Генератор кадров v5 (безартефактная аниме-интерполяция на WebGL2):
+// Генератор кадров v6 (Rigid-First Zero-Jelly Anime Engine на WebGL2):
 // повышает плавность (24 → 48 / 60 / частота экрана) отдельно или поверх апскейла
-// без ореолов, «желе» на контурах, рваных конечностей и полупрозрачного двоения
+// с абсолютным приоритетом чистоты картинки: идеально плавные панорамы камеры и жёсткие
+// движущиеся слои без «желе», рваных контуров, ореолов и полупрозрачного двоения
 // на любых устройствах, режимах плавности и уровнях чёткости.
 //
-// Архитектура конвейера v5:
-//  1. Оценщик глобального панорамирования камеры (Global Dominant Camera-Pan Estimator, 48×28):
-//     мгновенно (<0.2 мс, без чтения с GPU) находит точный субпиксельный сдвиг камеры (gx, gy),
-//     отсекает дубликаты (каденс 2s/3s), монтажные склейки и стробоскопические вспышки.
-//     Однородные аниме-заливки (небо, стены, кожа) при панорамировании двигаются идеально ровно, без «желе».
-//  2. 3-уровневая антиалиасинговая пирамида (L0 → L1 → L2) с 9-точечным tent-фильтром.
-//  3. Иерархический двунаправленный поток с жёстким приоритетом (Zero & Global-Pan Anchor):
-//     локальный вектор отклоняется от глобального сдвига камеры только при убедительном выигрыше
-//     по структурно-градиентной ошибке (NCC + YCbCr + Sobel) — плоские заливки не выдумывают ложный поток.
-//  4. Медианная очистка L1/L0 + Forward-Backward верификация + Shear/Halo Guard 3×3.
-//  5. Полноразрешающий синтез v5 с Edge-Aware Vector Snapping (выбор вектора без билинейного
-//     размазывания границ силуэтов), детектором чернильных контуров аниме (Ink-Outline Lock)
-//     и жёстким Zero-Half-Ghosting шлюзом: либо абсолютно точный сдвиг контура в контур,
-//     либо мгновенный кристально чёткий опорный кадр без полупрозрачного двоения.
+// Архитектура конвейера v6:
+//  1. Высокоточный CPU-анализатор глобального движения и каденса (64×36, <0.25 мс, без чтения с GPU):
+//     - грубый + точный поиск глобального сдвига камеры (±9.4% экрана) с подсчётом доли инлайеров
+//       и параболическим субпиксельным уточнением (gx, gy);
+//     - детектор дубликатов 2s/3s (аниме на двойках/тройках), статичных сцен (движение только губ/глаз),
+//       монтажных склеек и стробоскопических вспышек.
+//  2. Быстрый путь чистого жёсткого панорамирования (Pure Rigid Pan Fast-Path):
+//     когда глобальный сдвиг камеры объясняет ≥78% кадра, пропускает тяжёлые локальные проходы потока
+//     и синтезирует кристально чёткий жёсткий субпиксельный сдвиг с попиксельной верификацией
+//     (0% «желе», 0% ореолов и в разы ниже нагрузка на GPU).
+//  3. Блочно-жёсткая 3-уровневая пирамида (L0 → L1 → L2) с 9-точечным антиалиасингом:
+//     запускается только при наличии независимых жёстких движущихся слоёв, пропагирует векторы
+//     внутрь плоских аниме-заливок из 3×3 окружения родителя (контур не отрывается от заливки),
+//     проходит 2-кратную медианную очистку, строгую Forward-Backward верификацию и эрозию Halo Guard.
+//  4. Полноразрешающий симметричный синтез Midpoint-Symmetric Zero-Jelly:
+//     - компенсирует координату потока в средней точке t (убирает двоение конечностей и срез ведущих краёв);
+//     - проверяет 5-точечный цвет YCbCr, совпадение градиентов Sobel и блокировку чернильных линий (Ink-Outline Lock);
+//     - защищает статичные субтитры и интерфейс от смазывания при панорамировании;
+//     - применяет узкий шлюз Zero-Half-Ghosting: либо идеально точный жёсткий перенос, либо чистый опорный кадр.
 import { prefs } from './store.js';
 import { has, MOBILE } from './platform.js';
 
@@ -43,7 +49,7 @@ void main() {
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }`;
 
-// 9-точечный антиалиасинговый tent-даунсэмплинг (подавляет муар и ступеньки на наклонных линиях)
+// 9-точечный антиалиасинговый tent-даунсэмплинг
 const FS_DOWN_AA = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -61,7 +67,7 @@ void main() {
   frag = vec4(c * (1.0 / 16.0), 1.0);
 }`;
 
-// Грубый уровень пирамиды (L2): структурно-градиентный поиск с якорем на глобальное панорамирование uGlobalFlow
+// Грубый уровень пирамиды (L2): структурно-градиентный блочный поиск с жёстким якорем на 0 / uGlobalFlow
 const FS_FLOW_COARSE = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -80,7 +86,128 @@ vec3 toYCbCr(vec3 c) {
 
 float cdist(vec3 a, vec3 b) {
   vec3 d = abs(toYCbCr(a) - toYCbCr(b));
-  return d.x + (d.y + d.z) * 0.85;
+  return d.x + (d.y + d.z) * 0.90;
+}
+
+float patchCost(vec2 uv, vec2 shift) {
+  vec2 p0 = clamp(uv, vec2(0.008), vec2(0.992));
+  vec2 p1 = clamp(uv + shift, vec2(0.008), vec2(0.992));
+  vec2 ox = vec2(uTexel.x * 1.25, 0.0);
+  vec2 oy = vec2(0.0, uTexel.y * 1.25);
+
+  vec3 aC = texture(uSrc, p0).rgb;
+  vec3 bC = texture(uDst, p1).rgb;
+  vec3 aL = texture(uSrc, p0 - ox).rgb;
+  vec3 aR = texture(uSrc, p0 + ox).rgb;
+  vec3 aU = texture(uSrc, p0 - oy).rgb;
+  vec3 aD = texture(uSrc, p0 + oy).rgb;
+  vec3 bL = texture(uDst, p1 - ox).rgb;
+  vec3 bR = texture(uDst, p1 + ox).rgb;
+  vec3 bU = texture(uDst, p1 - oy).rgb;
+  vec3 bD = texture(uDst, p1 + oy).rgb;
+
+  float s = cdist(aC, bC) * 2.2
+          + cdist(aL, bL) + cdist(aR, bR)
+          + cdist(aU, bU) + cdist(aD, bD);
+
+  vec2 d1 = ox + oy;
+  vec2 d2 = ox - oy;
+  vec3 a1 = texture(uSrc, p0 + d1).rgb; vec3 b1 = texture(uDst, p1 + d1).rgb;
+  vec3 a2 = texture(uSrc, p0 - d1).rgb; vec3 b2 = texture(uDst, p1 - d1).rgb;
+  vec3 a3 = texture(uSrc, p0 + d2).rgb; vec3 b3 = texture(uDst, p1 + d2).rgb;
+  vec3 a4 = texture(uSrc, p0 - d2).rgb; vec3 b4 = texture(uDst, p1 - d2).rgb;
+  s += (cdist(a1, b1) + cdist(a2, b2) + cdist(a3, b3) + cdist(a4, b4)) * 0.85;
+
+  vec2 ox2 = ox * 1.95;
+  vec2 oy2 = oy * 1.95;
+  s += (cdist(texture(uSrc, p0 - ox2).rgb, texture(uDst, p1 - ox2).rgb)
+      + cdist(texture(uSrc, p0 + ox2).rgb, texture(uDst, p1 + ox2).rgb)
+      + cdist(texture(uSrc, p0 - oy2).rgb, texture(uDst, p1 - oy2).rgb)
+      + cdist(texture(uSrc, p0 + oy2).rgb, texture(uDst, p1 + oy2).rgb)) * 0.60;
+
+  float gDiff = (length((aR - aL) - (bR - bL)) + length((aD - aU) - (bD - bU))) * 0.80;
+  float structDiff = (length((a1 - aC) - (b1 - bC)) + length((a2 - aC) - (b2 - bC))
+                    + length((a3 - aC) - (b3 - bC)) + length((a4 - aC) - (b4 - bC))) * 0.22;
+  return s / 12.0 + gDiff + structDiff;
+}
+
+void main() {
+  float zeroErr = patchCost(vUv, vec2(0.0));
+  vec2 glob = clamp(uGlobalFlow, vec2(-uMaxShift), vec2(uMaxShift));
+  float globErr = uGlobalConf > 0.20 ? patchCost(vUv, glob) : 99.0;
+
+  vec2 anchor = vec2(0.0);
+  float anchorErr = zeroErr;
+  if (uGlobalConf > 0.30 && globErr + 0.008 < zeroErr) {
+    anchor = glob;
+    anchorErr = globErr;
+  }
+
+  // Если статика или чистый сдвиг камеры уже идеально объясняют блок — фиксируем сразу
+  if (anchorErr < 0.011) {
+    float conf = clamp(1.0 - anchorErr * 8.0, 0.0, 1.0);
+    vec2 enc = clamp(anchor / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
+    frag = vec4(enc, conf, clamp(anchorErr * 4.0, 0.0, 1.0));
+    return;
+  }
+
+  vec2 best = anchor;
+  float bestErr = anchorErr;
+
+  for (int y = -4; y <= 4; y++) {
+    for (int x = -4; x <= 4; x++) {
+      if (x == 0 && y == 0) continue;
+      vec2 cand = clamp(anchor + vec2(float(x), float(y)) * uTexel, vec2(-uMaxShift), vec2(uMaxShift));
+      float e = patchCost(vUv, cand) + length(cand - anchor) * 0.45;
+      if (e < bestErr) { bestErr = e; best = cand; }
+    }
+  }
+
+  vec2 base = best;
+  vec2 halfStep = uTexel * 0.5;
+  for (int y = -1; y <= 1; y++) {
+    for (int x = -1; x <= 1; x++) {
+      if (x == 0 && y == 0) continue;
+      vec2 cand = clamp(base + vec2(float(x), float(y)) * halfStep, vec2(-uMaxShift), vec2(uMaxShift));
+      float e = patchCost(vUv, cand) + length(cand - anchor) * 0.36;
+      if (e < bestErr) { bestErr = e; best = cand; }
+    }
+  }
+
+  // Принимаем локальный сдвиг только если он существенно точнее жёсткого якоря
+  if (anchorErr < bestErr * 1.32 + 0.026) {
+    best = anchor;
+    bestErr = anchorErr;
+  }
+
+  // Нежёсткие деформации с высокой остаточной ошибкой получают нулевое доверие
+  float conf = bestErr > 0.072 ? 0.0 : clamp(1.0 - bestErr * 8.8, 0.0, 1.0);
+  vec2 enc = clamp(best / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
+  frag = vec4(enc, conf, clamp(bestErr * 4.0, 0.0, 1.0));
+}`;
+
+// Уточнение потока L1 → L0 с 3×3 пропагацией от родителя (решает отрыв контура от плоской заливки)
+const FS_FLOW_LEVEL = `#version 300 es
+precision highp float;
+in vec2 vUv;
+out vec4 frag;
+uniform sampler2D uSrc;
+uniform sampler2D uDst;
+uniform sampler2D uPrevFlow;
+uniform vec2 uTexel;
+uniform vec2 uPrevFlowTexel;
+uniform float uMaxShift;
+uniform vec2 uGlobalFlow;
+uniform float uGlobalConf;
+
+vec3 toYCbCr(vec3 c) {
+  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  return vec3(y, (c.b - y) * 0.56, (c.r - y) * 0.68);
+}
+
+float cdist(vec3 a, vec3 b) {
+  vec3 d = abs(toYCbCr(a) - toYCbCr(b));
+  return d.x + (d.y + d.z) * 0.90;
 }
 
 float patchCost(vec2 uv, vec2 shift) {
@@ -110,152 +237,19 @@ float patchCost(vec2 uv, vec2 shift) {
   vec3 a2 = texture(uSrc, p0 - d1).rgb; vec3 b2 = texture(uDst, p1 - d1).rgb;
   vec3 a3 = texture(uSrc, p0 + d2).rgb; vec3 b3 = texture(uDst, p1 + d2).rgb;
   vec3 a4 = texture(uSrc, p0 - d2).rgb; vec3 b4 = texture(uDst, p1 - d2).rgb;
-  s += (cdist(a1, b1) + cdist(a2, b2) + cdist(a3, b3) + cdist(a4, b4)) * 0.85;
-
-  vec2 ox2 = ox * 1.9;
-  vec2 oy2 = oy * 1.9;
-  s += (cdist(texture(uSrc, p0 - ox2).rgb, texture(uDst, p1 - ox2).rgb)
-      + cdist(texture(uSrc, p0 + ox2).rgb, texture(uDst, p1 + ox2).rgb)
-      + cdist(texture(uSrc, p0 - oy2).rgb, texture(uDst, p1 - oy2).rgb)
-      + cdist(texture(uSrc, p0 + oy2).rgb, texture(uDst, p1 + oy2).rgb)) * 0.55;
-
-  // Сравнение направленных производных и локальной структуры (устойчиво к мерцанию яркости)
-  float gDiff = (length((aR - aL) - (bR - bL)) + length((aD - aU) - (bD - bU))) * 0.72;
-  float structDiff = (length((a1 - aC) - (b1 - bC)) + length((a2 - aC) - (b2 - bC))
-                    + length((a3 - aC) - (b3 - bC)) + length((a4 - aC) - (b4 - bC))) * 0.18;
-  return s / 11.8 + gDiff + structDiff;
-}
-
-void main() {
-  float zeroErr = patchCost(vUv, vec2(0.0));
-  vec2 glob = clamp(uGlobalFlow, vec2(-uMaxShift), vec2(uMaxShift));
-  float globErr = uGlobalConf > 0.15 ? patchCost(vUv, glob) : 99.0;
-
-  // Проверяем, достаточно ли жёсткой модели (статика или чистый сдвиг камеры)
-  vec2 anchor = vec2(0.0);
-  float anchorErr = zeroErr;
-  if (uGlobalConf > 0.25 && globErr + 0.008 < zeroErr) {
-    anchor = glob;
-    anchorErr = globErr;
-  }
-
-  if (anchorErr < 0.014) {
-    float conf = clamp(1.0 - anchorErr * 7.0, 0.0, 1.0);
-    vec2 enc = clamp(anchor / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
-    frag = vec4(enc, conf, clamp(anchorErr * 4.0, 0.0, 1.0));
-    return;
-  }
-
-  // Текстурированность области: на плоской аниме-заливке не ищем случайный локальный вектор
-  vec2 ox = vec2(uTexel.x, 0.0);
-  vec2 oy = vec2(0.0, uTexel.y);
-  float localTex = length(texture(uSrc, vUv + ox).rgb - texture(uSrc, vUv - ox).rgb)
-                 + length(texture(uSrc, vUv + oy).rgb - texture(uSrc, vUv - oy).rgb);
-  if (localTex < 0.022) {
-    float conf = clamp(1.0 - anchorErr * 6.5, 0.0, 1.0);
-    vec2 enc = clamp(anchor / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
-    frag = vec4(enc, conf, clamp(anchorErr * 4.0, 0.0, 1.0));
-    return;
-  }
-
-  vec2 best = anchor;
-  float bestErr = anchorErr;
-
-  for (int y = -4; y <= 4; y++) {
-    for (int x = -4; x <= 4; x++) {
-      if (x == 0 && y == 0) continue;
-      vec2 cand = clamp(anchor + vec2(float(x), float(y)) * uTexel, vec2(-uMaxShift), vec2(uMaxShift));
-      float e = patchCost(vUv, cand) + length(cand - anchor) * 0.36;
-      if (e < bestErr) { bestErr = e; best = cand; }
-    }
-  }
-
-  vec2 base = best;
-  vec2 halfStep = uTexel * 0.5;
-  for (int y = -1; y <= 1; y++) {
-    for (int x = -1; x <= 1; x++) {
-      if (x == 0 && y == 0) continue;
-      vec2 cand = clamp(base + vec2(float(x), float(y)) * halfStep, vec2(-uMaxShift), vec2(uMaxShift));
-      float e = patchCost(vUv, cand) + length(cand - anchor) * 0.28;
-      if (e < bestErr) { bestErr = e; best = cand; }
-    }
-  }
-
-  // Строгий порог отклонения от жёсткой модели: локальный вектор принимается только при явном выигрыше
-  if (anchorErr < bestErr * 1.24 + 0.024) {
-    best = anchor;
-    bestErr = anchorErr;
-  }
-
-  float conf = clamp(1.0 - bestErr * 7.2, 0.0, 1.0);
-  vec2 enc = clamp(best / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
-  frag = vec4(enc, conf, clamp(bestErr * 4.0, 0.0, 1.0));
-}`;
-
-// Уточнение потока на уровнях L1 и L0 с жёсткой проверкой якоря и защитой от проблемы апертуры
-const FS_FLOW_LEVEL = `#version 300 es
-precision highp float;
-in vec2 vUv;
-out vec4 frag;
-uniform sampler2D uSrc;
-uniform sampler2D uDst;
-uniform sampler2D uPrevFlow;
-uniform vec2 uTexel;
-uniform vec2 uPrevFlowTexel;
-uniform float uMaxShift;
-uniform vec2 uGlobalFlow;
-uniform float uGlobalConf;
-
-vec3 toYCbCr(vec3 c) {
-  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
-  return vec3(y, (c.b - y) * 0.56, (c.r - y) * 0.68);
-}
-
-float cdist(vec3 a, vec3 b) {
-  vec3 d = abs(toYCbCr(a) - toYCbCr(b));
-  return d.x + (d.y + d.z) * 0.85;
-}
-
-float patchCost(vec2 uv, vec2 shift) {
-  vec2 p0 = clamp(uv, vec2(0.005), vec2(0.995));
-  vec2 p1 = clamp(uv + shift, vec2(0.005), vec2(0.995));
-  vec2 ox = vec2(uTexel.x * 1.25, 0.0);
-  vec2 oy = vec2(0.0, uTexel.y * 1.25);
-
-  vec3 aC = texture(uSrc, p0).rgb;
-  vec3 bC = texture(uDst, p1).rgb;
-  vec3 aL = texture(uSrc, p0 - ox).rgb;
-  vec3 aR = texture(uSrc, p0 + ox).rgb;
-  vec3 aU = texture(uSrc, p0 - oy).rgb;
-  vec3 aD = texture(uSrc, p0 + oy).rgb;
-  vec3 bL = texture(uDst, p1 - ox).rgb;
-  vec3 bR = texture(uDst, p1 + ox).rgb;
-  vec3 bU = texture(uDst, p1 - oy).rgb;
-  vec3 bD = texture(uDst, p1 + oy).rgb;
-
-  float s = cdist(aC, bC) * 2.2
-          + cdist(aL, bL) + cdist(aR, bR)
-          + cdist(aU, bU) + cdist(aD, bD);
-
-  vec2 d1 = ox + oy;
-  vec2 d2 = ox - oy;
-  vec3 a1 = texture(uSrc, p0 + d1).rgb; vec3 b1 = texture(uDst, p1 + d1).rgb;
-  vec3 a2 = texture(uSrc, p0 - d1).rgb; vec3 b2 = texture(uDst, p1 - d1).rgb;
-  vec3 a3 = texture(uSrc, p0 + d2).rgb; vec3 b3 = texture(uDst, p1 + d2).rgb;
-  vec3 a4 = texture(uSrc, p0 - d2).rgb; vec3 b4 = texture(uDst, p1 - d2).rgb;
   s += (cdist(a1, b1) + cdist(a2, b2) + cdist(a3, b3) + cdist(a4, b4)) * 0.82;
 
-  vec2 ox2 = ox * 1.85;
-  vec2 oy2 = oy * 1.85;
+  vec2 ox2 = ox * 1.90;
+  vec2 oy2 = oy * 1.90;
   s += (cdist(texture(uSrc, p0 - ox2).rgb, texture(uDst, p1 - ox2).rgb)
       + cdist(texture(uSrc, p0 + ox2).rgb, texture(uDst, p1 + ox2).rgb)
       + cdist(texture(uSrc, p0 - oy2).rgb, texture(uDst, p1 - oy2).rgb)
-      + cdist(texture(uSrc, p0 + oy2).rgb, texture(uDst, p1 + oy2).rgb)) * 0.48;
+      + cdist(texture(uSrc, p0 + oy2).rgb, texture(uDst, p1 + oy2).rgb)) * 0.52;
 
-  float gDiff = (length((aR - aL) - (bR - bL)) + length((aD - aU) - (bD - bU))) * 0.72;
+  float gDiff = (length((aR - aL) - (bR - bL)) + length((aD - aU) - (bD - bU))) * 0.80;
   float structDiff = (length((a1 - aC) - (b1 - bC)) + length((a2 - aC) - (b2 - bC))
-                    + length((a3 - aC) - (b3 - bC)) + length((a4 - aC) - (b4 - bC))) * 0.16;
-  return s / 11.4 + gDiff + structDiff;
+                    + length((a3 - aC) - (b3 - bC)) + length((a4 - aC) - (b4 - bC))) * 0.20;
+  return s / 11.6 + gDiff + structDiff;
 }
 
 vec2 dec(vec2 rg) { return (rg - 0.5) * 2.0 * uMaxShift; }
@@ -263,17 +257,17 @@ vec2 dec(vec2 rg) { return (rg - 0.5) * 2.0 * uMaxShift; }
 void main() {
   float zeroErr = patchCost(vUv, vec2(0.0));
   vec2 glob = clamp(uGlobalFlow, vec2(-uMaxShift), vec2(uMaxShift));
-  float globErr = uGlobalConf > 0.20 ? patchCost(vUv, glob) : 99.0;
+  float globErr = uGlobalConf > 0.25 ? patchCost(vUv, glob) : 99.0;
 
   vec2 rigid = vec2(0.0);
   float rigidErr = zeroErr;
-  if (uGlobalConf > 0.25 && globErr + 0.006 < zeroErr) {
+  if (uGlobalConf > 0.30 && globErr + 0.006 < zeroErr) {
     rigid = glob;
     rigidErr = globErr;
   }
 
-  if (rigidErr < 0.012) {
-    float conf = clamp(1.0 - rigidErr * 7.5, 0.0, 1.0);
+  if (rigidErr < 0.010) {
+    float conf = clamp(1.0 - rigidErr * 8.5, 0.0, 1.0);
     vec2 enc = clamp(rigid / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
     frag = vec4(enc, conf, clamp(rigidErr * 4.0, 0.0, 1.0));
     return;
@@ -281,68 +275,69 @@ void main() {
 
   vec2 predCenter = dec(texture(uPrevFlow, clamp(vUv, vec2(0.004), vec2(0.996))).rg);
 
-  // Кандидаты: жёсткая модель (0 / global) + центр и 4 соседа с грубого уровня
+  // Кандидаты: жёсткая модель + все 9 соседей грубого уровня (когерентный перенос на плоские заливки)
   vec2 best = rigid;
   float bestErr = rigidErr;
   vec2 bestAnchor = rigid;
 
-  vec2 offs[5] = vec2[5](
-    vec2(0.0),
-    vec2(uPrevFlowTexel.x, 0.0),
-    vec2(-uPrevFlowTexel.x, 0.0),
-    vec2(0.0, uPrevFlowTexel.y),
-    vec2(0.0, -uPrevFlowTexel.y)
-  );
-  for (int i = 0; i < 5; i++) {
-    vec2 puv = clamp(vUv + offs[i], vec2(0.004), vec2(0.996));
-    vec2 pred = dec(texture(uPrevFlow, puv).rg);
-    float e = patchCost(vUv, pred) + length(pred - rigid) * 0.18;
-    if (e < bestErr) { bestErr = e; best = pred; bestAnchor = pred; }
-  }
-
-  // Локальное уточнение 3×3 с привязкой к выбранному якорю
-  vec2 base1 = best;
   for (int y = -1; y <= 1; y++) {
     for (int x = -1; x <= 1; x++) {
-      if (x == 0 && y == 0) continue;
-      vec2 cand = clamp(base1 + vec2(float(x), float(y)) * uTexel, vec2(-uMaxShift), vec2(uMaxShift));
-      float e = patchCost(vUv, cand) + length(cand - rigid) * 0.16 + length(cand - bestAnchor) * 0.48;
-      if (e < bestErr) { bestErr = e; best = cand; }
+      vec2 puv = clamp(vUv + vec2(float(x), float(y)) * uPrevFlowTexel, vec2(0.004), vec2(0.996));
+      vec4 pf = texture(uPrevFlow, puv);
+      if (pf.b < 0.15) continue;
+      vec2 pred = dec(pf.rg);
+      float e = patchCost(vUv, pred) + length(pred - rigid) * 0.22;
+      if (e < bestErr) { bestErr = e; best = pred; bestAnchor = pred; }
     }
   }
 
-  // Параболическое субпиксельное уточнение
-  float eC = patchCost(vUv, best);
-  float eL = patchCost(vUv, clamp(best - vec2(uTexel.x * 0.5, 0.0), vec2(-uMaxShift), vec2(uMaxShift)));
-  float eR = patchCost(vUv, clamp(best + vec2(uTexel.x * 0.5, 0.0), vec2(-uMaxShift), vec2(uMaxShift)));
-  float eU = patchCost(vUv, clamp(best - vec2(0.0, uTexel.y * 0.5), vec2(-uMaxShift), vec2(uMaxShift)));
-  float eD = patchCost(vUv, clamp(best + vec2(0.0, uTexel.y * 0.5), vec2(-uMaxShift), vec2(uMaxShift)));
+  // Текстурированность: на плоских заливках не ищем произвольный шум, оставляем лучший родительский блок
+  float gX = length(texture(uSrc, vUv + vec2(uTexel.x, 0.0)).rgb - texture(uSrc, vUv - vec2(uTexel.x, 0.0)).rgb);
+  float gY = length(texture(uSrc, vUv + vec2(0.0, uTexel.y)).rgb - texture(uSrc, vUv - vec2(0.0, uTexel.y)).rgb);
+  float localTex = gX + gY;
 
-  float denomX = (eL + eR - 2.0 * eC);
-  float denomY = (eU + eD - 2.0 * eC);
-  vec2 sub = vec2(0.0);
-  if (denomX > 0.003) sub.x = clamp(0.5 * (eL - eR) / denomX, -0.45, 0.45) * uTexel.x * 0.5;
-  if (denomY > 0.003) sub.y = clamp(0.5 * (eU - eD) / denomY, -0.45, 0.45) * uTexel.y * 0.5;
-  vec2 subCand = clamp(best + sub, vec2(-uMaxShift), vec2(uMaxShift));
-  float subErr = patchCost(vUv, subCand);
-  if (subErr < eC - 0.0012) { best = subCand; bestErr = subErr; }
+  if (localTex >= 0.025) {
+    vec2 base1 = best;
+    for (int y = -1; y <= 1; y++) {
+      for (int x = -1; x <= 1; x++) {
+        if (x == 0 && y == 0) continue;
+        vec2 cand = clamp(base1 + vec2(float(x), float(y)) * uTexel, vec2(-uMaxShift), vec2(uMaxShift));
+        float e = patchCost(vUv, cand) + length(cand - rigid) * 0.20 + length(cand - bestAnchor) * 0.56;
+        if (e < bestErr) { bestErr = e; best = cand; }
+      }
+    }
 
-  // Не отклоняемся от жёсткой модели, если выигрыш незначительный
-  if (rigidErr < bestErr * 1.20 + 0.020) {
+    // Параболическое субпиксельное уточнение
+    float eC = patchCost(vUv, best);
+    float eL = patchCost(vUv, clamp(best - vec2(uTexel.x * 0.5, 0.0), vec2(-uMaxShift), vec2(uMaxShift)));
+    float eR = patchCost(vUv, clamp(best + vec2(uTexel.x * 0.5, 0.0), vec2(-uMaxShift), vec2(uMaxShift)));
+    float eU = patchCost(vUv, clamp(best - vec2(0.0, uTexel.y * 0.5), vec2(-uMaxShift), vec2(uMaxShift)));
+    float eD = patchCost(vUv, clamp(best + vec2(0.0, uTexel.y * 0.5), vec2(-uMaxShift), vec2(uMaxShift)));
+
+    float denomX = (eL + eR - 2.0 * eC);
+    float denomY = (eU + eD - 2.0 * eC);
+    vec2 sub = vec2(0.0);
+    if (denomX > 0.0035) sub.x = clamp(0.5 * (eL - eR) / denomX, -0.42, 0.42) * uTexel.x * 0.5;
+    if (denomY > 0.0035) sub.y = clamp(0.5 * (eU - eD) / denomY, -0.42, 0.42) * uTexel.y * 0.5;
+    vec2 subCand = clamp(best + sub, vec2(-uMaxShift), vec2(uMaxShift));
+    float subErr = patchCost(vUv, subCand);
+    if (subErr < eC - 0.0015) { best = subCand; bestErr = subErr; }
+  }
+
+  // Строгий порог отклонения от жёсткой модели
+  if (rigidErr < bestErr * 1.28 + 0.022) {
     best = rigid;
     bestErr = rigidErr;
   }
 
   // Штраф за 1D-апертуру (скольжение вдоль прямых/диагональных линий без углов)
-  float gX = length(texture(uSrc, vUv + vec2(uTexel.x, 0.0)).rgb - texture(uSrc, vUv - vec2(uTexel.x, 0.0)).rgb);
-  float gY = length(texture(uSrc, vUv + vec2(0.0, uTexel.y)).rgb - texture(uSrc, vUv - vec2(0.0, uTexel.y)).rgb);
   float gMax = max(gX, gY);
   float gMin = min(gX, gY);
-  float is1DLine = smoothstep(0.055, 0.22, gMax) * (1.0 - smoothstep(0.018, 0.09, gMin));
+  float is1DLine = smoothstep(0.05, 0.20, gMax) * (1.0 - smoothstep(0.02, 0.09, gMin));
   float driftFromParent = length(best - predCenter);
-  float aperturePenalty = is1DLine * smoothstep(uTexel.x * 0.35, uTexel.x * 1.5, driftFromParent) * 0.55;
+  float aperturePenalty = is1DLine * smoothstep(uTexel.x * 0.25, uTexel.x * 1.2, driftFromParent) * 0.65;
 
-  float conf = clamp((1.0 - bestErr * 7.2) * (1.0 - aperturePenalty), 0.0, 1.0);
+  float conf = bestErr > 0.068 ? 0.0 : clamp((1.0 - bestErr * 8.6) * (1.0 - aperturePenalty), 0.0, 1.0);
   vec2 enc = clamp(best / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
   frag = vec4(enc, conf, clamp(bestErr * 4.0, 0.0, 1.0));
 }`;
@@ -385,7 +380,7 @@ void main() {
   frag = vec4(med9(xs), med9(ys), med9(cs), med9(es));
 }`;
 
-// Билатеральная очистка + строгая Forward-Backward согласованность + Shear Guard
+// Жёсткая Forward-Backward верификация + Shear/Divergence Guard (обнуляет деформации и «желе»)
 const FS_FINAL_FLOW = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -424,9 +419,9 @@ void main() {
 
       vec3 ncC = texture(uCurr, nuv).rgb;
       vec3 ncP = texture(uPrev, nuv).rgb;
-      float colSim = exp(-(length(ncC - cCurr) + length(ncP - cPrev)) * 12.0);
-      float spatial = (x == 0 && y == 0) ? 3.8 : (x == 0 || y == 0) ? 1.15 : 0.5;
-      float w = spatial * colSim * (0.08 + sf.b * sf.b);
+      float colSim = exp(-(length(ncC - cCurr) + length(ncP - cPrev)) * 13.0);
+      float spatial = (x == 0 && y == 0) ? 4.0 : (x == 0 || y == 0) ? 1.1 : 0.45;
+      float w = spatial * colSim * (0.04 + sf.b * sf.b);
       accV += nv * w;
       accConf += sf.b * w;
       wsum += w;
@@ -436,41 +431,43 @@ void main() {
   vec2 vf = accV / max(wsum, 0.0001);
   float baseConf = accConf / max(wsum, 0.0001);
 
-  // Shear Guard: резкий перепад векторов в 3×3
+  // Строгий Shear Guard: любой разрыв/растяжение в 3×3 мгновенно обнуляет доверие
   float shear = length(vMax - vMin);
-  float shearLimit = max(uTexel.x * 1.65, length(vf) * 0.28 + 0.0018);
-  float shearTrust = 1.0 - smoothstep(shearLimit * 0.35, shearLimit * 1.1, shear);
+  float shearLimit = max(uTexel.x * 1.10, length(vf) * 0.16 + 0.0014);
+  float shearTrust = 1.0 - smoothstep(shearLimit * 0.25, shearLimit, shear);
 
   // Строгая Forward-Backward согласованность
   vec4 sb = texture(uFlowBwd, clamp(vUv + vf, vec2(0.002), vec2(0.998)));
   vec2 vb = dec(sb.rg);
   float fbMismatch = length(vf + vb);
-  float fbLimit = max(uTexel.x * 1.25, length(vf) * 0.18 + 0.0016);
-  float fbTrust = 1.0 - smoothstep(fbLimit * 0.30, fbLimit * 1.0, fbMismatch);
+  float fbLimit = max(uTexel.x * 0.90, length(vf) * 0.13 + 0.0012);
+  float fbTrust = 1.0 - smoothstep(fbLimit * 0.22, fbLimit, fbMismatch);
 
-  vec2 vSym = mix(vf, (vf - vb) * 0.5, fbTrust * 0.55);
+  vec2 vSym = mix(vf, (vf - vb) * 0.5, fbTrust * 0.60);
 
   float fwdErr = texture(uFlowFwd, vUv).a;
   float bwdErr = sb.a;
+  float errTrust = 1.0 - smoothstep(0.14, 0.24, max(fwdErr, bwdErr));
   float occBias = clamp(0.5 + (bwdErr - fwdErr) * 2.0, 0.0, 1.0);
 
   // Защита статичных субтитров и UI
   vec3 cR = texture(uCurr, vUv + vec2(uTexel.x, 0.0)).rgb;
   vec3 cD = texture(uCurr, vUv + vec2(0.0, uTexel.y)).rgb;
   float edge = length(cCurr - cR) + length(cCurr - cD);
-  if (edge > 0.24 && staticDiff < 0.055) {
+  if (edge > 0.22 && staticDiff < 0.055) {
     vSym = vec2(0.0);
     baseConf = 1.0;
     fbTrust = 1.0;
     shearTrust = 1.0;
+    errTrust = 1.0;
   }
 
-  float finalConf = clamp(baseConf * fbTrust * mix(0.10, 1.0, shearTrust), 0.0, 1.0);
+  float finalConf = clamp(baseConf * fbTrust * shearTrust * errTrust, 0.0, 1.0);
   vec2 enc = clamp(vSym / uMaxShift * 0.5 + 0.5, 0.0, 1.0);
   frag = vec4(enc, finalConf, occBias);
 }`;
 
-// Halo Guard v5: расширенная морфологическая эрозия доверия 3×3 + строгий детектор разрывов потока
+// Halo Guard v6: жёсткая морфологическая эрозия 3×3 + отсечение разнонаправленных и сдвиговых границ
 const FS_FLOW_GUARD = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -500,27 +497,29 @@ void main() {
       minConf = min(minConf, sn.b);
 
       float vnLen = length(vn);
-      if (vcLen > uTexel.x * 0.55 && vnLen > uTexel.x * 0.55 && dot(vc, vn) < 0.0) {
+      if (vcLen > uTexel.x * 0.45 && vnLen > uTexel.x * 0.45 && dot(vc, vn) < 0.0) {
         badNeighbors += 1.0;
       }
     }
   }
 
-  float jumpCap = max(uTexel.x * 1.45, vcLen * 0.26 + 0.0018);
-  float jumpTrust = 1.0 - smoothstep(jumpCap * 0.35, jumpCap * 1.10, maxJump);
-  float revTrust = 1.0 - clamp(badNeighbors * 0.55, 0.0, 1.0);
+  float jumpCap = max(uTexel.x * 1.05, vcLen * 0.18 + 0.0014);
+  float jumpTrust = 1.0 - smoothstep(jumpCap * 0.25, jumpCap, maxJump);
+  float revTrust = 1.0 - clamp(badNeighbors * 0.65, 0.0, 1.0);
 
-  // Сильная эрозия доверия вокруг границ силуэтов — полностью убирает ореолы
-  float erodedConf = mix(minConf, c.b, 0.22);
-  float guardedConf = clamp(min(c.b, erodedConf) * mix(0.08, 1.0, jumpTrust) * revTrust, 0.0, 1.0);
+  // Сильная морфологическая эрозия по границе жёсткого объекта полностью исключает ореолы
+  float erodedConf = mix(minConf, c.b, 0.12);
+  float guardedConf = clamp(min(c.b, erodedConf) * jumpTrust * revTrust, 0.0, 1.0);
 
   frag = vec4(c.rg, guardedConf, c.a);
 }`;
 
-// Полноразрешающий безартефактный синтез кадра v5:
-// - Edge-Aware Vector Snapping: берём вектор ближайшего по цвету узла 2×2 без билинейного размазывания векторов;
-// - Ink-Outline Lock: тёмный чернильный контур аниме обязан совпасть с тёмным контуром в обоих кадрах;
-// - Жёсткий Zero-Half-Ghosting шлюз: исключает полупрозрачное двоение на всех режимах чёткости.
+// Полноразрешающий безартефактный синтез кадра v6 (Rigid-First Midpoint-Symmetric Zero-Jelly):
+//  - uRigidMode == 2 (статика / разговор): мгновенный чистый опорный кадр без «желе» на губах и глазах;
+//  - uRigidMode == 1 (чистое панорамирование камеры): идеальный жёсткий субпиксельный сдвиг без локального шума;
+//  - uRigidMode == 0 (гибрид): симметричная выборка потока в средней точке t (решает двоение конечностей),
+//    строгая проверка 5-точечного цвета, градиентов Sobel и чернильных линий (Ink-Outline Lock)
+//    + узкий бинарный шлюз Zero-Half-Ghosting без полупрозрачных ореолов.
 const FS_INTERP = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -528,7 +527,6 @@ out vec4 frag;
 uniform sampler2D uPrev;
 uniform sampler2D uCurr;
 uniform sampler2D uFlow;
-uniform sampler2D uPyrCurr;
 uniform sampler2D uOrig;
 uniform vec2 uOutTexel;
 uniform vec2 uFlowTexel;
@@ -540,6 +538,7 @@ uniform float uSplit;
 uniform float uUseOrigSplit;
 uniform float uSceneCut;
 uniform int uSmoothMode; // 0 = balanced, 1 = smooth, 2 = sharp
+uniform int uRigidMode;  // 0 = hybrid rigid-blocks, 1 = pure rigid global pan, 2 = pure static lock
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
@@ -548,16 +547,82 @@ vec2 dec(vec2 rg) { return (rg - 0.5) * 2.0 * uMaxShift; }
 float colorDelta(vec3 a, vec3 b) {
   float ya = luma(a); float yb = luma(b);
   vec3 d = abs(a - b);
-  return abs(ya - yb) * 0.62 + (d.r + d.g + d.b) * 0.26;
+  return abs(ya - yb) * 0.65 + (d.r + d.g + d.b) * 0.25;
 }
 
-// Детектор чернильного аниме-контура (тёмный штрих рядом со светлой заливкой)
 float inkScore(vec3 c, vec3 cL, vec3 cR, vec3 cU, vec3 cD) {
   float yc = luma(c);
   float yMax = max(max(luma(cL), luma(cR)), max(luma(cU), luma(cD)));
   float drop = max(0.0, yMax - yc);
-  float dark = 1.0 - smoothstep(0.14, 0.42, yc);
-  return clamp(drop * 2.4 * (0.35 + 0.65 * dark), 0.0, 1.0);
+  float dark = 1.0 - smoothstep(0.14, 0.44, yc);
+  return clamp(drop * 2.6 * (0.35 + 0.65 * dark), 0.0, 1.0);
+}
+
+// Полная 5-точечная проверка качества жёсткого сдвига v в точке vUv на моменте времени uAlpha
+void verifyRigidShift(
+  vec2 v,
+  float localDelta,
+  vec2 ox,
+  vec2 oy,
+  out vec3 warped,
+  out float matchTrust,
+  out float warpEdge
+) {
+  vec2 uv0 = vUv - v * uAlpha;
+  vec2 uv1 = vUv + v * (1.0 - uAlpha);
+
+  // Защита краёв экрана: выходящий за рамку пиксель не растягиваем
+  float inBounds = step(0.002, uv0.x) * step(uv0.x, 0.998)
+                 * step(0.002, uv0.y) * step(uv0.y, 0.998)
+                 * step(0.002, uv1.x) * step(uv1.x, 0.998)
+                 * step(0.002, uv1.y) * step(uv1.y, 0.998);
+
+  vec2 cUv0 = clamp(uv0, vec2(0.001), vec2(0.999));
+  vec2 cUv1 = clamp(uv1, vec2(0.001), vec2(0.999));
+  vec3 c0 = texture(uPrev, cUv0).rgb;
+  vec3 c1 = texture(uCurr, cUv1).rgb;
+
+  vec2 sx = ox * 1.35;
+  vec2 sy = oy * 1.35;
+  vec3 c0L = texture(uPrev, cUv0 - sx).rgb; vec3 c0R = texture(uPrev, cUv0 + sx).rgb;
+  vec3 c0U = texture(uPrev, cUv0 - sy).rgb; vec3 c0D = texture(uPrev, cUv0 + sy).rgb;
+  vec3 c1L = texture(uCurr, cUv1 - sx).rgb; vec3 c1R = texture(uCurr, cUv1 + sx).rgb;
+  vec3 c1U = texture(uCurr, cUv1 - sy).rgb; vec3 c1D = texture(uCurr, cUv1 + sy).rgb;
+
+  float centerDiff = colorDelta(c0, c1);
+  float ringDiff = (colorDelta(c0L, c1L) + colorDelta(c0R, c1R)
+                  + colorDelta(c0U, c1U) + colorDelta(c0D, c1D)) * 0.25;
+  float photoDiff = max(centerDiff, centerDiff * 0.55 + ringDiff * 0.55);
+
+  float photoThresh = uSmoothMode == 1 ? 0.043 : uSmoothMode == 2 ? 0.022 : 0.031;
+  float photoTrust = 1.0 - smoothstep(photoThresh * 0.25, photoThresh, photoDiff);
+
+  float g0x = luma(c0R) - luma(c0L);
+  float g0y = luma(c0D) - luma(c0U);
+  float g1x = luma(c1R) - luma(c1L);
+  float g1y = luma(c1D) - luma(c1U);
+  float gradMismatch = abs(g0x - g1x) + abs(g0y - g1y);
+  float gradThresh = uSmoothMode == 1 ? 0.074 : uSmoothMode == 2 ? 0.038 : 0.054;
+  float gradTrust = 1.0 - smoothstep(gradThresh * 0.24, gradThresh, gradMismatch);
+
+  // Ink-Outline Lock: тёмный контур обязан совпасть с тёмным контуром в обоих кадрах
+  float ink0 = inkScore(c0, c0L, c0R, c0U, c0D);
+  float ink1 = inkScore(c1, c1L, c1R, c1U, c1D);
+  float inkMismatch = abs(ink0 - ink1);
+  float inkCut = uSmoothMode == 1 ? 0.21 : uSmoothMode == 2 ? 0.12 : 0.16;
+  float inkTrust = 1.0 - smoothstep(inkCut * 0.40, inkCut, inkMismatch);
+
+  // Сдвиг обязан быть заметно точнее, чем неподвижная пара пикселей
+  float improve = 1.0 - smoothstep(localDelta * 0.45, localDelta * 0.80 + 0.007, photoDiff);
+
+  warpEdge = max(abs(g0x) + abs(g0y), abs(g1x) + abs(g1y));
+
+  // На тонких чернильных линиях подтягиваем вес к ближайшему кадру, чтобы линии оставались бритвенно чёткими
+  float inkStrength = max(ink0, ink1);
+  float sharpAlpha = mix(uAlpha, smoothstep(0.14, 0.86, uAlpha), clamp(inkStrength * 0.75 + (uSmoothMode == 2 ? 0.35 : 0.0), 0.0, 1.0));
+  warped = mix(c0, c1, sharpAlpha);
+
+  matchTrust = inBounds * photoTrust * gradTrust * inkTrust * mix(0.05, 1.0, improve);
 }
 
 void main() {
@@ -578,7 +643,15 @@ void main() {
     return;
   }
 
-  // Статичные области и титры остаются нетронутыми
+  vec3 fallback = uAlpha < 0.5 ? rawPrev : rawCurr;
+
+  // Режим 2: статичный кадр с микро-анимацией (губы/моргание) — 100% чистый кадр без «желе»
+  if (uRigidMode == 2) {
+    frag = vec4(fallback, 1.0);
+    return;
+  }
+
+  // Статичные области, титры и логотипы всегда остаются идеально неподвижными
   float localDelta = colorDelta(rawPrev, rawCurr);
   if (localDelta < 0.014) {
     frag = vec4(rawCurr, 1.0);
@@ -595,140 +668,111 @@ void main() {
   float gCurr = abs(luma(rcR) - luma(rcL)) + abs(luma(rcD) - luma(rcU));
   float gPrev = abs(luma(rpR) - luma(rpL)) + abs(luma(rpD) - luma(rpU));
   float sharpEdge = max(gCurr, gPrev);
-  if (sharpEdge > 0.24 && localDelta < 0.055) {
+  if (sharpEdge > 0.22 && localDelta < 0.050) {
     frag = vec4(rawCurr, 1.0);
     return;
   }
 
-  // 1. Edge-Aware Vector Snapping: берём точные центры 4 узлов сетки потока и выбираем ближайший по цвету
-  vec2 flowCoord = vUv / uFlowTexel - 0.5;
-  vec2 baseCell = floor(flowCoord);
-  vec2 uv00 = clamp((baseCell + vec2(0.5, 0.5)) * uFlowTexel, vec2(0.002), vec2(0.998));
-  vec2 uv10 = clamp((baseCell + vec2(1.5, 0.5)) * uFlowTexel, vec2(0.002), vec2(0.998));
-  vec2 uv01 = clamp((baseCell + vec2(0.5, 1.5)) * uFlowTexel, vec2(0.002), vec2(0.998));
-  vec2 uv11 = clamp((baseCell + vec2(1.5, 1.5)) * uFlowTexel, vec2(0.002), vec2(0.998));
-
-  vec4 f00 = texture(uFlow, uv00);
-  vec4 f10 = texture(uFlow, uv10);
-  vec4 f01 = texture(uFlow, uv01);
-  vec4 f11 = texture(uFlow, uv11);
-
-  float d00 = colorDelta(rawCurr, texture(uPyrCurr, uv00).rgb);
-  float d10 = colorDelta(rawCurr, texture(uPyrCurr, uv10).rgb);
-  float d01 = colorDelta(rawCurr, texture(uPyrCurr, uv01).rgb);
-  float d11 = colorDelta(rawCurr, texture(uPyrCurr, uv11).rgb);
-
-  vec4 fl = f00;
-  float dBest = d00;
-  if (d10 < dBest) { dBest = d10; fl = f10; }
-  if (d01 < dBest) { dBest = d01; fl = f01; }
-  if (d11 < dBest) { fl = f11; }
-
-  vec2 v00 = dec(f00.rg);
-  vec2 v10 = dec(f10.rg);
-  vec2 v01 = dec(f01.rg);
-  vec2 v11 = dec(f11.rg);
-  vec2 v = dec(fl.rg);
-
-  float minCellConf = min(min(f00.b, f10.b), min(f01.b, f11.b));
-  float conf = min(fl.b, mix(minCellConf, fl.b, 0.25));
-  float occBias = fl.a;
-
-  // Если глобальное панорамирование уверенное и даёт лучший матч — используем его без шума
-  float vMag = length(v);
-  if (uGlobalConf > 0.65 && length(uGlobalFlow) > 0.0005) {
+  // Режим 1: Чистое жёсткое панорамирование камеры (Pure Rigid Global Pan Fast-Path)
+  if (uRigidMode == 1) {
     vec2 gv = clamp(uGlobalFlow, vec2(-uMaxShift), vec2(uMaxShift));
-    vec3 gc0 = texture(uPrev, clamp(vUv - gv * uAlpha, vec2(0.001), vec2(0.999))).rgb;
-    vec3 gc1 = texture(uCurr, clamp(vUv + gv * (1.0 - uAlpha), vec2(0.001), vec2(0.999))).rgb;
-    float gDiff = colorDelta(gc0, gc1);
-    vec3 lc0 = texture(uPrev, clamp(vUv - v * uAlpha, vec2(0.001), vec2(0.999))).rgb;
-    vec3 lc1 = texture(uCurr, clamp(vUv + v * (1.0 - uAlpha), vec2(0.001), vec2(0.999))).rgb;
-    float lDiff = colorDelta(lc0, lc1);
-    if (gDiff <= lDiff + 0.012 && gDiff < 0.042) {
-      v = gv;
-      vMag = length(v);
-      conf = max(conf, uGlobalConf);
-    }
-  }
-
-  if (vMag < 0.00045) {
-    // Без заметного движения: жёсткий опорный кадр (мягкий переход только на плавных заливках без контуров)
-    vec3 clean = (uSmoothMode == 1 && localDelta < 0.045 && sharpEdge < 0.10)
-      ? mix(rawPrev, rawCurr, uAlpha)
-      : (uAlpha < 0.5 ? rawPrev : rawCurr);
-    frag = vec4(clean, 1.0);
+    vec3 gWarp;
+    float gTrust;
+    float gEdge;
+    verifyRigidShift(gv, localDelta, ox, oy, gWarp, gTrust, gEdge);
+    float trust = gTrust * clamp(uGlobalConf * 1.15, 0.0, 1.0);
+    float cut = uSmoothMode == 2 ? 0.76 : uSmoothMode == 1 ? 0.62 : 0.70;
+    float w = smoothstep(cut - 0.03, cut + 0.03, trust);
+    frag = vec4(clamp(mix(fallback, gWarp, w), 0.0, 1.0), 1.0);
     return;
   }
 
-  // Проверка разброса векторов в ячейке 2×2 (не смешиваем объекты с разной скоростью)
-  vec2 vCellMin = min(min(v00, v10), min(v01, v11));
-  vec2 vCellMax = max(max(v00, v10), max(v01, v11));
-  float cellSpread = length(vCellMax - vCellMin);
-  float isGlobalMatch = uGlobalConf > 0.65 && length(v - uGlobalFlow) < uFlowTexel.x * 0.75 ? 1.0 : 0.0;
-  float spreadCap = max(uFlowTexel.x * 1.15, vMag * 0.24 + 0.0016);
-  float cellOk = max(isGlobalMatch, 1.0 - smoothstep(spreadCap * 0.32, spreadCap * 1.0, cellSpread));
+  // Режим 0: Гибрид (глобальный сдвиг камеры + проверенные жёсткие макро-блоки)
+  // 1. Midpoint-Symmetric Lookup: компенсируем координату потока в момент t, чтобы убрать двоение краёв
+  vec4 fHere = texture(uFlow, vUv);
+  vec2 vHere = dec(fHere.rg);
+  vec2 pullUv = clamp(vUv - vHere * uAlpha, vec2(0.002), vec2(0.998));
+  vec4 fMid = texture(uFlow, pullUv);
+  vec2 vMid = dec(fMid.rg);
 
-  // Двунаправленный симметричный warp
-  vec2 uv0 = clamp(vUv - v * uAlpha, vec2(0.001), vec2(0.999));
-  vec2 uv1 = clamp(vUv + v * (1.0 - uAlpha), vec2(0.001), vec2(0.999));
-  vec3 c0 = texture(uPrev, uv0).rgb;
-  vec3 c1 = texture(uCurr, uv1).rgb;
+  // Выбираем более согласованный локальный вектор из vHere / vMid
+  vec2 vLocal = vHere;
+  float confLocal = fHere.b;
+  float occBias = fHere.a;
+  if (fMid.b > fHere.b + 0.04) {
+    vLocal = vMid;
+    confLocal = fMid.b;
+    occBias = fMid.a;
+  }
 
-  // 2. 5-точечная проверка цвета + градиентов + совпадения чернильных контуров
-  vec2 sx = ox * 1.4;
-  vec2 sy = oy * 1.4;
-  vec3 c0L = texture(uPrev, uv0 - sx).rgb; vec3 c0R = texture(uPrev, uv0 + sx).rgb;
-  vec3 c0U = texture(uPrev, uv0 - sy).rgb; vec3 c0D = texture(uPrev, uv0 + sy).rgb;
-  vec3 c1L = texture(uCurr, uv1 - sx).rgb; vec3 c1R = texture(uCurr, uv1 + sx).rgb;
-  vec3 c1U = texture(uCurr, uv1 - sy).rgb; vec3 c1D = texture(uCurr, uv1 + sy).rgb;
+  // Проверяем когерентность 2×2 ячейки вокруг выбранного вектора (исключаем рваные границы)
+  vec2 sampleUv = fMid.b > fHere.b + 0.04 ? pullUv : vUv;
+  vec2 flowCoord = sampleUv / uFlowTexel - 0.5;
+  vec2 baseCell = floor(flowCoord);
+  vec4 c00 = texture(uFlow, clamp((baseCell + vec2(0.5, 0.5)) * uFlowTexel, vec2(0.002), vec2(0.998)));
+  vec4 c10 = texture(uFlow, clamp((baseCell + vec2(1.5, 0.5)) * uFlowTexel, vec2(0.002), vec2(0.998)));
+  vec4 c01 = texture(uFlow, clamp((baseCell + vec2(0.5, 1.5)) * uFlowTexel, vec2(0.002), vec2(0.998)));
+  vec4 c11 = texture(uFlow, clamp((baseCell + vec2(1.5, 1.5)) * uFlowTexel, vec2(0.002), vec2(0.998)));
 
-  float centerDiff = colorDelta(c0, c1);
-  float ringDiff = (colorDelta(c0L, c1L) + colorDelta(c0R, c1R) + colorDelta(c0U, c1U) + colorDelta(c0D, c1D)) * 0.25;
-  float photoDiff = max(centerDiff, centerDiff * 0.55 + ringDiff * 0.55);
+  vec2 vc00 = dec(c00.rg); vec2 vc10 = dec(c10.rg);
+  vec2 vc01 = dec(c01.rg); vec2 vc11 = dec(c11.rg);
+  float cellSpread = length(max(max(vc00, vc10), max(vc01, vc11)) - min(min(vc00, vc10), min(vc01, vc11)));
+  float minCellConf = min(min(c00.b, c10.b), min(c01.b, c11.b));
+  float spreadCap = max(uFlowTexel.x * 0.95, length(vLocal) * 0.16 + 0.0012);
+  float cellOk = 1.0 - smoothstep(spreadCap * 0.25, spreadCap, cellSpread);
+  confLocal = min(confLocal, minCellConf) * cellOk;
 
-  float photoThresh = uSmoothMode == 1 ? 0.056 : uSmoothMode == 2 ? 0.032 : 0.042;
-  float photoTrust = 1.0 - smoothstep(photoThresh * 0.30, photoThresh, photoDiff);
+  // Проверяем кандидата глобального панорамирования (если камера движется)
+  vec3 bestWarp = fallback;
+  float bestTrust = 0.0;
+  float bestEdge = sharpEdge;
+  float usedGlobal = 0.0;
 
-  // Совпадение градиентов
-  float g0x = luma(c0R) - luma(c0L);
-  float g0y = luma(c0D) - luma(c0U);
-  float g1x = luma(c1R) - luma(c1L);
-  float g1y = luma(c1D) - luma(c1U);
-  float gradMismatch = abs(g0x - g1x) + abs(g0y - g1y);
-  float gradThresh = uSmoothMode == 1 ? 0.095 : uSmoothMode == 2 ? 0.052 : 0.068;
-  float gradTrust = 1.0 - smoothstep(gradThresh * 0.28, gradThresh, gradMismatch);
+  if (uGlobalConf > 0.45 && length(uGlobalFlow) > 0.00055) {
+    vec2 gv = clamp(uGlobalFlow, vec2(-uMaxShift), vec2(uMaxShift));
+    vec3 gWarp;
+    float gTrust;
+    float gEdge;
+    verifyRigidShift(gv, localDelta, ox, oy, gWarp, gTrust, gEdge);
+    float gt = gTrust * clamp(uGlobalConf * 1.12, 0.0, 1.0);
+    if (gt > bestTrust) {
+      bestTrust = gt;
+      bestWarp = gWarp;
+      bestEdge = gEdge;
+      usedGlobal = 1.0;
+    }
+  }
 
-  // Ink-Outline Lock: если в одном кадре чернильная линия, а в другом — заливка, мгновенно бракуем
-  float ink0 = inkScore(c0, c0L, c0R, c0U, c0D);
-  float ink1 = inkScore(c1, c1L, c1R, c1U, c1D);
-  float inkMismatch = abs(ink0 - ink1);
-  float inkTrust = 1.0 - smoothstep(0.14, 0.34, inkMismatch);
+  // Проверяем локальный жёсткий блок (в режиме sharp — только при сверхвысокой когерентности блока)
+  float minLocalConf = uSmoothMode == 2 ? 0.80 : uSmoothMode == 1 ? 0.56 : 0.68;
+  if (length(vLocal) > 0.00055 && confLocal > minLocalConf) {
+    vec3 lWarp;
+    float lTrust;
+    float lEdge;
+    verifyRigidShift(vLocal, localDelta, ox, oy, lWarp, lTrust, lEdge);
+    float lt = lTrust * confLocal;
+    if (lt > bestTrust + 0.04) {
+      bestTrust = lt;
+      bestWarp = lWarp;
+      bestEdge = lEdge;
+      usedGlobal = 0.0;
+    }
+  }
 
-  // Warp обязан быть радикально точнее, чем отсутствие интерполяции
-  float improve = 1.0 - smoothstep(localDelta * 0.50, localDelta * 0.85 + 0.008, photoDiff);
+  // Дополнительный запас надёжности на тонких локальных контурах (на глобальном панорамировании штраф почти 0)
+  float anyEdge = max(sharpEdge, bestEdge);
+  float edgePenalty = smoothstep(0.14, 0.40, anyEdge) * (uSmoothMode == 2 ? 0.22 : uSmoothMode == 1 ? 0.07 : 0.14);
+  bestTrust = max(0.0, bestTrust - edgePenalty * (1.0 - usedGlobal * 0.85));
 
-  float trust = conf * cellOk * photoTrust * gradTrust * inkTrust * mix(0.08, 1.0, improve);
+  // Опорный кадр с лёгким учётом окклюзии (без полупрозрачного смешивания)
+  float snapPoint = clamp(0.5 + (0.5 - occBias) * 0.16, 0.38, 0.62);
+  vec3 cleanFallback = uAlpha < snapPoint ? rawPrev : rawCurr;
 
-  // Дополнительный запас надёжности на тонких контурах
-  float warpEdge = max(abs(g0x) + abs(g0y), abs(g1x) + abs(g1y));
-  float anyEdge = max(sharpEdge, warpEdge);
-  float edgePenalty = smoothstep(0.14, 0.42, anyEdge) * (uSmoothMode == 2 ? 0.24 : uSmoothMode == 1 ? 0.08 : 0.16);
-  trust = max(0.0, trust - edgePenalty * (1.0 - isGlobalMatch * 0.75));
+  // Узкий бинарный шлюз Zero-Half-Ghosting: исключает полупрозрачное двоение на границах
+  float gateCut = uSmoothMode == 2 ? 0.84 : uSmoothMode == 1 ? 0.70 : 0.78;
+  float blendWeight = smoothstep(gateCut - 0.03, gateCut + 0.03, bestTrust);
 
-  // При высоком доверии берём чистый двунаправленный warp (на чётких контурах — анти-размывающий вес к ближайшему кадру)
-  float sharpAlpha = uSmoothMode == 2 ? smoothstep(0.08, 0.92, uAlpha) : uAlpha;
-  vec3 warped = mix(c0, c1, sharpAlpha);
-
-  // Кристально чёткий опорный кадр без полупрозрачного двоения
-  float snapPoint = clamp(0.5 + (0.5 - occBias) * 0.20, 0.35, 0.65);
-  vec3 fallback = uAlpha < snapPoint ? rawPrev : rawCurr;
-
-  // Жёсткий узкий Zero-Half-Ghosting шлюз: исключает полупрозрачное смешивание fallback и warped
-  float lowCut = uSmoothMode == 2 ? 0.76 : uSmoothMode == 1 ? 0.60 : 0.68;
-  float highCut = uSmoothMode == 2 ? 0.89 : uSmoothMode == 1 ? 0.76 : 0.83;
-  float blendWeight = smoothstep(lowCut, highCut, trust);
-
-  vec3 outCol = mix(fallback, warped, blendWeight);
+  vec3 outCol = mix(cleanFallback, bestWarp, blendWeight);
   frag = vec4(clamp(outCol, 0.0, 1.0), 1.0);
 }`;
 
@@ -839,17 +883,22 @@ export function createFrameGen({
 
   let hasOrigTex = false;
 
-  // Компактный CPU-анализатор <video> (48×28): дубликаты 2s/3s, склейки, вспышки и точный глобальный сдвиг камеры (gx, gy)
-  const ANA_W = 48;
-  const ANA_H = 28;
+  // Высокоточный CPU-анализатор <video> (64×36):
+  // дубликаты 2s/3s, статичные шоты, склейки, вспышки и субпиксельное панорамирование камеры (gx, gy) с подсчётом инлайеров
+  const ANA_W = 64;
+  const ANA_H = 36;
+  const ANA_N = ANA_W * ANA_H;
   const cutCanvas = document.createElement('canvas');
   cutCanvas.width = ANA_W;
   cutCanvas.height = ANA_H;
   const cutCtx = cutCanvas.getContext('2d', { willReadFrequently: true });
-  let prevLuma = null;
+  let lumaBufA = new Float32Array(ANA_N);
+  let lumaBufB = new Float32Array(ANA_N);
+  let hasPrevLuma = false;
   let globalFlowX = 0;
   let globalFlowY = 0;
   let globalFlowConf = 0;
+  let rigidMode = 2; // 0 = hybrid rigid-blocks, 1 = pure rigid global pan, 2 = pure static lock
 
   let currSlot = 0;
   let framesCount = 0;
@@ -974,7 +1023,6 @@ export function createFrameGen({
         prev: gl.getUniformLocation(progInterp, 'uPrev'),
         curr: gl.getUniformLocation(progInterp, 'uCurr'),
         flow: gl.getUniformLocation(progInterp, 'uFlow'),
-        pyrCurr: gl.getUniformLocation(progInterp, 'uPyrCurr'),
         orig: gl.getUniformLocation(progInterp, 'uOrig'),
         outTexel: gl.getUniformLocation(progInterp, 'uOutTexel'),
         flowTexel: gl.getUniformLocation(progInterp, 'uFlowTexel'),
@@ -986,6 +1034,7 @@ export function createFrameGen({
         useOrigSplit: gl.getUniformLocation(progInterp, 'uUseOrigSplit'),
         sceneCut: gl.getUniformLocation(progInterp, 'uSceneCut'),
         smoothMode: gl.getUniformLocation(progInterp, 'uSmoothMode'),
+        rigidMode: gl.getUniformLocation(progInterp, 'uRigidMode'),
       };
 
       texA = makeTex(gl);
@@ -1058,12 +1107,13 @@ export function createFrameGen({
 
   function ensureTargets(srcW, srcH) {
     const aspect = srcW / Math.max(1, srcH);
-    const w0 = Math.min(MOBILE ? 224 : 360, Math.max(128, Math.round(srcW / 4)));
-    const h0 = Math.max(72, Math.round(w0 / Math.max(0.5, aspect)));
-    const w1 = Math.max(64, Math.round(w0 / 2));
-    const h1 = Math.max(36, Math.round(h0 / 2));
-    const w2 = Math.max(40, Math.round(w1 / 2));
-    const h2 = Math.max(24, Math.round(h1 / 2));
+    // Умеренно-крупная макро-блочная сетка: не придумывает мелкое «желе» на тонких нарисованных линиях
+    const w0 = Math.min(MOBILE ? 160 : 240, Math.max(112, Math.round(srcW / 6)));
+    const h0 = Math.max(64, Math.round(w0 / Math.max(0.5, aspect)));
+    const w1 = Math.max(56, Math.round(w0 / 2));
+    const h1 = Math.max(32, Math.round(h0 / 2));
+    const w2 = Math.max(36, Math.round(w1 / 2));
+    const h2 = Math.max(20, Math.round(h1 / 2));
     const nextW = [w0, w1, w2];
     const nextH = [h0, h1, h2];
 
@@ -1142,117 +1192,184 @@ export function createFrameGen({
     return out > effSrc * 1.12 ? out : 0;
   }
 
-  // Быстрый оценщик сдвига камеры (dx, dy) по 48×28 кадру + детектор дубликатов 2s/3s и смен сцен
-  function shiftError(prev, cur, dx, dy) {
-    const m = 4;
+  // Оценка глобального сдвига камеры (dx, dy) по 64×36 кадру + доля согласных инлайеров
+  function shiftMetrics(prev, cur, dx, dy, stride) {
+    const mx = 6;
+    const my = 4;
     let sum = 0;
+    let inliers = 0;
     let cnt = 0;
-    for (let y = m; y < ANA_H - m; y += 2) {
+    for (let y = my; y < ANA_H - my; y += stride) {
       const y2 = y + dy;
       if (y2 < 0 || y2 >= ANA_H) continue;
       const row1 = y * ANA_W;
       const row2 = y2 * ANA_W;
-      for (let x = m; x < ANA_W - m; x += 2) {
+      for (let x = mx; x < ANA_W - mx; x += stride) {
         const x2 = x + dx;
         if (x2 < 0 || x2 >= ANA_W) continue;
-        sum += Math.abs(prev[row1 + x] - cur[row2 + x2]);
+        const d = Math.abs(prev[row1 + x] - cur[row2 + x2]);
+        sum += d;
+        if (d < 0.032) inliers++;
         cnt++;
       }
     }
-    return cnt ? sum / cnt : 1;
+    if (!cnt) return { err: 1, inlier: 0 };
+    return { err: sum / cnt, inlier: inliers / cnt };
   }
 
   function analyzeVideoFrame() {
     if (!cutCtx || video.readyState < 2 || !video.videoWidth) {
-      return { cut: false, duplicate: false, gx: 0, gy: 0, gconf: 0 };
+      return { cut: false, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
     }
     try {
       cutCtx.drawImage(video, 0, 0, ANA_W, ANA_H);
       const d = cutCtx.getImageData(0, 0, ANA_W, ANA_H).data;
-      const n = ANA_W * ANA_H;
-      const cur = new Float32Array(n);
+      const cur = lumaBufB;
       let meanCur = 0;
-      for (let i = 0, j = 0; i < n; i++, j += 4) {
+      for (let i = 0, j = 0; i < ANA_N; i++, j += 4) {
         const y = (d[j] * 0.2126 + d[j + 1] * 0.7152 + d[j + 2] * 0.0722) / 255;
         cur[i] = y;
         meanCur += y;
       }
-      meanCur /= n;
-      if (!prevLuma) {
-        prevLuma = cur;
-        return { cut: true, duplicate: false, gx: 0, gy: 0, gconf: 0 };
+      meanCur /= ANA_N;
+      if (!hasPrevLuma) {
+        lumaBufA.set(cur);
+        hasPrevLuma = true;
+        return { cut: true, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
       }
 
+      const prev = lumaBufA;
       let mad = 0;
       let maxDiff = 0;
       let changed = 0;
       let meanPrev = 0;
-      for (let i = 0; i < n; i++) {
-        meanPrev += prevLuma[i];
-        const diff = Math.abs(cur[i] - prevLuma[i]);
+      for (let i = 0; i < ANA_N; i++) {
+        meanPrev += prev[i];
+        const diff = Math.abs(cur[i] - prev[i]);
         mad += diff;
         if (diff > maxDiff) maxDiff = diff;
-        if (diff > 0.07) changed++;
+        if (diff > 0.065) changed++;
       }
-      mad /= n;
-      meanPrev /= n;
-      const changedFrac = changed / n;
+      mad /= ANA_N;
+      meanPrev /= ANA_N;
+      const changedFrac = changed / ANA_N;
 
-      // Повтор кадра (анимация на двойках/тройках — 12/8 к/с внутри 24 к/с)
-      if (mad < 0.0022 && maxDiff < 0.022) {
-        return { cut: false, duplicate: true, gx: globalFlowX, gy: globalFlowY, gconf: globalFlowConf };
+      // Повтор кадра (аниме на 2s/3s — 12/8 к/с внутри 24 к/с)
+      if (mad < 0.0024 && maxDiff < 0.024) {
+        return { cut: false, duplicate: true, gx: globalFlowX, gy: globalFlowY, gconf: globalFlowConf, rigid: rigidMode };
       }
 
-      // Оценка доминирующего панорамирования камеры в окне ±3px на 48×28 (~±6% экрана)
-      const zeroErr = shiftError(prevLuma, cur, 0, 0);
+      // 1. Грубый поиск глобального сдвига камеры (±6px на 64×36 ≈ ±9.4% ширины) с шагом 2
+      const zeroM = shiftMetrics(prev, cur, 0, 0, 1);
+      let coarseDx = 0;
+      let coarseDy = 0;
+      let coarseErr = zeroM.err;
+      for (let dy = -4; dy <= 4; dy += 2) {
+        for (let dx = -6; dx <= 6; dx += 2) {
+          if (dx === 0 && dy === 0) continue;
+          const m = shiftMetrics(prev, cur, dx, dy, 2);
+          const penalized = m.err + (Math.abs(dx) + Math.abs(dy)) * 0.0012;
+          if (penalized < coarseErr) {
+            coarseErr = penalized;
+            coarseDx = dx;
+            coarseDy = dy;
+          }
+        }
+      }
+
+      // 2. Точное 1px уточнение вокруг лучшего кандидата и вокруг (0, 0) на полной сетке
       let bestDx = 0;
       let bestDy = 0;
-      let bestErr = zeroErr;
-      for (let dy = -3; dy <= 3; dy++) {
-        for (let dx = -3; dx <= 3; dx++) {
-          if (dx === 0 && dy === 0) continue;
-          const e = shiftError(prevLuma, cur, dx, dy) + (Math.abs(dx) + Math.abs(dy)) * 0.0018;
-          if (e < bestErr) {
-            bestErr = e;
-            bestDx = dx;
-            bestDy = dy;
-          }
+      let bestErr = zeroM.err;
+      let bestRawErr = zeroM.err;
+      let bestInlier = zeroM.inlier;
+
+      const evalCand = (dx, dy) => {
+        if (dx < -6 || dx > 6 || dy < -4 || dy > 4) return;
+        const m = shiftMetrics(prev, cur, dx, dy, 1);
+        const penalized = m.err + (Math.abs(dx) + Math.abs(dy)) * 0.0011;
+        if (penalized < bestErr) {
+          bestErr = penalized;
+          bestRawErr = m.err;
+          bestInlier = m.inlier;
+          bestDx = dx;
+          bestDy = dy;
+        }
+      };
+
+      for (let oy = -1; oy <= 1; oy++) {
+        for (let ox = -1; ox <= 1; ox++) {
+          evalCand(ox, oy);
+          if (coarseDx !== 0 || coarseDy !== 0) evalCand(coarseDx + ox, coarseDy + oy);
         }
       }
 
       let gx = 0;
       let gy = 0;
       let gconf = 0;
-      if ((bestDx !== 0 || bestDy !== 0) && bestErr < zeroErr * 0.68 && bestErr < 0.048) {
-        // Параболическое субпиксельное уточнение глобального сдвига
-        const eC = shiftError(prevLuma, cur, bestDx, bestDy);
-        const eL = shiftError(prevLuma, cur, bestDx - 1, bestDy);
-        const eR = shiftError(prevLuma, cur, bestDx + 1, bestDy);
-        const eU = shiftError(prevLuma, cur, bestDx, bestDy - 1);
-        const eD = shiftError(prevLuma, cur, bestDx, bestDy + 1);
+      const hasPan = (bestDx !== 0 || bestDy !== 0)
+        && bestRawErr < zeroM.err * 0.64
+        && bestRawErr < 0.044
+        && bestInlier >= 0.66;
+
+      if (hasPan) {
+        // 3. Параболическое субпиксельное уточнение сдвига камеры
+        const eC = bestRawErr;
+        const eL = shiftMetrics(prev, cur, bestDx - 1, bestDy, 1).err;
+        const eR = shiftMetrics(prev, cur, bestDx + 1, bestDy, 1).err;
+        const eU = shiftMetrics(prev, cur, bestDx, bestDy - 1, 1).err;
+        const eD = shiftMetrics(prev, cur, bestDx, bestDy + 1, 1).err;
         const denomX = eL + eR - 2 * eC;
         const denomY = eU + eD - 2 * eC;
-        const subX = denomX > 0.002 ? Math.max(-0.45, Math.min(0.45, 0.5 * (eL - eR) / denomX)) : 0;
-        const subY = denomY > 0.002 ? Math.max(-0.45, Math.min(0.45, 0.5 * (eU - eD) / denomY)) : 0;
+        const subX = denomX > 0.0018 ? Math.max(-0.46, Math.min(0.46, 0.5 * (eL - eR) / denomX)) : 0;
+        const subY = denomY > 0.0018 ? Math.max(-0.46, Math.min(0.46, 0.5 * (eU - eD) / denomY)) : 0;
         gx = (bestDx + subX) / ANA_W;
         gy = (bestDy + subY) / ANA_H;
-        gconf = Math.max(0, Math.min(1, 1 - eC / Math.max(0.015, zeroErr * 0.72)));
+        if (Math.hypot(gx, gy) < 0.00055) {
+          gx = 0;
+          gy = 0;
+        } else {
+          const errGain = Math.max(0, Math.min(1, 1 - eC / Math.max(0.014, zeroM.err * 0.70)));
+          const inlierScore = Math.max(0, Math.min(1, (bestInlier - 0.55) / 0.35));
+          gconf = Math.max(0, Math.min(1, errGain * 0.65 + inlierScore * 0.35));
+        }
       }
 
-      prevLuma = cur;
+      // Сохраняем текущий кадр как предыдущий (обмен буферов без выделения памяти)
+      const tmp = lumaBufA;
+      lumaBufA = lumaBufB;
+      lumaBufB = tmp;
 
-      // Склейка сцены или резкая стробоскопическая вспышка яркости
-      const flashJump = Math.abs(meanCur - meanPrev) > 0.14;
-      const limit = smoothness === 'sharp' ? 0.105 : smoothness === 'smooth' ? 0.155 : 0.125;
-      const cut = flashJump || (gconf < 0.45 && (mad > limit || (changedFrac > 0.58 && mad > limit * 0.56)));
-      return { cut, duplicate: false, gx: cut ? 0 : gx, gy: cut ? 0 : gy, gconf: cut ? 0 : gconf };
+      // Склейка сцены или резкая вспышка яркости
+      const flashJump = Math.abs(meanCur - meanPrev) > 0.125;
+      const limit = smoothness === 'sharp' ? 0.098 : smoothness === 'smooth' ? 0.145 : 0.118;
+      const cut = flashJump
+        || (gconf < 0.50 && (mad > limit || (changedFrac > 0.52 && mad > limit * 0.54) || (bestInlier < 0.34 && mad > 0.058)));
+
+      if (cut) {
+        return { cut: true, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
+      }
+
+      // Выбор оптимального жёсткого конвейера:
+      // 1 = Pure Rigid Global Pan (камера ровно едет — обходим локальный поток, 0% «желе»);
+      // 2 = Pure Static Shot (движутся только мелкие губы/глаза <1.8% кадра — 0% «желе» на лицах);
+      // 0 = Hybrid Rigid-Blocks (независимые жёсткие слои + глобальный якорь).
+      const panInlierMin = smoothness === 'sharp' ? 0.74 : smoothness === 'smooth' ? 0.85 : 0.78;
+      let rigid = 0;
+      if (gconf >= 0.70 && bestInlier >= panInlierMin) {
+        rigid = 1;
+      } else if (gconf < 0.30 && changedFrac < 0.018 && mad < 0.0075) {
+        rigid = 2;
+      }
+
+      return { cut: false, duplicate: false, gx, gy, gconf, rigid };
     } catch {
-      return { cut: false, duplicate: false, gx: 0, gy: 0, gconf: 0 };
+      return { cut: false, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
     }
   }
 
   function maxShiftForMode() {
-    return smoothness === 'smooth' ? 0.040 : smoothness === 'sharp' ? 0.026 : 0.034;
+    return smoothness === 'smooth' ? 0.044 : smoothness === 'sharp' ? 0.032 : 0.038;
   }
 
   function downsampleStep(srcTex, dstFbo, dstW, dstH, srcW, srcH) {
@@ -1331,15 +1448,15 @@ export function createFrameGen({
     const currPyr = currSlot === 0 ? pyrA : pyrB;
     const maxShift = maxShiftForMode();
 
-    // 1. Иерархический двунаправленный поток с глобальным якорем камеры (forward: +g, backward: -g)
+    // 1. Иерархический блочно-жёсткий двунаправленный поток с глобальным якорем камеры
     runDirectionalFlow(prevPyr, currPyr, flowFwd, fboFlowFwd, maxShift, globalFlowX, globalFlowY, globalFlowConf);
     runDirectionalFlow(currPyr, prevPyr, flowBwd, fboFlowBwd, maxShift, -globalFlowX, -globalFlowY, globalFlowConf);
 
-    // 2. 3×3 медианная очистка на L0
+    // 2. Медианная очистка на L0
     runMedianPass(flowFwd[0], fboMedFwd, pyrW[0], pyrH[0]);
     runMedianPass(flowBwd[0], fboMedBwd, pyrW[0], pyrH[0]);
 
-    // 3. Билатеральное сглаживание + Forward-Backward верификация + Shear Guard
+    // 3. Строгая Forward-Backward верификация + Shear Guard
     gl.bindFramebuffer(gl.FRAMEBUFFER, fboFlowFinal);
     gl.viewport(0, 0, pyrW[0], pyrH[0]);
     gl.useProgram(progFinal);
@@ -1359,7 +1476,7 @@ export function createFrameGen({
     gl.uniform1f(uFinal.maxShift, maxShift);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
 
-    // 4. Halo Guard v5 (эрозия доверия вокруг границ силуэтов)
+    // 4. Halo Guard v6 (морфологическая эрозия вокруг границ жёстких объектов)
     gl.bindFramebuffer(gl.FRAMEBUFFER, fboFlowGuarded);
     gl.viewport(0, 0, pyrW[0], pyrH[0]);
     gl.useProgram(progGuard);
@@ -1378,7 +1495,6 @@ export function createFrameGen({
     if (!placeCanvas()) return;
     const prevTex = currSlot === 0 ? texB : texA;
     const currTex = currSlot === 0 ? texA : texB;
-    const currPyr0 = currSlot === 0 ? pyrA[0] : pyrB[0];
     const maxShift = maxShiftForMode();
     const smIdx = smoothness === 'smooth' ? 1 : smoothness === 'sharp' ? 2 : 0;
 
@@ -1396,13 +1512,10 @@ export function createFrameGen({
     gl.bindTexture(gl.TEXTURE_2D, texFlowGuarded);
     gl.uniform1i(uInterp.flow, 2);
     gl.activeTexture(gl.TEXTURE3);
-    gl.bindTexture(gl.TEXTURE_2D, currPyr0);
-    gl.uniform1i(uInterp.pyrCurr, 3);
-    gl.activeTexture(gl.TEXTURE4);
     gl.bindTexture(gl.TEXTURE_2D, hasOrigTex ? texOrig : currTex);
-    gl.uniform1i(uInterp.orig, 4);
+    gl.uniform1i(uInterp.orig, 3);
     gl.uniform2f(uInterp.outTexel, 1 / Math.max(1, canvas.width), 1 / Math.max(1, canvas.height));
-    gl.uniform2f(uInterp.flowTexel, 1 / Math.max(1, pyrW[0]), 1 / Math.max(1, pyrH[0]));
+    gl.uniform2f(uInterp.flowTexel, 1 / Math.max(1, pyrW[0] || 1), 1 / Math.max(1, pyrH[0] || 1));
     gl.uniform2f(uInterp.globalFlow, globalFlowX, globalFlowY);
     gl.uniform1f(uInterp.globalConf, globalFlowConf);
     gl.uniform1f(uInterp.alpha, alpha);
@@ -1411,6 +1524,7 @@ export function createFrameGen({
     gl.uniform1f(uInterp.useOrigSplit, hasOrigTex ? 1.0 : 0.0);
     gl.uniform1f(uInterp.sceneCut, isSceneCut ? 1.0 : 0.0);
     gl.uniform1i(uInterp.smoothMode, smIdx);
+    gl.uniform1i(uInterp.rigidMode, rigidMode);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     const dt = performance.now() - t0;
 
@@ -1486,6 +1600,7 @@ export function createFrameGen({
     globalFlowX = analysis.gx || 0;
     globalFlowY = analysis.gy || 0;
     globalFlowConf = analysis.gconf || 0;
+    rigidMode = analysis.rigid ?? 0;
 
     const nowTs = performance.now();
     if (lastArrivalTs && !analysis.cut) {
@@ -1507,6 +1622,7 @@ export function createFrameGen({
       ensureTargets(sw, sh);
       gl.bindTexture(gl.TEXTURE_2D, targetTex);
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceEl);
+      // Всегда обновляем пирамиду (лёгкий проход), чтобы следующий гибридный кадр имел актуальный prevPyr
       buildPyramid(targetTex, targetPyrTexs, targetPyrFbos, sw, sh);
 
       if (split > 0 && sourceEl !== video) {
@@ -1521,7 +1637,11 @@ export function createFrameGen({
     }
     framesCount++;
     lastArrivalTs = nowTs;
-    if (framesCount >= 2 && !isSceneCut) computeFlow(sw, sh);
+
+    // Пропускаем все 10+ проходов локального потока при чистом панорамировании (rigidMode === 1) и статике (rigidMode === 2)!
+    if (framesCount >= 2 && !isSceneCut && rigidMode === 0) {
+      computeFlow(sw, sh);
+    }
     if (framesCount >= 2) drawInterpolated(isSceneCut ? 1.0 : 0.0);
   }
 
@@ -1602,10 +1722,11 @@ export function createFrameGen({
 
   function resetBuffers() {
     framesCount = 0;
-    prevLuma = null;
+    hasPrevLuma = false;
     globalFlowX = 0;
     globalFlowY = 0;
     globalFlowConf = 0;
+    rigidMode = 2;
     isSceneCut = false;
     hasOrigTex = false;
     lastMediaTime = 0;
