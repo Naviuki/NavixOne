@@ -92,7 +92,12 @@ async function hasNvidia() {
   try { const g = await app.getGPUInfo('basic'); return (g.gpuDevice || []).some((d) => d.vendorId === 0x10de); } catch { return false; }
 }
 async function status() {
-  if (process.platform !== 'win32' || !fs.existsSync(exePath()) || !sharedTexture) return { supported: false, reason: 'platform' };
+  if (process.platform !== 'win32') return { supported: false, reason: 'platform' };
+  if (!sharedTexture) return { supported: false, reason: 'electron' };
+  if (!fs.existsSync(exePath())) {
+    const nv = await hasNvidia();
+    return { supported: false, reason: nv ? 'no-helper' : 'platform', hasNvidia: nv };
+  }
   if (!probe) {
     // проверка видеокарты — запуском anix-trt; не ответила за PROBE_MS (зависла на чужой видеокарте или драйвере) —
     // TensorRT считается недоступным, а улучшение работает на WebGPU, а не ждёт вечно
@@ -119,7 +124,7 @@ async function status() {
   // TensorRT for RTX: GeForce RTX 20 и новее (Turing, compute capability 7.5+)
   const supported = info.cc >= 7.5;
   return {
-    supported, gpu: info.gpu, cc: info.cc, installed: installed(), size: TRT.size,
+    supported, reason: supported ? undefined : 'arch', gpu: info.gpu, cc: info.cc, installed: installed(), size: TRT.size,
     installing: !!(install && !install.done), progress: install ? { received: install.received, total: install.total, error: install.error } : null,
   };
 }

@@ -125,7 +125,7 @@ function smoothScrollIntoView(el) {
 }
 
 export function focusElement(el, { scroll = true } = {}) {
-  if (!el || !isVisible(el)) return false;
+  if (!el || !isVisible(el) || !isTvModeActive()) return false;
   if (currentFocus && currentFocus !== el) currentFocus.classList.remove('tv-focus');
   if (!el.hasAttribute('tabindex') && !/^(BUTTON|A|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) {
     el.setAttribute('tabindex', '-1');

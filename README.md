@@ -148,8 +148,8 @@
 git push origin main
 
 # 2. Создать тег версии (должен совпадать с version в package.json) и отправить его
-git tag -a v1.1.0 -m "NavixOne 1.1.0 — сброс нумерации версий"
-git push origin v1.1.0
+git tag -a v1.2.0 -m "NavixOne 1.2.0"
+git push origin v1.2.0
 ```
 
 После пуша тега GitHub Actions соберёт и прикрепит к релизу:

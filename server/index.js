@@ -181,10 +181,13 @@ async function handleSkipMarks(req, res, url) {
     const skip = await lookupExternalSkipMarks({
       title: url.searchParams.get('title') || '',
       orig: url.searchParams.get('orig') || '',
+      alt: url.searchParams.get('alt') || '',
       episode: Number(url.searchParams.get('episode') || 0),
       duration: Number(url.searchParams.get('duration') || 0),
       year: Number(url.searchParams.get('year') || 0),
       malId: Number(url.searchParams.get('mal_id') || 0),
+      opStart: url.searchParams.get('op_start'),
+      edStart: url.searchParams.get('ed_start'),
     });
     sendJson(res, 200, { skip });
   } catch (e) {

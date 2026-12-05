@@ -8,7 +8,25 @@ const _ua = (typeof navigator !== 'undefined' && navigator.userAgent) || '';
 export const MAC = !MOBILE && (_nativePlatform === 'darwin' || /Mac OS X|Macintosh/i.test(_ua));
 export const LINUX = !MOBILE && !MAC && (_nativePlatform === 'linux' || /Linux/i.test(_ua));
 export const WINDOWS = !MOBILE && !MAC && !LINUX;
+export const APPLE = IOS || MAC
+  || /iPad|iPhone|iPod/i.test(_ua)
+  || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 export const PLATFORM_ID = IOS ? 'ios' : ANDROID ? 'android' : MAC ? 'macos' : LINUX ? 'linux' : 'windows';
+
+// Системное «Понижение прозрачности» (iOS UIAccessibility + CSS prefers-reduced-transparency на iOS/macOS)
+export function isSystemReduceTransparency() {
+  try {
+    if (typeof window !== 'undefined' && window.__ANIX_REDUCE_TRANSPARENCY__ === true) return true;
+    if (typeof window !== 'undefined' && window.anixIOS?.reduceTransparency?.() === true) return true;
+    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-transparency: reduce)').matches) return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
+// На устройствах Apple (iOS/iPadOS/macOS) «Авто» включает Жидкое стекло, если в системе не включено понижение прозрачности
+export function systemPrefersLiquidGlass() {
+  return APPLE && !isSystemReduceTransparency();
+}
 
 if (typeof document !== 'undefined') {
   const cl = document.documentElement.classList;

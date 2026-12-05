@@ -85,10 +85,13 @@ final class WebViewController: UIViewController,
     contentController.add(self, name: "anixIOS")
 
     let keyLiteral = relayKey.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+    let reduceTrans = UIAccessibility.isReduceTransparencyEnabled ? "true" : "false"
     let bootstrapJS = """
       window.__ANIX_IOS_KEY__ = '\(keyLiteral)';
+      window.__ANIX_REDUCE_TRANSPARENCY__ = \(reduceTrans);
       window.anixIOS = {
         relayKey: function() { return window.__ANIX_IOS_KEY__; },
+        reduceTransparency: function() { return !!window.__ANIX_REDUCE_TRANSPARENCY__; },
         post: function(cmd, payload) {
           try { window.webkit.messageHandlers.anixIOS.postMessage({ cmd: cmd, payload: payload || {} }); } catch (_) {}
         }
@@ -133,6 +136,17 @@ final class WebViewController: UIViewController,
       name: UIResponder.keyboardWillHideNotification,
       object: nil
     )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onReduceTransparencyChanged),
+      name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
+      object: nil
+    )
+  }
+
+  @objc private func onReduceTransparencyChanged() {
+    let reduced = UIAccessibility.isReduceTransparencyEnabled ? "true" : "false"
+    evalJS("window.__ANIX_REDUCE_TRANSPARENCY__ = \(reduced); window.__anixSystemGlassChanged && window.__anixSystemGlassChanged(\(reduced));")
   }
 
   @objc private func onKeyboardShow() {

@@ -2,7 +2,7 @@
 // режим «Жидкое стекло» (пресеты + точные ползунки), масштаб интерфейса, размер карточек и панели,
 // анимации и режим Android TV.
 import { prefs } from './store.js';
-import { ANDROID, MOBILE, has, allowedNavLayouts, defaultNavLayout, resolveTvMode } from './platform.js';
+import { ANDROID, MOBILE, APPLE, has, allowedNavLayouts, defaultNavLayout, resolveTvMode, systemPrefersLiquidGlass } from './platform.js';
 
 export const NAV_LABELS = {
   side: 'Боковая панель',
@@ -31,6 +31,7 @@ export const CARD_SIZE_LABELS = {
 };
 
 export const GLASS_PRESET_LABELS = {
+  auto: 'Авто (как в системе)',
   off: 'Выкл',
   soft: 'Мягкое стекло',
   liquid: 'Жидкое стекло',
@@ -39,9 +40,19 @@ export const GLASS_PRESET_LABELS = {
 
 export const GLASS_PRESETS = {
   off: { blur: 0, alpha: 100, refract: 0, sat: 100 },
-  soft: { blur: 12, alpha: 76, refract: 36, sat: 145 },
-  liquid: { blur: 18, alpha: 58, refract: 68, sat: 180 },
+  soft: { blur: 12, alpha: 64, refract: 36, sat: 140 },
+  liquid: { blur: 18, alpha: 42, refract: 66, sat: 175 },
 };
+
+export const GLASS_TINT_PRESETS = [
+  { id: 'none', label: 'Бесцветное', color: '' },
+  { id: '#8ab4f8', label: 'Лёд', color: '#8ab4f8' },
+  { id: '#4f86f7', label: 'Сапфир', color: '#4f86f7' },
+  { id: '#34c785', label: 'Изумруд', color: '#34c785' },
+  { id: '#a77bfa', label: 'Аметист', color: '#a77bfa' },
+  { id: '#f5b041', label: 'Янтарь', color: '#f5b041' },
+  { id: '#f04e5c', label: 'Рубин', color: '#f04e5c' },
+];
 
 export const DEFAULT_NAV_TABS = [
   { tab: 'home', titleKey: 'home', icon: 'ic_home', iconOn: 'ic_home_filled' },
@@ -179,43 +190,55 @@ const clamp = (v, min, max, fallback) => {
   return Number.isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : fallback;
 };
 
+const normalizeTint = (v) => {
+  if (!v || v === 'none') return 'none';
+  const s = String(v).trim();
+  return /^#[0-9a-f]{6}$/i.test(s) ? s.toLowerCase() : 'none';
+};
+
 export function getGlassSettings() {
-  const rawPreset = prefs.get('GLASS_PRESET') || 'off';
-  const preset = ['off', 'soft', 'liquid', 'custom'].includes(rawPreset) ? rawPreset : 'off';
-  const base = GLASS_PRESETS[preset] || GLASS_PRESETS.liquid;
-  if (preset === 'off') {
-    return {
-      preset: 'off',
-      blur: clamp(prefs.get('GLASS_BLUR'), 0, 40, 22),
-      alpha: clamp(prefs.get('GLASS_ALPHA'), 25, 95, 62),
-      refract: clamp(prefs.get('GLASS_REFRACT'), 0, 100, 55),
-      sat: clamp(prefs.get('GLASS_SAT'), 100, 220, 145),
-    };
-  }
+  const rawPreset = prefs.get('GLASS_PRESET') || 'auto';
+  const preset = ['auto', 'off', 'soft', 'liquid', 'custom'].includes(rawPreset) ? rawPreset : 'auto';
+  const resolved = preset === 'auto' ? (systemPrefersLiquidGlass() ? 'liquid' : 'off') : preset;
+  const active = resolved !== 'off';
+  const base = GLASS_PRESETS[resolved] || GLASS_PRESETS.liquid;
+  const tint = normalizeTint(prefs.get('GLASS_TINT'));
+  const tintStrength = clamp(prefs.get('GLASS_TINT_STRENGTH'), 0, 80, 28);
   return {
     preset,
+    resolved,
+    active,
+    apple: APPLE,
     blur: clamp(prefs.get('GLASS_BLUR'), 0, 40, base.blur),
-    alpha: clamp(prefs.get('GLASS_ALPHA'), 25, 95, base.alpha),
+    alpha: clamp(prefs.get('GLASS_ALPHA'), 10, 90, base.alpha),
     refract: clamp(prefs.get('GLASS_REFRACT'), 0, 100, base.refract),
     sat: clamp(prefs.get('GLASS_SAT'), 100, 220, base.sat),
+    tint,
+    tintStrength,
   };
 }
 
 export function applyGlass(settings = getGlassSettings()) {
   const root = document.documentElement;
-  const active = settings.preset && settings.preset !== 'off';
-  root.dataset.glass = active ? settings.preset : 'off';
+  const active = !!settings.active;
+  const hasTint = active && settings.tint && settings.tint !== 'none' && settings.tintStrength > 0;
+  root.dataset.glass = active ? settings.resolved : 'off';
+  root.dataset.glassTint = hasTint ? '1' : '0';
   root.style.setProperty('--glass-blur', `${settings.blur}px`);
   root.style.setProperty('--glass-alpha', `${settings.alpha}%`);
   root.style.setProperty('--glass-refract', (settings.refract / 100).toFixed(2));
   root.style.setProperty('--glass-sat', `${settings.sat}%`);
+  root.style.setProperty('--glass-tint', hasTint ? settings.tint : 'transparent');
+  root.style.setProperty('--glass-tint-strength', `${hasTint ? settings.tintStrength : 0}%`);
   try {
     localStorage.setItem('anixart.glass.resolved', JSON.stringify({
-      preset: active ? settings.preset : 'off',
+      preset: active ? settings.resolved : 'off',
       blur: settings.blur,
       alpha: settings.alpha,
       refract: settings.refract,
       sat: settings.sat,
+      tint: hasTint ? settings.tint : 'none',
+      tintStrength: hasTint ? settings.tintStrength : 0,
     }));
   } catch { /* ignore */ }
   window.dispatchEvent(new CustomEvent('glass-changed', { detail: settings }));
@@ -223,7 +246,7 @@ export function applyGlass(settings = getGlassSettings()) {
 }
 
 export function setGlassPreset(preset) {
-  const p = ['off', 'soft', 'liquid', 'custom'].includes(preset) ? preset : 'off';
+  const p = ['auto', 'off', 'soft', 'liquid', 'custom'].includes(preset) ? preset : 'auto';
   prefs.set('GLASS_PRESET', p);
   if (p === 'soft' || p === 'liquid') {
     const vals = GLASS_PRESETS[p];
@@ -237,20 +260,29 @@ export function setGlassPreset(preset) {
 
 export function setGlassParam(key, value) {
   const map = {
-    blur: ['GLASS_BLUR', 0, 40, 22],
-    alpha: ['GLASS_ALPHA', 25, 95, 62],
-    refract: ['GLASS_REFRACT', 0, 100, 55],
-    sat: ['GLASS_SAT', 100, 220, 145],
+    blur: ['GLASS_BLUR', 0, 40, 18],
+    alpha: ['GLASS_ALPHA', 10, 90, 42],
+    refract: ['GLASS_REFRACT', 0, 100, 66],
+    sat: ['GLASS_SAT', 100, 220, 175],
+    tintStrength: ['GLASS_TINT_STRENGTH', 0, 80, 28],
   };
   const spec = map[key];
   if (!spec) return getGlassSettings();
   const [prefKey, min, max, fb] = spec;
   prefs.set(prefKey, clamp(value, min, max, fb));
-  if ((prefs.get('GLASS_PRESET') || 'off') === 'off') {
-    prefs.set('GLASS_PRESET', 'custom');
-  } else {
-    prefs.set('GLASS_PRESET', 'custom');
+  if (key !== 'tintStrength') {
+    const cur = prefs.get('GLASS_PRESET') || 'auto';
+    if (cur === 'off' || (cur === 'auto' && !systemPrefersLiquidGlass())) {
+      prefs.set('GLASS_PRESET', 'custom');
+    } else if (cur !== 'auto') {
+      prefs.set('GLASS_PRESET', 'custom');
+    }
   }
+  return applyGlass(getGlassSettings());
+}
+
+export function setGlassTint(color) {
+  prefs.set('GLASS_TINT', normalizeTint(color));
   return applyGlass(getGlassSettings());
 }
 
@@ -410,6 +442,16 @@ export function initLayout() {
   if (tn) ro.observe(tn);
   window.addEventListener('resize', onResize);
   window.visualViewport?.addEventListener('resize', onResize);
+  // Живая синхронизация с системным «Понижением прозрачности» (Apple iOS/iPadOS/macOS)
+  const syncAutoGlass = () => {
+    if ((prefs.get('GLASS_PRESET') || 'auto') === 'auto') applyGlass();
+  };
+  try {
+    const mq = matchMedia('(prefers-reduced-transparency: reduce)');
+    if (mq.addEventListener) mq.addEventListener('change', syncAutoGlass);
+    else if (mq.addListener) mq.addListener(syncAutoGlass);
+  } catch { /* ignore */ }
+  window.__anixSystemGlassChanged = syncAutoGlass;
   applyAnimations();
   applyGlass();
   applyNavSize();

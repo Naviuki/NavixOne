@@ -1,7 +1,7 @@
 // Релиз, связанные, коллекции релиза, видео
 import { h, icon, iconButton, guardClick, growBars, nudge, rollTo, joinEnter, morph, img, toast, dialog, sheet, pagedList, emptyView, spinner, skeleton, errorView, skeletonSettled, markAppeared, skParts } from '../ui.js';
 import { A, api, auth, takePrefetchedRelease, recentRelease, rememberRelease, releaseGen } from '../api.js';
-import { t, tp } from '../store.js';
+import { t, tp, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
 import {
   gradeText, digits, seasonName, LIST_NAMES, chooseListStatus, toggleFavorite, requireAuth, commentItem, commentComposer,
@@ -256,13 +256,17 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
     const st = rel.status?.id ?? rel.status_id;
     const restricted = !!(rel.is_view_blocked || rel.is_play_disabled || rel.is_tpp_disabled);
     const acceptKey = `anixart.license.ok.${rel.id}`;
-    const isAccepted = () => { try { return localStorage.getItem(acceptKey) === '1'; } catch { return false; } };
+    const isGlobalAccepted = () => !!prefs.get('LICENSE_ACCEPT_ALL');
+    const isAccepted = () => {
+      if (isGlobalAccepted()) return true;
+      try { return localStorage.getItem(acceptKey) === '1'; } catch { return false; }
+    };
     const setAccepted = (v) => { try { if (v) localStorage.setItem(acceptKey, '1'); else localStorage.removeItem(acceptKey); } catch { /* ignore */ } };
     let watch;
     // анонс — раньше «недоступно»: у не вышедшего сервер тоже ставит is_play_disabled, и вместо «Анонс» было «Недоступно»
     if (st === 3 && !rel.episodes_released) {
       watch = h('div', { class: 'muted' }, rel.aired_on_date ? `Анонс — выйдет ${new Date(rel.aired_on_date * 1000).toLocaleDateString('ru-RU')}` : 'Анонс — серии ещё не вышли');
-    } else if (restricted) {
+    } else if (restricted && !isGlobalAccepted()) {
       let wb = null;
       const mountWatch = () => {
         if (wb) return wb;
@@ -278,14 +282,29 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
       const reasonText = rel.note
         ? 'На тайтл действуют региональные или лицензионные ограничения.'
         : 'Данный материал лицензирован на территории вашей страны.';
+      const acceptAllBtn = h('button', {
+        type: 'button',
+        class: 'btn btn-tonal license-all-btn',
+        onclick: () => {
+          prefs.set('LICENSE_ACCEPT_ALL', true);
+          setAccepted(true);
+          cb.checked = true;
+          gate.remove();
+          slot.replaceChildren(mountWatch());
+          slot.hidden = false;
+          toast('Принято для всех тайтлов · можно сбросить в Настройках → Дополнительно', { ok: true });
+        },
+      }, 'Принять для всех тайтлов');
       const gate = h('div', { class: `license-gate ${cb.checked ? 'unlocked' : ''}` },
         h('div', { class: 'license-gate-head' },
           icon('ic_info_outline', 'sm'),
           h('span', null, reasonText)),
-        h('label', { class: 'license-check' },
-          cb,
-          h('span', { class: 'license-box', 'aria-hidden': 'true' }, icon('ic_check', 'xs')),
-          h('span', { class: 'license-lbl' }, 'Принимаю уведомление и хочу продолжить просмотр в приложении')));
+        h('div', { class: 'license-gate-actions' },
+          h('label', { class: 'license-check' },
+            cb,
+            h('span', { class: 'license-box', 'aria-hidden': 'true' }, icon('ic_check', 'xs')),
+            h('span', { class: 'license-lbl' }, 'Принимаю уведомление для этого тайтла')),
+          acceptAllBtn));
       const syncGate = () => {
         const ok = cb.checked;
         setAccepted(ok);
@@ -300,6 +319,14 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
       };
       cb.addEventListener('change', syncGate);
       syncGate();
+      ctx.setOnShow(() => {
+        if (isGlobalAccepted() && gate.isConnected) {
+          gate.remove();
+          slot.replaceChildren(mountWatch());
+          slot.hidden = false;
+        }
+        wb?.repaint?.();
+      });
       const wrap = h('div', { class: 'license-wrap' }, gate, slot);
       wrap.repaint = () => wb?.repaint?.();
       wrap.dispose = () => wb?.dispose?.();

@@ -92,6 +92,22 @@ async function main() {
   if (prefs.get('ECONOMY_MODE')) document.documentElement.classList.add('economy'); // режим экономии: без анимаций
   if (prefs.get('REDUCED_FX')) document.documentElement.classList.add('reduced-fx'); // упрощённые эффекты: без blur/теней
   initDragScroll(); // ЛКМ + движение = прокрутка, как пальцем в мобильном приложении
+  // Показываем рамку фокуса только при реальной навигации с клавиатуры — клики мышью и касания её мгновенно снимают
+  const clearKbdFocus = () => document.documentElement.classList.remove('kbd-nav');
+  document.addEventListener('pointerdown', clearKbdFocus, { capture: true, passive: true });
+  document.addEventListener('mousedown', clearKbdFocus, { capture: true, passive: true });
+  document.addEventListener('touchstart', clearKbdFocus, { capture: true, passive: true });
+  document.addEventListener('keydown', (e) => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    if (e.key === 'Tab') {
+      document.documentElement.classList.add('kbd-nav');
+    } else if (/^Arrow(Up|Down|Left|Right)$/.test(e.key)) {
+      const tag = document.activeElement?.tagName;
+      if (tag !== 'INPUT' && tag !== 'TEXTAREA' && tag !== 'SELECT') {
+        document.documentElement.classList.add('kbd-nav');
+      }
+    }
+  }, true);
   const pressed = (el) => el.closest('button, a, label, [role="button"], [role="tab"], .menu-item') || el;
   let lastClick = null;
   document.addEventListener('click', (e) => {

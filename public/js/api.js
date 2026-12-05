@@ -140,7 +140,7 @@ export const api = {
 // Удобные обёртки над эндпоинтами бекенда
 export const A = {
   // config
-  toggles: () => api.get('config/toggles', { version_code: 26090418, is_beta: false, is_api_alt: mirrorEnabled() }).then((tg) => {
+  toggles: () => api.get('config/toggles', { version_code: 26101718, is_beta: false, is_api_alt: mirrorEnabled() }).then((tg) => {
     if (tg.staticDomain) prefs.set('STATIC_DOMAIN', tg.staticDomain);
     if (typeof tg.shouldUseMirrorUrls === 'boolean') prefs.set('SHOULD_USE_MIRROR_URLS', tg.shouldUseMirrorUrls);
     // BASE_URL / EDITOR_URL / IFRAME-адреса тоже на зеркало

@@ -878,7 +878,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .settings { container-type: inline-size; }
 .settings-in { display: grid; grid-template-columns: 228px minmax(0, 680px); gap: 0 20px; padding: 8px 12px 32px; }
 .settings-nav { position: sticky; top: calc(var(--appbar-h) + 8px); align-self: start; display: flex; flex-direction: column; gap: 2px; }
-.settings-tab { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 16px; border-radius: 22px; color: var(--text2);
+.settings-tab { display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 16px; border-radius: 22px; border: 1px solid transparent; color: var(--text2);
   font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 15px; text-align: left; white-space: nowrap; }
 .settings-tab .ic { color: var(--icon); flex: none; }
 .settings-tab:hover { background: var(--block); color: var(--text); }
@@ -1247,21 +1247,64 @@ html.reduced-fx[data-nav="dock"] #bottomnav {
 }
 html.reduced-fx[data-nav="dock"] #bottomnav .dock-indicator { box-shadow: none; }
 
-/* ---------- Масштаб интерфейса (Настройки → Внешний вид) ---------- */
+/* ---------- Сворачиваемые настройки (единый стиль с .menu-item) ---------- */
 .scale-control {
-  margin: 6px 14px 10px; padding: 14px 16px; border-radius: 16px;
-  background: var(--block); border: 1px solid var(--sep);
-  display: flex; flex-direction: column; gap: 10px; min-width: 0;
+  margin: 0; padding: 0; border-radius: 0;
+  background: transparent; border: 0;
+  display: flex; flex-direction: column; gap: 0; min-width: 0;
 }
-.scale-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.scale-control:not(.is-foldable) {
+  margin: 6px calc(var(--gutter) - 4px) 10px; padding: 14px 16px; border-radius: 14px;
+  background: var(--block); border: 1px solid var(--sep); gap: 10px;
+}
+.scale-control.is-foldable { overflow: visible; }
+.scale-head { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.scale-head.fold-toggle {
+  user-select: none;
+  transition: background .16s ease;
+}
+.scale-head.fold-toggle:focus-visible { outline: none; }
+.fold-chev {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; color: var(--text3); flex: none;
+  transform: rotate(90deg);
+  transition: transform .22s cubic-bezier(.22, 1, .36, 1), color .16s ease;
+}
+.scale-control.is-collapsed .fold-chev { transform: rotate(0deg); }
+.fold-body {
+  display: grid; grid-template-rows: 1fr; opacity: 1;
+  transition: grid-template-rows .24s cubic-bezier(.22, 1, .36, 1), opacity .18s ease;
+}
+.scale-control.is-collapsed .fold-body {
+  grid-template-rows: 0fr; opacity: 0; pointer-events: none;
+}
+.fold-inner {
+  overflow: hidden; min-height: 0;
+  display: flex; flex-direction: column; gap: 12px;
+  margin: 4px calc(var(--gutter) - 4px) 10px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: var(--block);
+  border: 1px solid var(--sep);
+  transition: padding .22s cubic-bezier(.22, 1, .36, 1), margin .22s cubic-bezier(.22, 1, .36, 1), border-color .18s ease;
+}
+.scale-control.is-collapsed .fold-inner {
+  margin-top: 0; margin-bottom: 0;
+  padding-top: 0; padding-bottom: 0;
+  border-width: 0;
+  border-color: transparent;
+}
 .scale-head .ic { color: var(--icon); flex: none; }
 .scale-title { font-weight: 500; font-size: 15px; min-width: 0; line-height: 1.25; }
 .scale-head-end { display: inline-flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .scale-sub { font-size: 12.5px; line-height: 1.4; color: var(--text2); }
+.glass-auto-hint { font-size: 12px; color: var(--text3); line-height: 1.38; }
+.glass-auto-hint[hidden] { display: none; }
 .scale-val {
-  font-family: 'Google Sans', 'Roboto', sans-serif; font-weight: 600; font-size: 15px;
-  font-variant-numeric: tabular-nums; text-align: right; color: var(--carmine); white-space: nowrap;
+  font-family: 'Google Sans', 'Roboto', sans-serif; font-weight: 600; font-size: 14px;
+  font-variant-numeric: tabular-nums; text-align: right; color: var(--text2); white-space: nowrap;
 }
+.scale-val.is-muted { color: var(--text3); font-weight: 500; }
 .scale-reset {
   padding: 5px 10px; border-radius: 10px; font-size: 12px; font-weight: 500; white-space: nowrap;
   background: var(--btn2); color: var(--text); transition: background .15s, transform .15s;
@@ -1277,19 +1320,21 @@ html.reduced-fx[data-nav="dock"] #bottomnav .dock-indicator { box-shadow: none; 
 .scale-step:hover { background: var(--sep); }
 .scale-step:active { transform: scale(.92); }
 .scale-slider {
-  flex: 1; min-width: 0; accent-color: var(--carmine); height: 6px; cursor: pointer;
+  flex: 1; width: 100%; min-width: 0; accent-color: var(--carmine); height: 6px; cursor: pointer;
 }
 .scale-presets { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
 .scale-chip {
-  padding: 6px 4px; border-radius: 10px; font-size: 12.5px; font-weight: 500; text-align: center;
+  padding: 7px 6px; border-radius: 10px; font-size: 12.5px; font-weight: 500; text-align: center;
   font-variant-numeric: tabular-nums; background: var(--btn2); color: var(--text2);
   border: 1px solid transparent; transition: background .16s, color .16s, border-color .16s;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .scale-chip:hover { color: var(--text); background: var(--sep); }
 .scale-chip.on {
   background: color-mix(in srgb, var(--carmine) 16%, transparent);
   color: var(--carmine); border-color: color-mix(in srgb, var(--carmine) 40%, transparent);
 }
+.menu-item.is-info { opacity: .88; }
 
 /* ---------- Подтверждение просмотра лицензированного / регионального тайтла ---------- */
 .license-wrap { display: flex; flex-direction: column; gap: 12px; width: 100%; }
@@ -1313,9 +1358,16 @@ html.reduced-fx[data-nav="dock"] #bottomnav .dock-indicator { box-shadow: none; 
 }
 .license-gate.unlocked .license-gate-head { display: none; }
 .license-gate-head .ic { color: var(--warning); flex: none; }
+.license-gate-actions {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px 14px;
+}
 .license-check {
-  display: inline-flex; align-items: center; gap: 10px;
-  cursor: pointer; user-select: none; min-height: 32px;
+  display: inline-flex; align-items: center; gap: 10px; flex: 1 1 220px;
+  cursor: pointer; user-select: none; min-height: 36px;
+}
+.license-all-btn {
+  height: 36px; padding: 0 14px; font-size: 13px; border-radius: 18px; flex: none;
 }
 .license-cb { position: absolute; opacity: 0; width: 1px; height: 1px; pointer-events: none; }
 .license-box {
@@ -1332,12 +1384,13 @@ html.reduced-fx[data-nav="dock"] #bottomnav .dock-indicator { box-shadow: none; 
   background: var(--green); border-color: var(--green);
 }
 .license-cb:checked + .license-box .ic { opacity: 1; transform: scale(1); }
-.license-cb:focus-visible + .license-box { outline: 2px solid var(--carmine); outline-offset: 2px; }
+html.kbd-nav .license-cb:focus-visible + .license-box { box-shadow: 0 0 0 2px color-mix(in srgb, var(--carmine) 68%, transparent); }
 .license-lbl { font-size: 13.5px; font-weight: 500; color: var(--text); line-height: 1.3; }
 .license-watch-slot:not([hidden]) { animation: content-in .24s cubic-bezier(.22, 1, .36, 1); }
 @media (max-width: 720px) {
   .license-wrap { align-items: stretch; text-align: left; }
   .license-watch-slot .watch-row { justify-content: center; }
+  .license-all-btn { width: 100%; }
 }
 html.reduced-fx .player-menu,
 html.reduced-fx .party-panel,
@@ -1735,22 +1788,32 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 .stars.pick button { transition: color .15s var(--ease-std), transform .2s var(--ease-out); }
 .stars.pick button:hover { transform: scale(1.18); }
 .stars.pick button:active { transform: scale(.92); }
-/* клавиатура: видимое кольцо фокуса (мышью — без него) */
-button:focus-visible, a:focus-visible, .menu-item:focus-visible, .release-card:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--carmine); outline-offset: 2px; }
-:root[data-theme="dark"] :is(button, a, .menu-item, .release-card, [tabindex]):focus-visible { outline-color: var(--accent); }
-/* В нижней и боковой навигации акцент фокуса идёт по скруглённой плашке .pill — без грубой квадратной рамки вокруг ячейки.
-   В плавающем доке и верхней панели подсвечивается сама кнопка, чтобы не рисовать лишний овал вокруг мини-иконки */
-#bottomnav .nav-item:focus-visible, #rail .nav-item:focus-visible, #topnav .nav-item:focus-visible { outline: none; }
-:root:not([data-nav="dock"]) #bottomnav .nav-item:focus-visible .pill, #rail .nav-item:focus-visible .pill {
-  box-shadow: 0 0 0 2px var(--carmine), 0 0 0 5px color-mix(in srgb, var(--carmine) 24%, transparent);
+/* Клавиатурный фокус: показывается ТОЛЬКО при навигации клавиатурой (html.kbd-nav) — клики мышью и касания никогда не рисуют рамки */
+button:focus, a:focus, .menu-item:focus, .release-card:focus, [tabindex]:focus,
+button:focus-visible, a:focus-visible, .menu-item:focus-visible, .release-card:focus-visible, [tabindex]:focus-visible {
+  outline: none;
 }
-:root[data-theme="dark"]:not([data-nav="dock"]) #bottomnav .nav-item:focus-visible .pill,
-:root[data-theme="dark"] #rail .nav-item:focus-visible .pill {
-  box-shadow: 0 0 0 2px rgba(255,255,255,.78), 0 0 0 5px rgba(240,78,92,.32);
+html.kbd-nav :is(button, a, .menu-item, .release-card, [tabindex]):focus-visible {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--carmine) 68%, transparent);
 }
-:root[data-nav="dock"] #bottomnav .nav-item:focus-visible,
-:root[data-nav="top"] #topnav .nav-item:focus-visible {
-  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--carmine) 72%, rgba(255,255,255,.45));
+:root[data-theme="dark"].kbd-nav :is(button, a, .menu-item, .release-card, [tabindex]):focus-visible {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .36);
+}
+/* В нижней и боковой навигации акцент клавиатурного фокуса идёт по скруглённой плашке .pill */
+#bottomnav .nav-item:focus-visible, #rail .nav-item:focus-visible, #topnav .nav-item:focus-visible {
+  outline: none; box-shadow: none;
+}
+:root.kbd-nav:not([data-nav="dock"]) #bottomnav .nav-item:focus-visible .pill,
+:root.kbd-nav #rail .nav-item:focus-visible .pill {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--carmine) 72%, transparent);
+}
+:root[data-theme="dark"].kbd-nav:not([data-nav="dock"]) #bottomnav .nav-item:focus-visible .pill,
+:root[data-theme="dark"].kbd-nav #rail .nav-item:focus-visible .pill {
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, .44);
+}
+:root.kbd-nav[data-nav="dock"] #bottomnav .nav-item:focus-visible,
+:root.kbd-nav[data-nav="top"] #topnav .nav-item:focus-visible {
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--carmine) 62%, rgba(255, 255, 255, .35));
 }
 
 /* ---------- Lottie (js/lottie.js) ---------- */
@@ -2048,45 +2111,45 @@ html.tv-mode .skip-watch {
 }
 html.tv-mode:not(.no-tv-hints) #viewport { padding-bottom: 58px; }
 
-/* Кинотеатральный мягкий фокус для пульта Android TV */
-.tv-focus {
+/* Кинотеатральный мягкий фокус для пульта Android TV (строго изолирован внутри html.tv-mode) */
+html.tv-mode .tv-focus {
   outline: 2.5px solid var(--carmine) !important;
   outline-offset: 3px !important;
   box-shadow: 0 0 0 6px color-mix(in srgb, var(--carmine) 20%, transparent), 0 10px 28px rgba(0, 0, 0, .28) !important;
   position: relative;
   z-index: 5;
 }
-:root[data-theme="dark"] .tv-focus {
+:root[data-theme="dark"].tv-mode .tv-focus {
   outline-color: rgba(255, 255, 255, .92) !important;
   box-shadow: 0 0 0 5px rgba(240, 78, 92, .36), 0 12px 32px rgba(0, 0, 0, .52) !important;
 }
-#rail .nav-item.tv-focus {
+html.tv-mode #rail .nav-item.tv-focus {
   outline: none !important;
   box-shadow: none !important;
 }
-#rail .nav-item.tv-focus .pill {
+html.tv-mode #rail .nav-item.tv-focus .pill {
   background: color-mix(in srgb, var(--carmine) 24%, var(--nav-ind)) !important;
   box-shadow: 0 0 0 2.5px rgba(255, 255, 255, .9), 0 0 18px rgba(240, 78, 92, .42) !important;
   transform: scale(1.06);
 }
-.player-overlay .tv-focus {
+html.tv-mode .player-overlay .tv-focus {
   outline: 2.5px solid rgba(255, 255, 255, .95) !important;
   outline-offset: 3px !important;
   box-shadow: 0 0 0 6px rgba(240, 78, 92, .48), 0 8px 26px rgba(0, 0, 0, .55) !important;
   background: rgba(255, 255, 255, .18) !important;
 }
-.player-overlay .skip-go.tv-focus {
+html.tv-mode .player-overlay .skip-go.tv-focus {
   background: var(--carmine) !important;
   color: #fff !important;
   transform: scale(1.05);
 }
-.player-overlay .seek.tv-focus {
+html.tv-mode .player-overlay .seek.tv-focus {
   outline: none !important;
   box-shadow: none !important;
   background: transparent !important;
 }
-.player-overlay .seek.tv-focus .segs { height: 9px; }
-.player-overlay .seek.tv-focus .knob {
+html.tv-mode .player-overlay .seek.tv-focus .segs { height: 9px; }
+html.tv-mode .player-overlay .seek.tv-focus .knob {
   transform: translateX(-50%) scale(1.38);
   box-shadow: 0 0 0 4px rgba(255, 255, 255, .92), 0 0 18px rgba(240, 78, 92, .8);
 }
@@ -2252,72 +2315,91 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
 :root[data-card-size="large"] .release-row .poster { width: 122px; }
 
 /* ==========================================================================
-   Режим «Жидкое стекло» v2 (умный гибрид: живой GPU-blur на плавающих слоях,
-   дымчатая оптика в тёмной теме, нулевые лаги при прокрутке)
+   Режим «Жидкое стекло» v3:
+   - Бесцветный чистый хрусталь по умолчанию + произвольный оттенок интерфейса
+   - Расширенная iOS-прозрачность (10–90%)
+   - Мягкое цветное стекло для цветных кнопок (статусы, избранное, «Смотреть»)
+   - Умный гибрид GPU-blur без тормозов при прокрутке
    ========================================================================== */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) {
-  /* Оптический потолок blur 20px даёт премиальный эффект при 3-4× меньшей нагрузке на GPU */
-  --g-blur: min(var(--glass-blur, 16px), 20px);
-  --g-alpha: var(--glass-alpha, 62%);
-  --g-refract: var(--glass-refract, 0.55);
-  --g-sat: var(--glass-sat, 165%);
+  --g-blur: min(var(--glass-blur, 18px), 22px);
+  --g-alpha: var(--glass-alpha, 42%);
+  --g-refract: var(--glass-refract, 0.66);
+  --g-sat: var(--glass-sat, 175%);
   --g-bright: 1.03;
+  --g-base: #ffffff;
 
-  /* Светлая тема: чистый молочный хрусталь */
-  --g-nav: color-mix(in srgb, #ffffff var(--g-alpha), rgba(246, 248, 255, 0.14));
-  --g-surf: color-mix(in srgb, #ffffff calc(var(--g-alpha) + 12%), rgba(244, 247, 255, 0.16));
-  --g-edge: rgba(255, 255, 255, calc(0.45 + var(--g-refract) * 0.45));
-  --g-edge-bot: rgba(20, 28, 48, 0.08);
-  --g-border: rgba(20, 28, 48, calc(0.06 + var(--g-refract) * 0.07));
+  /* Светлая тема: чистое бесцветное стекло */
+  --g-nav: color-mix(in srgb, var(--g-base) var(--g-alpha), transparent);
+  --g-bar: color-mix(in srgb, var(--g-base) var(--g-alpha), transparent);
+  --g-surf: color-mix(in srgb, var(--g-base) min(92%, calc(var(--g-alpha) + 16%)), transparent);
+  --g-edge: rgba(255, 255, 255, calc(0.50 + var(--g-refract) * 0.42));
+  --g-edge-bot: rgba(0, 0, 0, 0.06);
+  --g-border: rgba(0, 0, 0, calc(0.06 + var(--g-refract) * 0.06));
   --g-sheen: linear-gradient(155deg,
     rgba(255, 255, 255, calc(0.24 + var(--g-refract) * 0.28)) 0%,
     rgba(255, 255, 255, 0.04) 44%,
-    rgba(255, 255, 255, calc(0.06 + var(--g-refract) * 0.1)) 100%);
+    rgba(255, 255, 255, calc(0.05 + var(--g-refract) * 0.09)) 100%);
   --g-lens: linear-gradient(180deg,
-    color-mix(in srgb, var(--carmine) 14%, rgba(255, 255, 255, 0.88)) 0%,
-    color-mix(in srgb, var(--carmine) 8%, rgba(245, 247, 255, 0.64)) 100%);
-  --g-lens-border: color-mix(in srgb, var(--carmine) 22%, rgba(255, 255, 255, 0.72));
-  --g-shadow: 0 12px 32px rgba(15, 23, 42, 0.12), 0 2px 8px rgba(15, 23, 42, 0.06);
+    rgba(255, 255, 255, calc(0.62 + var(--g-refract) * 0.24)) 0%,
+    rgba(255, 255, 255, calc(0.36 + var(--g-refract) * 0.16)) 100%);
+  --g-lens-border: rgba(0, 0, 0, calc(0.08 + var(--g-refract) * 0.08));
+  --g-shadow: 0 12px 32px rgba(0, 0, 0, 0.10), 0 2px 8px rgba(0, 0, 0, 0.05);
+}
+
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-glass-tint="1"] {
+  --g-base: color-mix(in srgb, var(--glass-tint) var(--glass-tint-strength, 28%), #ffffff);
+  --g-border: color-mix(in srgb, var(--glass-tint) 24%, rgba(0, 0, 0, calc(0.06 + var(--g-refract) * 0.05)));
+  --g-lens: linear-gradient(180deg,
+    color-mix(in srgb, var(--glass-tint) 18%, rgba(255, 255, 255, 0.80)) 0%,
+    color-mix(in srgb, var(--glass-tint) 10%, rgba(255, 255, 255, 0.56)) 100%);
+  --g-lens-border: color-mix(in srgb, var(--glass-tint) 32%, rgba(255, 255, 255, 0.65));
 }
 
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) {
-  /* Тёмная тема: дымчатый обсидиановый хрусталь — без мутного серого и без грубой белой рамки */
-  --g-bright: 1.07;
-  --g-nav: color-mix(in srgb, #101218 var(--g-alpha), rgba(14, 16, 24, 0.14));
-  --g-surf: color-mix(in srgb, #171922 calc(var(--g-alpha) + 14%), rgba(18, 20, 28, 0.18));
-  --g-edge: rgba(255, 255, 255, calc(0.07 + var(--g-refract) * 0.17));
-  --g-edge-bot: rgba(0, 0, 0, 0.44);
-  --g-border: rgba(255, 255, 255, calc(0.05 + var(--g-refract) * 0.09));
+  /* Тёмная тема: чистое бесцветное дымчатое стекло, бесшовно сливающееся с тёмным фоном */
+  --g-bright: 1.02;
+  --g-base: #121214;
+  --g-nav: color-mix(in srgb, var(--g-base) var(--g-alpha), transparent);
+  --g-bar: color-mix(in srgb, var(--g-base) var(--g-alpha), transparent);
+  --g-surf: color-mix(in srgb, var(--g-base) min(90%, calc(var(--g-alpha) + 14%)), transparent);
+  --g-edge: rgba(255, 255, 255, calc(0.06 + var(--g-refract) * 0.12));
+  --g-edge-bot: rgba(0, 0, 0, 0.36);
+  --g-border: rgba(255, 255, 255, calc(0.05 + var(--g-refract) * 0.08));
   --g-sheen: linear-gradient(150deg,
-    rgba(255, 255, 255, calc(0.03 + var(--g-refract) * 0.10)) 0%,
+    rgba(255, 255, 255, calc(0.03 + var(--g-refract) * 0.07)) 0%,
     rgba(255, 255, 255, 0.01) 42%,
     rgba(255, 255, 255, 0) 68%,
-    rgba(255, 255, 255, calc(var(--g-refract) * 0.035)) 100%);
+    rgba(255, 255, 255, calc(var(--g-refract) * 0.025)) 100%);
   --g-lens: linear-gradient(180deg,
-    rgba(255, 255, 255, calc(0.11 + var(--g-refract) * 0.08)) 0%,
-    rgba(255, 255, 255, calc(0.04 + var(--g-refract) * 0.04)) 100%);
-  --g-lens-border: rgba(255, 255, 255, calc(0.10 + var(--g-refract) * 0.14));
-  --g-shadow: 0 14px 36px rgba(0, 0, 0, 0.48), 0 2px 8px rgba(0, 0, 0, 0.28);
+    rgba(255, 255, 255, calc(0.08 + var(--g-refract) * 0.06)) 0%,
+    rgba(255, 255, 255, calc(0.03 + var(--g-refract) * 0.03)) 100%);
+  --g-lens-border: rgba(255, 255, 255, calc(0.08 + var(--g-refract) * 0.10));
+  --g-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.24);
 }
 
-/* Статичный фиксированный фоновый свет вместо тяжёлого background-attachment: fixed (нулевые лаги скролла) */
-:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) body::before {
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-glass-tint="1"] {
+  --g-base: color-mix(in srgb, var(--glass-tint) var(--glass-tint-strength, 28%), #121214);
+  --g-border: color-mix(in srgb, var(--glass-tint) 24%, rgba(255, 255, 255, calc(0.06 + var(--g-refract) * 0.07)));
+  --g-edge: color-mix(in srgb, var(--glass-tint) 18%, rgba(255, 255, 255, calc(0.07 + var(--g-refract) * 0.12)));
+  --g-lens: linear-gradient(180deg,
+    color-mix(in srgb, var(--glass-tint) 22%, rgba(255, 255, 255, calc(0.08 + var(--g-refract) * 0.05))) 0%,
+    color-mix(in srgb, var(--glass-tint) 12%, rgba(255, 255, 255, 0.03)) 100%);
+  --g-lens-border: color-mix(in srgb, var(--glass-tint) 34%, rgba(255, 255, 255, calc(0.08 + var(--g-refract) * 0.10)));
+}
+
+/* Мягкий фоновый свет включается ТОЛЬКО когда пользователь выбрал оттенок стекла — бесцветный режим остаётся чистым */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-glass-tint="1"] body::before {
   content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; contain: strict;
   background:
-    radial-gradient(ellipse 64% 48% at 14% 6%, color-mix(in srgb, var(--carmine) 11%, transparent), transparent 68%),
-    radial-gradient(ellipse 58% 46% at 86% 90%, color-mix(in srgb, var(--purple) 11%, transparent), transparent 70%);
+    radial-gradient(ellipse 64% 48% at 14% 6%, color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.42), transparent), transparent 68%),
+    radial-gradient(ellipse 58% 46% at 86% 90%, color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.34), transparent), transparent 70%);
 }
 
-/* СЛОЙ 1: Живое GPU-стекло (только закреплённые, плавающие и оверлейные панели) */
+/* СЛОЙ 1A: Плавающие и верхние стеклянные оболочки навигации (с деликатным бликом и гранями) */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
-  #rail,
   #bottomnav,
-  #topnav,
-  .appbar,
-  .tabbar,
-  .settings-nav,
-  .wchips,
-  .filter-actions
+  #topnav
 ) {
   background-color: var(--g-nav) !important;
   background-image: var(--g-sheen) !important;
@@ -2326,16 +2408,52 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
   border-color: var(--g-border) !important;
 }
 
+/* СЛОЙ 1B: Бесшовные закреплённые полосы и боковая панель — ровное матовое стекло без диагональных ступенек и «огрызков» */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
+  #rail,
+  .appbar,
+  .tabbar,
+  .wchips,
+  .filter-actions,
+  .comment-input:not(.inline):not(.top):not(.ai-composer),
+  .comment-input.top.sticky
+) {
+  background-color: var(--g-bar) !important;
+  background-image: none !important;
+  backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+  border-color: var(--g-border) !important;
+}
+/* Полоса разделов настроек на широком экране остаётся полностью прозрачной и бесшовной; стекло включается только в узкой полосе-ленте */
+@container (max-width: 640px) {
+  :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .settings-nav {
+    background-color: var(--g-bar) !important;
+    background-image: none !important;
+    backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+    -webkit-backdrop-filter: blur(var(--g-blur)) saturate(var(--g-sat));
+    border-bottom-color: var(--g-border) !important;
+  }
+}
+/* Поле ввода AI-чата не накладывает непрозрачную полосу поверх фона */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .comment-input.ai-composer {
+  background: transparent;
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .ai-composer textarea {
+  background-color: color-mix(in srgb, var(--g-nav) 86%, transparent);
+  border-color: var(--g-border);
+  box-shadow: inset 0 1px 0 var(--g-edge);
+}
+
 /* Единая стеклянная кромка для всех 4 видов панели навигации */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) #rail {
-  box-shadow: inset -1px 0 0 var(--g-border), inset 0 1px 0 var(--g-edge);
+  box-shadow: inset -1px 0 0 var(--g-border);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) #topnav {
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 6px 20px rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 6px 20px rgba(0, 0, 0, 0.16);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="bottom"] #bottomnav {
   position: absolute; left: 0; right: 0; bottom: 0;
-  box-shadow: inset 0 1px 0 var(--g-edge), 0 -8px 24px rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 -8px 24px rgba(0, 0, 0, 0.20);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="bottom"] #viewport {
   padding-bottom: calc(var(--bottomnav-h, 66px) + 8px);
@@ -2358,7 +2476,17 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
   box-shadow:
     inset 0 1px 0 var(--g-edge),
     inset 0 -1px 0 var(--g-edge-bot),
-    0 4px 14px rgba(0, 0, 0, 0.16);
+    0 4px 14px rgba(0, 0, 0, 0.12);
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="dock"] #bottomnav .dock-indicator,
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="top"] #topnav .nav-item.active,
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="bottom"] #bottomnav .nav-item.active .pill,
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) #rail .nav-item.active .pill,
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .settings-tab.active {
+  box-shadow:
+    inset 0 1px 0 var(--g-edge),
+    inset 0 -1px 0 var(--g-edge-bot),
+    0 6px 18px rgba(0, 0, 0, 0.24);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(#topnav .nav-item:hover:not(.active), .settings-tab:hover:not(.active)) {
   background: color-mix(in srgb, var(--text) 7%, transparent);
@@ -2367,7 +2495,7 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
   background: color-mix(in srgb, var(--text) 8%, transparent);
 }
 
-/* Поиск, диалоги, поповеры и баннеры с живым GPU-стеклом (ограниченное число слоёв) */
+/* Поиск, диалоги, поповеры и баннеры с живым GPU-стеклом */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .searchbar {
   background: color-mix(in srgb, var(--g-nav) 82%, transparent);
   background-image: var(--g-sheen);
@@ -2380,8 +2508,9 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
   .dialog,
   .popover,
+  .party-popover,
   .party-pick-banner,
-  #tv-hints,
+  #tv-hints:not(.in-player),
   #toast
 ) {
   background-color: var(--g-nav);
@@ -2391,38 +2520,139 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot);
 }
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) #toast {
+  color: var(--text);
+  border-radius: 14px;
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.party-popover, .party-dialog) .party-foot {
+  background: color-mix(in srgb, var(--g-base) min(74%, calc(var(--g-alpha) + 18%)), transparent);
+  backdrop-filter: blur(12px) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(12px) saturate(var(--g-sat));
+  border-top-color: var(--g-border);
+}
 
-/* Карточка релиза (.rel-hero): стеклянные кнопки, бейджи и прогресс-кнопка поверх размытого постера */
+/* Нейтральные стеклянные кнопки и элементы на карточке релиза и в интерфейсе */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero :is(
   .list-btn:not(.tag),
   .badge:not(.rating),
   .btn-tonal,
-  .fav-btn,
-  .rel-note
+  .fav-btn:not(.on),
+  .rel-note,
+  .license-gate:not(.unlocked)
 ) {
   background-color: var(--g-nav);
   background-image: var(--g-sheen);
   backdrop-filter: blur(min(var(--g-blur), 14px)) saturate(var(--g-sat)) brightness(var(--g-bright));
   -webkit-backdrop-filter: blur(min(var(--g-blur), 14px)) saturate(var(--g-sat)) brightness(var(--g-bright));
   border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-edge), 0 6px 18px rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 6px 18px rgba(0, 0, 0, 0.16);
 }
-:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero .btn-watch {
-  border: 1px solid rgba(255, 255, 255, calc(0.14 + var(--g-refract) * 0.16));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 8px 24px rgba(0, 0, 0, 0.26);
+
+/* Мягкое цветное стекло для кнопок статусов («Смотрю», «В планах», «Просмотрено», «Отложено», «Брошено», «Избранное») */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag {
+  background-color: color-mix(in srgb, var(--tag) 18%, rgba(255, 255, 255, 0.56)) !important;
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.44) 0%, transparent 56%) !important;
+  backdrop-filter: blur(min(var(--g-blur), 14px)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(min(var(--g-blur), 14px)) saturate(var(--g-sat));
+  border: 1px solid color-mix(in srgb, var(--tag) 52%, rgba(255, 255, 255, 0.42)) !important;
+  color: color-mix(in srgb, var(--tag) 84%, #111) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 6px 18px color-mix(in srgb, var(--tag) 16%, rgba(0, 0, 0, 0.08));
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag .ic {
+  color: inherit;
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag {
+  background-color: color-mix(in srgb, var(--tag) 22%, rgba(16, 16, 20, 0.34)) !important;
+  background-image: linear-gradient(155deg, color-mix(in srgb, var(--tag) 18%, rgba(255, 255, 255, 0.16)) 0%, transparent 58%) !important;
+  border: 1px solid color-mix(in srgb, var(--tag) 54%, rgba(255, 255, 255, 0.18)) !important;
+  color: color-mix(in srgb, var(--tag) 88%, #fff) !important;
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--tag) 28%, rgba(255, 255, 255, 0.24)), 0 6px 18px color-mix(in srgb, var(--tag) 14%, rgba(0, 0, 0, 0.26));
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag:hover {
+  filter: brightness(1.06);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .fav-btn.on {
+  background-color: color-mix(in srgb, #ff4d6d 20%, rgba(255, 255, 255, 0.56)) !important;
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.42) 0%, transparent 56%) !important;
+  backdrop-filter: blur(min(var(--g-blur), 14px)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(min(var(--g-blur), 14px)) saturate(var(--g-sat));
+  border: 1px solid color-mix(in srgb, #ff4d6d 50%, rgba(255, 255, 255, 0.4)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 6px 18px rgba(255, 77, 109, 0.18);
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .fav-btn.on {
+  background-color: color-mix(in srgb, #ff4d6d 24%, rgba(16, 16, 20, 0.36)) !important;
+  border-color: color-mix(in srgb, #ff4d6d 52%, rgba(255, 255, 255, 0.18)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 6px 18px rgba(0, 0, 0, 0.28);
+}
+
+/* Мягкое цветное стекло для главных CTA-кнопок («Смотреть», «Продолжить», основные кнопки диалогов) */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .btn-primary:not(.resume) {
+  background-color: color-mix(in srgb, var(--carmine) 76%, rgba(255, 255, 255, 0.24)) !important;
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.04) 52%, transparent 100%) !important;
+  backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat));
+  border: 1px solid color-mix(in srgb, var(--carmine) 54%, rgba(255, 255, 255, 0.56)) !important;
+  color: #fff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52), 0 8px 24px color-mix(in srgb, var(--carmine) 24%, rgba(0, 0, 0, 0.14));
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .btn-primary:not(.resume) {
+  background-color: rgba(255, 255, 255, calc(0.16 + var(--g-refract) * 0.08)) !important;
+  background-image: linear-gradient(160deg,
+    rgba(255, 255, 255, calc(0.22 + var(--g-refract) * 0.12)) 0%,
+    rgba(255, 255, 255, 0.04) 54%,
+    rgba(255, 255, 255, 0.08) 100%) !important;
+  backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat)) brightness(1.12);
+  -webkit-backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat)) brightness(1.12);
+  border: 1px solid rgba(255, 255, 255, calc(0.24 + var(--g-refract) * 0.16)) !important;
+  color: #fff !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.40), inset 0 -1px 0 rgba(0, 0, 0, 0.24), 0 10px 26px rgba(0, 0, 0, 0.28);
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-glass-tint="1"] .btn-primary:not(.resume) {
+  background-color: color-mix(in srgb, var(--glass-tint) 32%, rgba(255, 255, 255, 0.16)) !important;
+  border-color: color-mix(in srgb, var(--glass-tint) 52%, rgba(255, 255, 255, 0.30)) !important;
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .btn-primary:not(.resume):hover {
+  filter: brightness(1.08);
+}
+
+/* Прогресс-кнопка «Продолжить · N серия» в режиме стекла (светлая и тёмная темы) */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero .btn-watch.resume {
+  background: linear-gradient(90deg,
+    color-mix(in srgb, var(--carmine) 62%, rgba(255, 255, 255, 0.28)) 0 var(--p),
+    rgba(255, 255, 255, 0.56) var(--p) 100%) !important;
+  color: #141418 !important;
+  backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat));
+  -webkit-backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat));
+  border: 1px solid color-mix(in srgb, var(--carmine) 34%, rgba(255, 255, 255, 0.65)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 8px 24px rgba(0, 0, 0, 0.14);
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero .btn-watch.resume {
   background: linear-gradient(90deg,
-    color-mix(in srgb, var(--carmine) 68%, rgba(255, 255, 255, 0.18)) 0 var(--p),
-    rgba(255, 255, 255, 0.13) var(--p) 100%) !important;
-  color: #fff;
-  backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(var(--g-sat));
-  border: 1px solid rgba(255, 255, 255, calc(0.12 + var(--g-refract) * 0.14));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 10px 28px rgba(0, 0, 0, 0.32);
+    color-mix(in srgb, var(--carmine) 54%, rgba(255, 255, 255, 0.18)) 0 var(--p),
+    rgba(255, 255, 255, 0.14) var(--p) 100%) !important;
+  color: #fff !important;
+  border: 1px solid rgba(255, 255, 255, calc(0.18 + var(--g-refract) * 0.14)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 10px 28px rgba(0, 0, 0, 0.30);
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero .btn-watch.resume .ic {
   color: #fff;
+}
+
+/* Активные цветные чипы, переключатели и блок лицензии в режиме стекла */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.chip.on, .scale-chip.on) {
+  background: color-mix(in srgb, var(--carmine) 20%, var(--g-nav)) !important;
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.18) 0%, transparent 56%) !important;
+  border-color: color-mix(in srgb, var(--carmine) 46%, var(--g-border)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
+}
+:root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.chip.on, .scale-chip.on) {
+  color: color-mix(in srgb, var(--carmine) 78%, #fff);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .license-gate.unlocked {
+  background-color: color-mix(in srgb, var(--green) 16%, var(--g-nav));
+  background-image: var(--g-sheen);
+  border-color: color-mix(in srgb, var(--green) 48%, var(--g-border));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
 }
 
 /* Видеоплеер: лёгкое дымчатое стекло на верхних чипах, центральной кнопке, контролах, пропуске OP и меню */
@@ -2474,7 +2704,7 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
   border: 1px solid rgba(255, 255, 255, 0.65);
   box-shadow: inset 0 1px 0 #fff, 0 8px 24px rgba(0, 0, 0, 0.34);
 }
-:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.player-menu, .party-panel, .party-bubble) {
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.player-menu, .party-panel:not(.party-popover), .party-bubble, #tv-hints.in-player) {
   background: rgba(16, 18, 26, 0.72);
   background-image: linear-gradient(155deg, rgba(255,255,255,0.08) 0%, transparent 45%);
   backdrop-filter: blur(min(var(--g-blur), 16px)) saturate(1.6);
@@ -2482,51 +2712,104 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; box-shadow: none !
   border: 1px solid rgba(255, 255, 255, calc(0.09 + var(--g-refract) * 0.12));
   box-shadow: 0 14px 38px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .party-panel:not(.party-popover) .party-foot {
+  background: rgba(16, 18, 26, 0.58);
+  backdrop-filter: blur(12px) saturate(1.5);
+  -webkit-backdrop-filter: blur(12px) saturate(1.5);
+  border-top-color: rgba(255, 255, 255, 0.10);
+}
 
-/* СЛОЙ 2: Нулевая нагрузка при скролле — оптический стеклянный блеск на карточках БЕЗ backdrop-filter */
+/* СЛОЙ 2: Нулевая нагрузка при скролле — оптический стеклянный блеск на карточках и раскрытых панелях БЕЗ backdrop-filter */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
   .card,
   .tile,
-  .scale-control,
-  .glass-control,
-  .stat
+  .stat,
+  .scale-control.is-foldable:not(.is-collapsed) .fold-inner
 ) {
   background-color: var(--g-surf);
   background-image: var(--g-sheen);
   border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-edge), 0 6px 20px rgba(0, 0, 0, 0.14);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 6px 20px rgba(0, 0, 0, 0.12);
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
   .card,
   .tile,
-  .scale-control,
-  .glass-control,
-  .stat
+  .stat,
+  .scale-control.is-foldable:not(.is-collapsed) .fold-inner
 ) {
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 8px 24px rgba(0, 0, 0, 0.30);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 8px 24px rgba(0, 0, 0, 0.28);
 }
 
 /* ==========================================================================
-   Элементы настроек: Студия «Жидкого стекла» и Редактор кнопок навигации
+   Элементы настроек: Студия «Жидкого стекла», палитра оттенков и Редактор кнопок навигации
    ========================================================================== */
-.glass-control {
-  margin: 6px 14px 10px; padding: 14px 16px; border-radius: 16px;
+.glass-control:not(.is-foldable) {
+  margin: 6px calc(var(--gutter) - 4px) 10px; border-radius: 14px;
   background: var(--block); border: 1px solid var(--sep);
-  display: flex; flex-direction: column; gap: 12px; min-width: 0;
+  padding: 14px 16px; gap: 12px;
 }
-.glass-presets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.glass-presets { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 380px) {
+  .glass-presets { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
 .glass-sliders {
-  display: flex; flex-direction: column; gap: 10px;
-  padding-top: 8px; border-top: 1px solid var(--sep);
+  display: flex; flex-direction: column; gap: 12px;
+  padding-top: 10px; border-top: 1px solid var(--sep);
 }
-.glass-slider-row { display: flex; flex-direction: column; gap: 4px; }
+.glass-sliders[hidden], .glass-tint-box[hidden], .glass-tint-strength[hidden] { display: none; }
+.glass-slider-row { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.glass-slider-row .scale-slider { flex: none; width: 100%; }
 .glass-slider-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
   font-size: 13px; color: var(--text2);
 }
 .glass-slider-val {
   font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums;
-  color: var(--text);
+  color: var(--text); white-space: nowrap; flex: none;
+}
+
+/* Палитра оттенков стекла + выбор произвольного цвета */
+.glass-tint-box {
+  display: flex; flex-direction: column; gap: 10px;
+  padding-top: 10px; border-top: 1px solid var(--sep);
+}
+.glass-swatches {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px;
+}
+.glass-swatch {
+  position: relative; width: 32px; height: 32px; border-radius: 50%; flex: none;
+  border: 2px solid var(--sep);
+  background: var(--sw, transparent);
+  cursor: pointer; display: grid; place-items: center;
+  transition: transform .16s ease, border-color .16s ease, box-shadow .16s ease;
+}
+.glass-swatch:hover { transform: scale(1.08); }
+.glass-swatch:active { transform: scale(.94); }
+.glass-swatch.on {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px color-mix(in srgb, var(--sw, var(--text)) 68%, transparent);
+}
+.glass-swatch.is-clear {
+  background:
+    linear-gradient(135deg, rgba(255, 255, 255, .18) 0%, rgba(255, 255, 255, .04) 100%),
+    repeating-conic-gradient(color-mix(in srgb, var(--text) 10%, transparent) 0% 25%, transparent 0% 50%) 50% / 10px 10px;
+}
+.glass-swatch.is-clear::after {
+  content: ''; width: 18px; height: 2px; border-radius: 2px;
+  background: var(--text3); transform: rotate(-45deg);
+}
+.glass-swatch.is-custom {
+  background: conic-gradient(from 0deg, #f04e5c, #f5b041, #34c785, #4f86f7, #a77bfa, #f04e5c);
+  overflow: hidden;
+}
+.glass-swatch.is-custom .glass-swatch-custom-dot {
+  width: 14px; height: 14px; border-radius: 50%;
+  background: var(--sw, var(--bg2));
+  border: 2px solid var(--bg2);
+  pointer-events: none;
+}
+.glass-color-native {
+  position: absolute; inset: 0; opacity: 0; width: 100%; height: 100%; cursor: pointer;
 }
 
 .nav-editor-list {

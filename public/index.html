@@ -32,10 +32,14 @@
           var gl = JSON.parse(glRaw);
           if (gl && gl.preset && gl.preset !== 'off') {
             document.documentElement.dataset.glass = gl.preset;
-            document.documentElement.style.setProperty('--glass-blur', (gl.blur ?? 22) + 'px');
-            document.documentElement.style.setProperty('--glass-alpha', (gl.alpha ?? 62) + '%');
-            document.documentElement.style.setProperty('--glass-refract', ((gl.refract ?? 55) / 100).toFixed(2));
-            document.documentElement.style.setProperty('--glass-sat', (gl.sat ?? 145) + '%');
+            document.documentElement.style.setProperty('--glass-blur', (gl.blur ?? 18) + 'px');
+            document.documentElement.style.setProperty('--glass-alpha', (gl.alpha ?? 42) + '%');
+            document.documentElement.style.setProperty('--glass-refract', ((gl.refract ?? 66) / 100).toFixed(2));
+            document.documentElement.style.setProperty('--glass-sat', (gl.sat ?? 175) + '%');
+            var hasTint = gl.tint && gl.tint !== 'none' && Number(gl.tintStrength) > 0;
+            document.documentElement.dataset.glassTint = hasTint ? '1' : '0';
+            document.documentElement.style.setProperty('--glass-tint', hasTint ? gl.tint : 'transparent');
+            document.documentElement.style.setProperty('--glass-tint-strength', (hasTint ? gl.tintStrength : 0) + '%');
           }
         }
         var sc = Number(localStorage.getItem('anixart.uiscale.resolved') || 100);

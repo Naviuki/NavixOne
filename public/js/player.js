@@ -95,9 +95,36 @@ async function parseEpisode(ep) {
 // Подрезаем под длительность файла: серия бывает короче, чем метки.
 function clampMarks(skip, duration) {
   if (!skip || !(duration > 2)) return skip || null;
-  const clamp = (r) => (r && r.start < duration - 1 && Math.min(r.end, duration) - r.start >= 2 ? { start: r.start, end: Math.min(r.end, duration) } : null);
-  const opening = clamp(skip.opening); const ending = clamp(skip.ending);
+  const hasDur = Number.isFinite(duration) && duration > 180;
+  const clamp = (r, isOp) => {
+    if (!r) return null;
+    const start = Math.max(0, Number(r.start));
+    const end = Math.min(duration, Number(r.end));
+    const dur = end - start;
+    if (!Number.isFinite(start) || !Number.isFinite(end) || dur < 2) return null;
+    if (hasDur) {
+      if (isOp && (dur < 25 || dur > 210 || start > duration * 0.65 || end > duration - 5)) return null;
+      if (!isOp && (dur < 25 || dur > 225 || start < duration * 0.45 || start >= duration - 10)) return null;
+    }
+    return { start, end };
+  };
+  let opening = clamp(skip.opening, true);
+  let ending = clamp(skip.ending, false);
+  if (opening && ending && opening.end > ending.start - 5) {
+    if (hasDur && ending.start < duration * 0.6) ending = null;
+    else opening = null;
+  }
   return opening || ending ? { opening, ending } : null;
+}
+function parseEpisodeNumber(ep) {
+  const name = String(ep?.name || '').trim();
+  const m = name.match(/(?:^|\b)(?:серия|сер\.?|эпизод|ep\.?|episode)\s*#?\s*(\d{1,4})\b/i)
+    || name.match(/^(\d{1,4})\s*(?:серия|сер\.?|эп\.?|—|-|:|$)/i);
+  if (m) {
+    const n = Number(m[1]);
+    if (Number.isFinite(n) && n > 0) return n;
+  }
+  return Number(ep?.position);
 }
 // Кнопки пропуска — только внутри отмеченного интервала (не с начала серии: сцену до опенинга не вырезаем)
 const markActive = (tm, r) => !!r && tm >= r.start - 0.35 && tm < r.end - 0.45;
@@ -702,7 +729,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     onNextMetadata(async () => {
       if (seq !== loadSeq || !ov.isConnected) return;
       showMsg('');
-      enrichSkipMarks(seq, ep, res, video.duration || 0);
+      scheduleEnrichSkipMarks(seq, ep, res);
       if (pc) { loading = false; playerEpisode(contentOf(ep), startAt > 0 ? { pos: startAt / 1000, wait: true } : null, loadWhy); loadWhy = null; return; }
       if (saved > 0 && startAt == null && inPip()) video.currentTime = saved / 1000;
       else if (saved > 0 && startAt == null) {
@@ -716,27 +743,53 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     });
   }
 
-  // Фоновый добор таймкодов OP/ED (AniSkip + AniLibria), если видеоисточник не отдал метки целиком или частично
+  // Фоновый добор таймкодов OP/ED (AniList -> AniSkip + строгий AniLibria) с точной подстройкой под длительность и преролл
+  function scheduleEnrichSkipMarks(seq, ep, res) {
+    if (res._skipScheduled) return;
+    res._skipScheduled = true;
+    const run = (dur) => enrichSkipMarks(seq, ep, res, dur);
+    if (Number.isFinite(video.duration) && video.duration > 60) {
+      run(video.duration);
+      return;
+    }
+    let done = false;
+    const fire = () => {
+      if (done) return;
+      done = true;
+      video.removeEventListener('durationchange', onDur);
+      clearTimeout(timer);
+      if (seq !== loadSeq || !ov.isConnected || !cur || cur.ep !== ep) return;
+      run(Number.isFinite(video.duration) ? video.duration : 0);
+    };
+    const onDur = () => { if (Number.isFinite(video.duration) && video.duration > 60) fire(); };
+    video.addEventListener('durationchange', onDur);
+    const timer = setTimeout(fire, 2500);
+  }
+
   async function enrichSkipMarks(seq, ep, res, duration) {
-    if (res.skip && res.skip.opening && res.skip.ending) return;
+    const valid = clampMarks(res.skip, duration);
+    if (valid && valid.opening && valid.ending) return;
     if (res._skipEnriched) return;
     res._skipEnriched = true;
-    const epNum = Number(ep.position);
+    const epNum = parseEpisodeNumber(ep);
     if (!Number.isFinite(epNum) || epNum <= 0) return;
     try {
       const q = new URLSearchParams();
       if (release.title_ru) q.set('title', release.title_ru);
       if (release.title_original) q.set('orig', release.title_original);
+      if (release.title_alt) q.set('alt', release.title_alt);
       q.set('episode', String(epNum));
-      if (duration > 60) q.set('duration', String(Math.round(duration)));
+      if (Number.isFinite(duration) && duration > 60) q.set('duration', String(Math.round(duration)));
       if (release.year) q.set('year', String(release.year));
+      if (valid?.opening) q.set('op_start', String(Math.round(valid.opening.start * 10) / 10));
+      if (valid?.ending) q.set('ed_start', String(Math.round(valid.ending.start * 10) / 10));
       const r = await fetch(`/skip-marks?${q}`);
       if (!r.ok) return;
       const data = await r.json();
       const ext = data && data.skip;
       if (!ext || (!ext.opening && !ext.ending)) return;
       if (seq !== loadSeq || !ov.isConnected || !cur || cur.ep !== ep) return;
-      const prev = cur.res.skip || {};
+      const prev = clampMarks(cur.res.skip, Number.isFinite(video.duration) ? video.duration : duration) || {};
       cur.res.skip = {
         opening: prev.opening || ext.opening || null,
         ending: prev.ending || ext.ending || null,

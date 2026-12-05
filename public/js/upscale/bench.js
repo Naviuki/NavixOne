@@ -15,8 +15,8 @@ export const native = () => (window.anixartNative && window.anixartNative.trt) |
 let trtStatusP = null;
 // { supported, installed, gpu, … } — поддерживает ли видеокарта, скачаны ли библиотеки
 export function trtStatus(refresh) {
-  if (!native()) return Promise.resolve({ supported: false });
-  if (!trtStatusP || refresh) trtStatusP = native().status().catch(() => ({ supported: false }));
+  if (!native()) return Promise.resolve({ supported: false, reason: 'web' });
+  if (!trtStatusP || refresh) trtStatusP = native().status().catch(() => ({ supported: false, reason: 'error' }));
   return trtStatusP;
 }
 export async function trtInstall(onProgress) {

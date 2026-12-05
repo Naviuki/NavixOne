@@ -15,11 +15,11 @@ import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
 import { has, APP_NAME, touch, MOBILE, allowedNavLayouts } from '../platform.js';
 import {
-  NAV_LABELS, NAV_SIZE_LABELS, CARD_SIZE_LABELS, GLASS_PRESET_LABELS,
+  NAV_LABELS, NAV_SIZE_LABELS, CARD_SIZE_LABELS, GLASS_PRESET_LABELS, GLASS_TINT_PRESETS,
   applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive,
   getUiScale, setUiScale, getNavSize, setNavSize, getCardSize, setCardSize,
   getNavConfig, setNavConfig, resetNavConfig,
-  getGlassSettings, setGlassPreset, setGlassParam,
+  getGlassSettings, setGlassPreset, setGlassParam, setGlassTint,
   getAnimationsEnabled, setAnimationsEnabled,
 } from '../layout.js';
 import { WINTER_LABELS, getWinterMode, setWinterMode, isWinterSeason } from '../winter.js';
@@ -133,56 +133,201 @@ function navTabsEditorDialog(onDone) {
 }
 
 function lookSection() {
+  // Универсальный сворачиваемый пункт настроек: в свёрнутом виде идентичен обычной строке .menu-item
+  function foldableCard({ cls = '', iconName, title, subEl = null, headEnd = [], body = [], initialOpen = false }) {
+    const chev = h('span', { class: 'fold-chev', 'aria-hidden': 'true' }, icon('ic_chevron_end', 'sm'));
+    const head = h('div', {
+      class: 'menu-item scale-head fold-toggle',
+      role: 'button',
+      tabindex: '0',
+      'aria-expanded': String(!!initialOpen),
+    },
+    icon(iconName),
+    h('div', { class: 'grow' }, h('div', null, title), subEl),
+    h('div', { class: 'scale-head-end' }, ...headEnd, chev));
+    const inner = h('div', { class: 'fold-inner' }, ...body);
+    const foldBody = h('div', { class: 'fold-body' }, inner);
+    const card = h('div', { class: `scale-control is-foldable${cls ? ` ${cls}` : ''}${initialOpen ? '' : ' is-collapsed'}` }, head, foldBody);
+    const setOpen = (on) => {
+      card.classList.toggle('is-collapsed', !on);
+      head.setAttribute('aria-expanded', String(!!on));
+    };
+    const isOpen = () => !card.classList.contains('is-collapsed');
+    const toggleFold = () => setOpen(!isOpen());
+    head.addEventListener('click', (e) => {
+      if (e.target.closest('button')) return;
+      toggleFold();
+    });
+    head.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') {
+        if (e.target.closest('button')) return;
+        e.preventDefault();
+        toggleFold();
+      }
+    });
+    card.setOpen = setOpen;
+    card.isOpen = isOpen;
+    return card;
+  }
+
   // --- 1. Тема и «Жидкое стекло» ---
   const glassState = () => getGlassSettings();
-  const glassVal = h('span', { class: 'scale-val' });
-  const glassReset = h('button', { class: 'scale-reset', type: 'button', onclick: () => { setGlassPreset('off'); paintGlass(); } }, 'Выкл');
-  const glassPresetBtns = ['off', 'soft', 'liquid'].map((p) => h('button', {
-    class: 'scale-chip', type: 'button', dataset: { preset: p },
-    onclick: () => { setGlassPreset(p); paintGlass(); },
-  }, GLASS_PRESET_LABELS[p]));
+  const glassSub = h('div', { class: 'sub' });
+  let glassCard = null;
+  const applyGlassPreset = (p, collapseOnOff = false) => {
+    const next = setGlassPreset(p);
+    paintGlass();
+    if (glassCard) {
+      if (next.active) glassCard.setOpen(true);
+      else if (collapseOnOff) glassCard.setOpen(false);
+    }
+  };
+  const glassReset = h('button', {
+    class: 'scale-reset', type: 'button',
+    onclick: (e) => { e.stopPropagation(); applyGlassPreset('off', true); },
+  }, 'Выкл');
+  const shortGlassPresetLabels = {
+    auto: 'Авто',
+    off: 'Выкл',
+    soft: 'Мягкое',
+    liquid: 'Жидкое',
+  };
+  const glassPresetBtns = ['auto', 'off', 'soft', 'liquid'].map((p) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { preset: p }, title: GLASS_PRESET_LABELS[p],
+    onclick: () => applyGlassPreset(p, p === 'off'),
+  }, shortGlassPresetLabels[p]));
 
+  const glassAutoHint = h('div', { class: 'scale-sub glass-auto-hint' });
   const slidersBox = h('div', { class: 'glass-sliders' });
   const sliderSpecs = [
     { key: 'blur', label: 'Размытие фона', min: 0, max: 40, step: 1, fmt: (v) => `${v} px` },
-    { key: 'alpha', label: 'Плотность стекла', min: 25, max: 95, step: 1, fmt: (v) => `${v}%` },
+    { key: 'alpha', label: 'Плотность стекла', min: 10, max: 90, step: 1, fmt: (v) => `${v}%` },
     { key: 'refract', label: 'Преломление и блик', min: 0, max: 100, step: 5, fmt: (v) => `${v}%` },
     { key: 'sat', label: 'Насыщенность подложки', min: 100, max: 220, step: 5, fmt: (v) => `${v}%` },
   ];
   const sliderRefs = sliderSpecs.map((spec) => {
-    const num = h('span', { class: 'glass-s-val' });
+    const num = h('span', { class: 'glass-slider-val' });
     const inp = h('input', { type: 'range', class: 'scale-slider', min: spec.min, max: spec.max, step: spec.step, 'aria-label': spec.label });
     inp.addEventListener('input', () => {
       setGlassParam(spec.key, Number(inp.value));
       paintGlass();
     });
-    slidersBox.append(h('div', { class: 'glass-s-row' },
-      h('div', { class: 'glass-s-head' }, h('span', null, spec.label), num),
+    slidersBox.append(h('div', { class: 'glass-slider-row' },
+      h('div', { class: 'glass-slider-head' }, h('span', null, spec.label), num),
       inp));
     return { spec, inp, num };
   });
 
+  // Оттенок стекла: бесцветное по умолчанию + палитра + произвольный цвет
+  const tintNameEl = h('span', { class: 'glass-slider-val' });
+  const tintSwatches = GLASS_TINT_PRESETS.map((preset) => h('button', {
+    class: `glass-swatch${preset.id === 'none' ? ' is-clear' : ''}`,
+    type: 'button',
+    title: preset.label,
+    'aria-label': preset.label,
+    dataset: { tint: preset.id },
+    style: preset.color ? { '--sw': preset.color } : null,
+    onclick: () => { setGlassTint(preset.id); paintGlass(); },
+  }));
+  const customColorInput = h('input', {
+    type: 'color',
+    class: 'glass-color-native',
+    value: '#4f86f7',
+    'aria-label': 'Выбрать свой цвет стекла',
+  });
+  const customSwatch = h('label', { class: 'glass-swatch is-custom', title: 'Свой цвет' },
+    customColorInput,
+    h('span', { class: 'glass-swatch-custom-dot', 'aria-hidden': 'true' }));
+  customColorInput.addEventListener('input', () => {
+    setGlassTint(customColorInput.value);
+    paintGlass();
+  });
+
+  const tintStrengthVal = h('span', { class: 'glass-slider-val' });
+  const tintStrengthInp = h('input', {
+    type: 'range', class: 'scale-slider', min: 5, max: 80, step: 1, 'aria-label': 'Насыщенность оттенка стекла',
+  });
+  tintStrengthInp.addEventListener('input', () => {
+    setGlassParam('tintStrength', Number(tintStrengthInp.value));
+    paintGlass();
+  });
+  const tintStrengthRow = h('div', { class: 'glass-slider-row glass-tint-strength' },
+    h('div', { class: 'glass-slider-head' }, h('span', null, 'Насыщенность оттенка'), tintStrengthVal),
+    tintStrengthInp);
+
+  const tintBox = h('div', { class: 'glass-tint-box' },
+    h('div', { class: 'glass-slider-head' }, h('span', null, 'Оттенок стекла'), tintNameEl),
+    h('div', { class: 'glass-swatches' }, ...tintSwatches, customSwatch),
+    tintStrengthRow);
+
   const paintGlass = () => {
     const g = glassState();
-    glassVal.textContent = GLASS_PRESET_LABELS[g.preset] || g.preset;
-    glassReset.hidden = g.preset === 'off';
+    const tintPreset = GLASS_TINT_PRESETS.find((x) => x.id === g.tint);
+    const tintLabel = g.tint === 'none' ? 'Бесцветное' : (tintPreset ? tintPreset.label : g.tint.toUpperCase());
+    if (g.preset === 'auto') {
+      glassSub.textContent = g.active
+        ? `Авто · активно (по системе)${g.tint !== 'none' ? ` · ${tintLabel}` : ''}`
+        : 'Авто · выкл (как в системе)';
+    } else if (!g.active) {
+      glassSub.textContent = 'Выкл';
+    } else {
+      const baseName = GLASS_PRESET_LABELS[g.preset] || g.preset;
+      glassSub.textContent = g.tint !== 'none' ? `${baseName} · ${tintLabel}` : baseName;
+    }
+    glassReset.hidden = !g.active;
     glassPresetBtns.forEach((b) => b.classList.toggle('on', b.dataset.preset === g.preset));
-    slidersBox.hidden = g.preset === 'off';
+    if (g.preset === 'auto') {
+      glassAutoHint.hidden = false;
+      glassAutoHint.textContent = g.apple
+        ? (g.active
+          ? 'Синхронизировано с системой Apple: стекло активно, пока в системе не включено «Понижение прозрачности».'
+          : 'В системе Apple включено «Понижение прозрачности» — стекло автоматически отключено.')
+        : 'На устройствах Apple включает «Жидкое стекло» по системным параметрам прозрачности; на этой платформе в режиме «Авто» выключено.';
+    } else {
+      glassAutoHint.hidden = true;
+    }
+    slidersBox.hidden = !g.active;
+    tintBox.hidden = !g.active;
     sliderRefs.forEach(({ spec, inp, num }) => {
       inp.value = String(g[spec.key]);
       num.textContent = spec.fmt(g[spec.key]);
     });
+    tintNameEl.textContent = tintLabel;
+    const isCustomTint = g.tint !== 'none' && !tintPreset;
+    tintSwatches.forEach((sw) => sw.classList.toggle('on', sw.dataset.tint === g.tint));
+    customSwatch.classList.toggle('on', isCustomTint);
+    if (g.tint !== 'none') {
+      customColorInput.value = g.tint;
+      customSwatch.style.setProperty('--sw', g.tint);
+    } else {
+      customSwatch.style.removeProperty('--sw');
+    }
+    tintStrengthRow.hidden = g.tint === 'none';
+    tintStrengthInp.value = String(g.tintStrength);
+    tintStrengthVal.textContent = `${g.tintStrength}%`;
   };
   paintGlass();
 
-  const glassCard = h('div', { class: 'scale-control glass-control' },
-    h('div', { class: 'scale-head' },
-      icon('ic_preference_appearance'),
-      h('div', { class: 'scale-title grow' }, 'Режим «Жидкое стекло»'),
-      h('div', { class: 'scale-head-end' }, glassVal, glassReset)),
-    h('div', { class: 'scale-sub' }, 'Единый стеклянный материал для панелей, карточек, окон и плеера на всех платформах'),
-    h('div', { class: 'scale-presets' }, ...glassPresetBtns),
-    slidersBox);
+  glassCard = foldableCard({
+    cls: 'glass-control',
+    iconName: 'ic_preference_appearance',
+    title: 'Режим «Жидкое стекло»',
+    subEl: glassSub,
+    headEnd: [glassReset],
+    initialOpen: false,
+    body: [
+      h('div', { class: 'scale-sub' }, 'Прозрачное стекло для панелей, кнопок, карточек и плеера — бесцветное по умолчанию, с сохранением цвета цветных кнопок'),
+      h('div', { class: 'scale-presets glass-presets' }, ...glassPresetBtns),
+      glassAutoHint,
+      slidersBox,
+      tintBox,
+    ],
+  });
+  const onGlassExternalChange = () => {
+    if (!glassCard.isConnected) { window.removeEventListener('glass-changed', onGlassExternalChange); return; }
+    paintGlass();
+  };
+  window.addEventListener('glass-changed', onGlassExternalChange);
 
   // --- 2. Панель навигации и её кнопки ---
   const navSub = h('div', { class: 'sub' });
@@ -221,14 +366,17 @@ function lookSection() {
   }, icon('ic_tune_variant'), h('div', { class: 'grow' }, h('div', null, 'Кнопки панели навигации'), navTabsSub));
 
   // --- 3. Масштаб и плотность интерфейса ---
-  const scaleVal = h('span', { class: 'scale-val' });
+  const scaleSub = h('div', { class: 'sub' });
   const scaleInput = h('input', { type: 'range', class: 'scale-slider', min: 80, max: 130, step: 5, value: getUiScale(), 'aria-label': 'Общий масштаб интерфейса' });
-  const scaleReset = h('button', { class: 'scale-reset', type: 'button', title: 'Сбросить масштаб до 100%', onclick: () => updateScale(100) }, 'Сброс');
+  const scaleReset = h('button', {
+    class: 'scale-reset', type: 'button', title: 'Сбросить масштаб до 100%',
+    onclick: (e) => { e.stopPropagation(); updateScale(100); },
+  }, 'Сброс');
   const presets = [85, 100, 115, 125].map((p) => h('button', {
     class: 'scale-chip', type: 'button', dataset: { pct: String(p) }, onclick: () => updateScale(p),
   }, `${p}%`));
   const paintScale = (s) => {
-    scaleVal.textContent = `${s}%`;
+    scaleSub.textContent = `${s}%`;
     scaleInput.value = String(s);
     scaleReset.hidden = s === 100;
     presets.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === s));
@@ -236,17 +384,21 @@ function lookSection() {
   const updateScale = (v) => { const s = setUiScale(v); paintScale(s); };
   scaleInput.addEventListener('input', () => updateScale(Number(scaleInput.value)));
   paintScale(getUiScale());
-  const scaleCard = h('div', { class: 'scale-control' },
-    h('div', { class: 'scale-head' },
-      icon('ic_tune_variant'),
-      h('div', { class: 'scale-title grow' }, 'Общий масштаб интерфейса'),
-      h('div', { class: 'scale-head-end' }, scaleVal, scaleReset)),
-    h('div', { class: 'scale-sub' }, 'Масштабирует весь интерфейс; видеоплеер всегда остаётся в исходном разрешении 1:1'),
-    h('div', { class: 'scale-bar' },
-      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить масштаб', onclick: () => updateScale(getUiScale() - 5) }, '−'),
-      scaleInput,
-      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить масштаб', onclick: () => updateScale(getUiScale() + 5) }, '+')),
-    h('div', { class: 'scale-presets' }, ...presets));
+  const scaleCard = foldableCard({
+    iconName: 'ic_tune_variant',
+    title: 'Общий масштаб интерфейса',
+    subEl: scaleSub,
+    headEnd: [scaleReset],
+    initialOpen: false,
+    body: [
+      h('div', { class: 'scale-sub' }, 'Масштабирует весь интерфейс; видеоплеер всегда остаётся в исходном разрешении 1:1'),
+      h('div', { class: 'scale-bar' },
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить масштаб', onclick: () => updateScale(getUiScale() - 5) }, '−'),
+        scaleInput,
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить масштаб', onclick: () => updateScale(getUiScale() + 5) }, '+')),
+      h('div', { class: 'scale-presets' }, ...presets),
+    ],
+  });
 
   // --- 4. Сезонное зимнее оформление (в нижней части раздела) ---
   const winterOptions = [
@@ -455,11 +607,36 @@ function aiSection() {
   ];
 }
 
+function clearSavedLicenseAcceptances() {
+  try {
+    const keys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith('anixart.license.ok.')) keys.push(k);
+    }
+    for (const k of keys) localStorage.removeItem(k);
+  } catch { /* ignore */ }
+}
+
 function advancedSection() {
   return [
     // как «Данные» в настройках Anixart: экспорт списков в файл и перенос закладок с Shikimori (bookmarks-data.js)
     auth.loggedIn ? item('ic_export_variant', 'Экспорт закладок', 'Списки — в таблицу CSV или текстовый файл', () => exportBookmarks()) : null,
     auth.loggedIn ? item('ic_preference_data', 'Импорт закладок', 'Перенести списки с Shikimori', () => importBookmarks()) : null,
+    toggle(
+      'ic_info_outline',
+      'Принимать уведомления о лицензии для всех тайтлов',
+      'Сразу открывает просмотр лицензированных и регионально ограниченных релизов без повторного подтверждения',
+      'LICENSE_ACCEPT_ALL',
+      (on) => {
+        if (!on) {
+          clearSavedLicenseAcceptances();
+          toast('Согласие сброшено — уведомление снова будет показываться в карточках');
+        } else {
+          toast('Лицензированные тайтлы теперь открываются сразу', { ok: true });
+        }
+      },
+    ),
     restartToggle('ic_preference_data', t('alternative_connection'), t('alternative_connection_summary'), 'FORCE_SHOULD_USE_MIRROR_URLS',
       t('alternative_connection_enable_text'), t('alternative_connection_disable_text')),
     restartToggle('ic_preference_update', t('economy_mode'), t('economy_mode_summary'), 'ECONOMY_MODE', t('economy_mode_enable_text'), t('economy_mode_disable_text')),
@@ -602,25 +779,49 @@ function updateItems() {
   return [check, notes];
 }
 
-// Ускорение NVIDIA (TensorRT) для улучшения картинки: только на видеокартах RTX. Пока библиотеки не скачаны —
-// пункт «Установить» с прогрессом, после — переключатель (electron/trt.js, upscale/index.js)
+// Ускорение NVIDIA (TensorRT) для улучшения картинки: только в приложении для Windows на видеокартах RTX.
+// Показываем понятный статус вместо тихого исчезновения пункта, чтобы пользователь знал, почему работает WebGPU.
 function trtSetting() {
   const slot = h('div');
   const TITLE = 'Ускорение NVIDIA (TensorRT)';
   const SUB = 'Тяжёлые модели улучшения картинки в 2–4 раза быстрее на тензорных ядрах';
+  const infoRow = (msg) => {
+    const el = item('ic_upscale', TITLE, msg, () => toast(msg));
+    el.classList.add('is-info');
+    return el;
+  };
   trtStatus().then((st) => {
-    if (st.reason === 'driver') { slot.replaceWith(item('ic_upscale', TITLE, 'Обновите драйвер видеокарты NVIDIA (версия 580 или новее) — тогда ускорение заработает', () => {})); return; }
-    if (!st.supported) { slot.remove(); return; }
-    if (st.installed) { slot.replaceWith(toggle('ic_upscale', TITLE, SUB, 'UPSCALE_TRT')); return; }
+    if (st.reason === 'driver') {
+      slot.replaceWith(infoRow('Обновите драйвер видеокарты NVIDIA (версия 580 или новее) — тогда ускорение на RTX заработает; сейчас используется WebGPU'));
+      return;
+    }
+    if (st.reason === 'no-helper') {
+      slot.replaceWith(infoRow('Обнаружена видеокарта NVIDIA, но в этой сборке отсутствует модуль anix-trt.exe — сейчас улучшение работает через WebGPU'));
+      return;
+    }
+    if (st.reason === 'web') {
+      slot.replaceWith(infoRow('Доступно в десктопной версии для Windows с видеокартой NVIDIA RTX — в браузере используется WebGPU'));
+      return;
+    }
+    if (st.reason === 'arch') {
+      slot.replaceWith(infoRow(`${st.gpu ? `${st.gpu}: ` : ''}нужна NVIDIA GeForce RTX 20 и новее — сейчас используется WebGPU`));
+      return;
+    }
+    if (!st.supported) {
+      slot.replaceWith(infoRow('Доступно только на Windows с видеокартой NVIDIA RTX — сейчас улучшение работает через WebGPU'));
+      return;
+    }
+    const gpuPrefix = st.gpu ? `${st.gpu} · ` : '';
+    if (st.installed) { slot.replaceWith(toggle('ic_upscale', TITLE, `${gpuPrefix}${SUB}`, 'UPSCALE_TRT')); return; }
     let busy = false;
-    const el = item('ic_upscale', TITLE, `Не установлено · скачать ${Math.round(st.size / 1048576)} МБ (библиотеки NVIDIA)`, async () => {
+    const el = item('ic_upscale', TITLE, `${gpuPrefix}Не установлено · скачать ${Math.round(st.size / 1048576)} МБ (библиотеки NVIDIA)`, async () => {
       if (busy) return;
       busy = true;
       const sub = el.querySelector('.sub');
       const r = await trtInstall((p) => { sub.textContent = p.done ? 'Установка…' : `Скачивание ${Math.floor((p.received / (p.total || 1)) * 100)}%`; })
         .catch((e) => ({ ok: false, error: e.message }));
       busy = false;
-      if (r.ok) { toast('Ускорение NVIDIA установлено'); el.replaceWith(toggle('ic_upscale', TITLE, SUB, 'UPSCALE_TRT')); } else { toast(`Не удалось установить: ${r.error}`); sub.textContent = 'Не установлено — нажмите, чтобы повторить'; }
+      if (r.ok) { toast('Ускорение NVIDIA установлено', { ok: true }); el.replaceWith(toggle('ic_upscale', TITLE, `${gpuPrefix}${SUB}`, 'UPSCALE_TRT')); } else { toast(`Не удалось установить: ${r.error}`); sub.textContent = 'Не установлено — нажмите, чтобы повторить'; }
     });
     slot.replaceWith(el);
   });

@@ -81,11 +81,14 @@ const DEFAULTS = {
   NAV_SIZE: 'normal', // 'compact' | 'normal' | 'large'
   CARD_SIZE: 'normal', // 'compact' | 'normal' | 'large'
   NAV_TABS: null, // пользовательский порядок и видимость кнопок панели: [{ tab, hidden }]
-  GLASS_PRESET: 'off', // 'off' | 'soft' | 'liquid' | 'custom'
-  GLASS_BLUR: 22, // 0..40 px
-  GLASS_ALPHA: 62, // 25..95 %
-  GLASS_REFRACT: 55, // 0..100 %
-  GLASS_SAT: 145, // 100..220 %
+  GLASS_PRESET: 'auto', // 'auto' | 'off' | 'soft' | 'liquid' | 'custom'
+  GLASS_BLUR: 18, // 0..40 px
+  GLASS_ALPHA: 42, // 10..90 %
+  GLASS_REFRACT: 66, // 0..100 %
+  GLASS_SAT: 175, // 100..220 %
+  GLASS_TINT: 'none', // 'none' (бесцветное) или hex '#rrggbb'
+  GLASS_TINT_STRENGTH: 28, // 0..80 % интенсивность оттенка стекла
+  LICENSE_ACCEPT_ALL: false, // принимать уведомления о лицензии/регионе сразу для всех тайтлов
   WINTER_MODE: 'auto', // 'auto' (1 дек — 31 янв) | 'on' | 'off'
   TV_MODE: 'auto', // 'auto' | 'on' | 'off'
   TV_HINTS: true, // компактная строка подсказок кнопок пульта в режиме Android TV

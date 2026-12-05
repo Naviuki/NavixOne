@@ -3,12 +3,14 @@
 // Kodik: на странице плеера parseSkipButton("1:49-3:19,23:32-25:13", "anime").
 // AniLibria: у серии поля opening/ending ({start, stop}).
 // У Kodik первым интервалом иногда идёт короткое интро озвучки (5–30 с), а настоящий опенинг — следующим:
-// тогда интро и опенинг сливаются в один пропуск. Если есть только OP и ED — пропуск внутри OP, не с 0:00.
+// сливаем их только если интро стоит вплотную перед OP (разрыв <= 8 с), чтобы не съедать пролог серии.
 // Результат: { opening: {start, end} | null, ending: {start, end} | null } в секундах, или null.
 
 const INTRO_MAX_DURATION = 32; // короче — «бампер» озвучки, а не опенинг
-const OP_MIN_DURATION = 35; // короткие и стандартные опенинги (35–210 с)
+const OP_MIN_DURATION = 28; // короткие и стандартные опенинги (28–210 с)
 const OP_MAX_DURATION = 210;
+const ED_MIN_DURATION = 25;
+const ED_MAX_DURATION = 225;
 
 function parseClock(str) {
   const p = String(str).trim().split(':').map(Number);
@@ -20,7 +22,7 @@ function parseClock(str) {
 
 function usableRange(start, end) {
   const a = Number(start); const b = Number(end);
-  if (!Number.isFinite(a) || !Number.isFinite(b) || b - a < 2) return null;
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b - a < 2) return null;
   return { start: a, end: b };
 }
 
@@ -57,36 +59,79 @@ function rangeFromUnknown(v) {
   return null;
 }
 
-// Короткий бампер прямо перед OP → один интервал от интро до конца OP
+// Короткий бампер прямо перед OP → один интервал от интро до конца OP.
+// Если между интро и OP идёт пролог (> 8 с), не сливаем — иначе пролог исчезнет!
 function mergeIntroWithOpening(intro, opening) {
   if (!intro || !opening) return opening;
-  if (intro.end > opening.start + 8) return opening;
+  const gap = opening.start - intro.end;
+  if (gap > 8 || gap < -8) return opening;
   return usableRange(Math.min(intro.start, opening.start), opening.end);
 }
 
+// Проверка адекватности итоговых меток OP и ED относительно длительности серии
+function sanitizeSkipMarks(skip, duration = 0) {
+  if (!skip || typeof skip !== 'object') return null;
+  const d = Number(duration);
+  const hasDur = Number.isFinite(d) && d > 180;
+
+  let opening = rangeFromUnknown(skip.opening);
+  if (opening) {
+    if (hasDur) {
+      opening = { start: Math.max(0, opening.start), end: Math.min(d, opening.end) };
+    }
+    const dur = rangeDuration(opening);
+    const maxStart = hasDur ? d * 0.65 : 900;
+    if (dur < OP_MIN_DURATION || dur > OP_MAX_DURATION || opening.start > maxStart || (hasDur && opening.end > d - 5)) {
+      opening = null;
+    }
+  }
+
+  let ending = rangeFromUnknown(skip.ending);
+  if (ending) {
+    if (hasDur) {
+      ending = { start: Math.max(0, ending.start), end: Math.min(d, ending.end) };
+    }
+    const dur = rangeDuration(ending);
+    const minStart = hasDur ? d * 0.45 : 360;
+    if (dur < ED_MIN_DURATION || dur > ED_MAX_DURATION || ending.start < minStart || (hasDur && ending.start >= d - 10)) {
+      ending = null;
+    }
+  }
+
+  if (opening && ending && opening.end > ending.start - 5) {
+    // Некорректное перекрытие: оставляем более правдоподобную метку
+    if (hasDur && ending.start < d * 0.6) ending = null;
+    else opening = null;
+  }
+
+  return opening || ending ? { opening, ending } : null;
+}
+
 function classifySkipRanges(ranges) {
-  const list = (ranges || []).filter(Boolean);
+  const list = (ranges || []).filter(Boolean).slice().sort((a, b) => a.start - b.start);
   if (!list.length) return null;
   if (list.length >= 3) {
     const ending = list[list.length - 1];
     const beforeEnd = list.slice(0, -1);
-    const opening = mergeIntroWithOpening(beforeEnd.find(isVoiceoverIntro), pickOpening(beforeEnd));
-    return opening || ending ? { opening, ending } : null;
+    const op = pickOpening(beforeEnd);
+    const intro = beforeEnd.find((r) => r !== op && isVoiceoverIntro(r));
+    const opening = mergeIntroWithOpening(intro, op);
+    return sanitizeSkipMarks({ opening, ending });
   }
   if (list.length === 2) {
     const [a, b] = list;
-    if (isVoiceoverIntro(a) && b.start >= 480) return { opening: null, ending: b }; // интро + ED: в начале не пропускаем
-    if (isVoiceoverIntro(a) && looksLikeOpening(b)) return { opening: mergeIntroWithOpening(a, b), ending: null };
+    if (isVoiceoverIntro(a) && b.start >= 480) return sanitizeSkipMarks({ opening: null, ending: b });
+    if (isVoiceoverIntro(a) && looksLikeOpening(b)) return sanitizeSkipMarks({ opening: mergeIntroWithOpening(a, b), ending: null });
     if (isVoiceoverIntro(a)) {
       const opening = pickOpening([a, b]);
-      if (opening === b) return { opening: mergeIntroWithOpening(a, b), ending: null };
-      return { opening: null, ending: b.start >= 480 ? b : null };
+      if (opening === b) return sanitizeSkipMarks({ opening: mergeIntroWithOpening(a, b), ending: null });
+      return sanitizeSkipMarks({ opening: null, ending: b.start >= 480 ? b : null });
     }
-    return { opening: a, ending: b }; // обычные OP + ED
+    return sanitizeSkipMarks({ opening: a, ending: b });
   }
   const only = list[0];
   if (isVoiceoverIntro(only)) return null;
-  return only.start >= 480 ? { opening: null, ending: only } : { opening: only, ending: null };
+  return sanitizeSkipMarks(only.start >= 480 ? { opening: null, ending: only } : { opening: only, ending: null });
 }
 
 // Kodik: parseSkipButton("1:49-3:19,23:32-25:13", "anime") или '...', или skip_button в JSON плеера
@@ -107,7 +152,14 @@ function skipFromLibriaEpisode(ep) {
   let opening = rangeFromUnknown(ep.opening);
   const ending = rangeFromUnknown(ep.ending);
   if (isVoiceoverIntro(opening)) opening = null; // AniLibria иногда отдаёт короткий преролл как opening
-  return opening || ending ? { opening, ending } : null;
+  return sanitizeSkipMarks({ opening, ending }, Number(ep.duration) || 0);
 }
 
-module.exports = { parseKodikSkipButton, skipFromLibriaEpisode, classifySkipRanges, isVoiceoverIntro };
+module.exports = {
+  parseKodikSkipButton,
+  skipFromLibriaEpisode,
+  classifySkipRanges,
+  isVoiceoverIntro,
+  mergeIntroWithOpening,
+  sanitizeSkipMarks,
+};
