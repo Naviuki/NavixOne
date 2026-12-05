@@ -67,7 +67,7 @@ const wrapped = MODULES.map((m) => {
   return `${JSON.stringify('/' + m)}: function (module, exports, require, __dirname, __filename, process, Buffer, fetch) {\n${src}\n}`;
 }).join(',\n');
 
-// Ключи источников — как на ПК: config.local.json кладётся в сборку (build/release.js)
+// Ключи источников — как на ПК: config.local.json кладётся в сборку (build.files в package.json)
 let configText = '{}';
 try { configText = fs.readFileSync(path.join(root, 'config.local.json'), 'utf8'); JSON.parse(configText); } catch { configText = '{}'; }
 const version = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8')).version;

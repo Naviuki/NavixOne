@@ -1,77 +1,124 @@
-// Генерирует иконки приложения для всех платформ (Web, Windows .ico, macOS .icns, Linux PNG, Android PNG, iOS AppIcon)
-// из единого монолитного мастер-изображения src/assets/images/navixone_kitsune_unified_a_1796399360553.jpg.
+// Собирает все иконки приложения из единственного исходника — build/icon.svg.
+// Результат: build/icon.png (1024), build/icon.ico, build/icon.icns, build/icons/*.png,
+// public/icon.png и docs/site/icon.{png,svg}, iOS AppIcon-1024.png (непрозрачный, как требует Apple).
+//
+// Для растеризации SVG нужен один из инструментов:
+//   • rsvg-convert (librsvg)      — Linux/macOS, рекомендуемый
+//   • resvg                        — кроссплатформенный, лучший рендер градиентов
+//   • ImageMagick (magick/convert) — Windows/macOS/Linux
+//   • Inkscape (--export-type=png) — запасной вариант
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const srcArg = process.argv[2] || path.join(root, 'src', 'assets', 'images', 'navixone_kitsune_unified_a_1796399360553.jpg');
+const buildDir = path.join(root, 'build');
+const svgSrc = process.argv[2] || path.join(buildDir, 'icon.svg');
 
-if (!fs.existsSync(srcArg)) {
-  throw new Error(`Исходник иконки не найден: ${srcArg}`);
+if (!fs.existsSync(svgSrc)) {
+  throw new Error(`Исходник иконки не найден: ${svgSrc}`);
 }
 
-const buildDir = path.join(root, 'build');
 const linuxIconsDir = path.join(buildDir, 'icons');
+const docsDir = path.join(root, 'docs', 'site');
 const iosIconDir = path.join(root, 'ios', 'AnixApp', 'Assets.xcassets', 'AppIcon.appiconset');
 
 fs.mkdirSync(buildDir, { recursive: true });
 fs.mkdirSync(linuxIconsDir, { recursive: true });
+fs.mkdirSync(docsDir, { recursive: true });
 fs.mkdirSync(iosIconDir, { recursive: true });
 
 const tmpDir = path.join(buildDir, '.icon-tmp');
 fs.rmSync(tmpDir, { recursive: true, force: true });
 fs.mkdirSync(tmpDir, { recursive: true });
 
-try {
-  // 1. iOS AppIcon: 1024x1024 строго БЕЗ альфа-канала (Apple требует непрозрачный PNG)
-  const iosPng = path.join(iosIconDir, 'AppIcon-1024.png');
-  execFileSync('convert', [
-    srcArg,
-    '-resize', '1024x1024!',
-    '-alpha', 'off',
-    '-strip',
-    `PNG24:${iosPng}`,
-  ]);
+const BG = '#14151B'; // цвет фона по краю SVG — для непрозрачной iOS-иконки
 
-  // 2. Прозрачный сквиркл 1024x1024 для Desktop / Web / Docs (без зависимости от rsvg-convert)
-  const maskPng = path.join(tmpDir, 'mask.png');
-  execFileSync('convert', [
-    '-size', '1024x1024',
-    'xc:black',
-    '-fill', 'white',
-    '-draw', 'roundrectangle 8,8 1015,1015 224,224',
-    maskPng,
-  ]);
+// Растеризация SVG в PNG заданного размера. background — сделать PNG непрозрачным (для iOS).
+function render(svg, out, size, background = null) {
+  fs.mkdirSync(path.dirname(out), { recursive: true });
+  const attempts = [
+    () => execFileSync('rsvg-convert', [
+      '-w', String(size), '-h', String(size),
+      ...(background ? [`--background-color=${background}`] : []),
+      '-o', out, svg,
+    ], { stdio: 'pipe' }),
+    () => execFileSync('resvg', [
+      '--width', String(size), '--height', String(size),
+      ...(background ? ['--background', background] : []),
+      svg, out,
+    ], { stdio: 'pipe' }),
+    () => execFileSync('magick', [
+      '-background', background || 'none',
+      '-density', '384',
+      svg, '-resize', `${size}x${size}`,
+      ...(background ? ['-alpha', 'remove', '-alpha', 'off'] : []),
+      out,
+    ], { stdio: 'pipe' }),
+    // На Windows «convert» — это системный конвертер файловых систем (system32), ImageMagick там только «magick»
+    ...(process.platform === 'win32' ? [] : [() => execFileSync('convert', [
+      '-background', background || 'none',
+      '-density', '384',
+      svg, '-resize', `${size}x${size}`,
+      ...(background ? ['-alpha', 'remove', '-alpha', 'off'] : []),
+      out,
+    ], { stdio: 'pipe' })]),
+    () => execFileSync('inkscape', [
+      `--export-filename=${out}`,
+      `--export-width=${size}`, `--export-height=${size}`,
+      ...(background ? [`--export-background=${background}`, '--export-background-opacity=1'] : []),
+      svg,
+    ], { stdio: 'pipe' }),
+  ];
 
-  const masterPng = path.join(buildDir, 'icon.png');
-  execFileSync('convert', [
-    iosPng,
-    maskPng,
-    '-alpha', 'off',
-    '-compose', 'CopyOpacity',
-    '-composite',
-    '-strip',
-    `PNG32:${masterPng}`,
-  ]);
-
-  // 3. Копии для веба и сайта документации
-  execFileSync('convert', [masterPng, '-resize', '512x512', '-strip', `PNG32:${path.join(root, 'public', 'icon.png')}`]);
-  execFileSync('convert', [masterPng, '-resize', '512x512', '-strip', `PNG32:${path.join(root, 'docs', 'site', 'icon.png')}`]);
-  const buildSvg = path.join(buildDir, 'icon.svg');
-  if (fs.existsSync(buildSvg)) {
-    fs.copyFileSync(buildSvg, path.join(root, 'docs', 'site', 'icon.svg'));
+  let lastErr = null;
+  for (const attempt of attempts) {
+    try {
+      attempt();
+      if (fs.existsSync(out) && fs.statSync(out).size > 0) return;
+    } catch (err) {
+      if (err.code !== 'ENOENT') lastErr = err;
+    }
   }
+  throw new Error(
+    'Не удалось растеризовать SVG. Установите resvg или librsvg (rsvg-convert), либо ImageMagick/Inkscape.\n'
+    + (lastErr ? String(lastErr.message || lastErr) : ''),
+  );
+}
 
-  // 4. Набор PNG для Linux (hicolor icons) и для сборки .ico / .icns
+try {
+  // 1. Мастер 1024×1024 с прозрачностью (сквиркл уже нарисован в самом SVG)
+  const masterPng = path.join(buildDir, 'icon.png');
+  render(svgSrc, masterPng, 1024);
+
+  // 2. iOS AppIcon: 1024×1024 строго без альфа-канала (Apple требует непрозрачный PNG).
+  //    Фон совпадает с краем градиента, поэтому углы сквиркла не дают шва.
+  render(svgSrc, path.join(iosIconDir, 'AppIcon-1024.png'), 1024, BG);
+
+  fs.writeFileSync(path.join(iosIconDir, 'Contents.json'), JSON.stringify({
+    images: [
+      {
+        filename: 'AppIcon-1024.png',
+        idiom: 'universal',
+        platform: 'ios',
+        size: '1024x1024',
+      },
+    ],
+    info: { author: 'xcode', version: 1 },
+  }, null, 2) + '\n');
+
+  // 3. Копии для веба и сайта документации + актуальный SVG рядом с PNG
+  render(svgSrc, path.join(root, 'public', 'icon.png'), 512);
+  render(svgSrc, path.join(docsDir, 'icon.png'), 512);
+  fs.copyFileSync(svgSrc, path.join(docsDir, 'icon.svg'));
+
+  // 4. Набор PNG: Linux hicolor и исходники для .ico / .icns
   const sizes = [16, 24, 32, 48, 64, 128, 256, 512, 1024];
   const pngBySize = new Map();
   for (const s of sizes) {
     const out = s === 1024 ? masterPng : path.join(tmpDir, `icon-${s}.png`);
-    if (s !== 1024) {
-      execFileSync('convert', [masterPng, '-resize', `${s}x${s}`, '-strip', `PNG32:${out}`]);
-    }
+    if (s !== 1024) render(svgSrc, out, s);
     pngBySize.set(s, fs.readFileSync(out));
     if ([16, 32, 48, 64, 128, 256, 512].includes(s)) {
       fs.copyFileSync(out, path.join(linuxIconsDir, `${s}x${s}.png`));
@@ -131,20 +178,7 @@ try {
   }
   writeIcns(path.join(buildDir, 'icon.icns'));
 
-  // 7. iOS Contents.json (универсальный single-size 1024x1024 для Xcode 14+)
-  fs.writeFileSync(path.join(iosIconDir, 'Contents.json'), JSON.stringify({
-    images: [
-      {
-        filename: 'AppIcon-1024.png',
-        idiom: 'universal',
-        platform: 'ios',
-        size: '1024x1024',
-      },
-    ],
-    info: { author: 'xcode', version: 1 },
-  }, null, 2) + '\n');
-
-  console.log('icons built: build/icon.{png,ico,icns}, build/icons/*, public/icon.png, docs/site/icon.png, ios AppIcon');
+  console.log('icons built from build/icon.svg: build/icon.{png,ico,icns}, build/icons/*, public/icon.png, docs/site/icon.{png,svg}, ios AppIcon');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

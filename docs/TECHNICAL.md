@@ -326,7 +326,7 @@ electron/          окно приложения, окна соцвхода, о�
                    (electron-updater, GitHub Releases)
 trt/               anix-trt.exe (anix-trt.cu): TensorRT for RTX + CUDA, кадр приходит из окна (NV12/RGBA),
                    результат пишется в общую D3D11-текстуру; build.js — сборка
-build/             иконка (icon.svg → make-icons.js) и сборка релиза (release.js)
+build/             иконка (icon.svg → tools/build-icons.mjs) и готовые icon.png/ico/icns
 test/              тесты (см. ниже)
 ```
 
@@ -456,8 +456,9 @@ npm run build:release    файлы релиза в release\: установщи
 **Релизы собирает GitHub Actions** по тегу `vX.Y.Z` — шаги в [RELEASE.md](RELEASE.md). Команды выше —
 для локальной сборки.
 
-`config.local.json`, если он есть, попадает в сборку; `node build/release.js --no-keys` — собрать без него.
-Иконка: `build/icon.svg` → `npx electron build/make-icons.js` (icon.png, icon.ico, public/icon.png).
+`config.local.json`, если он есть, попадает в сборку.
+Иконка: `build/icon.svg` → `npm run build:icons` (icon.png, icon.ico, icon.icns, build/icons/*, public/icon.png,
+docs/site/icon.png, iOS AppIcon-1024.png); нужен растеризатор SVG — rsvg-convert, resvg, ImageMagick или Inkscape.
 
 `node_modules` распаковываются из asar (`asarUnpack`): адаптер и `claude.exe` запускаются отдельным процессом
 и не могут работать из архива.

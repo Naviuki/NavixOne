@@ -2,7 +2,7 @@
 // Ключи сторонних сервисов (Kodik, StudioMir, VK Видео, соцвход) в репозитории не хранятся.
 // Они читаются из первого найденного файла:
 //   1. путь из переменной ANIX_CONFIG
-//   2. config.local.json в корне приложения (его кладёт в сборку build/release.js)
+//   2. config.local.json в корне приложения (попадает в сборку через build.files)
 //   3. ~/.anixart-desktop/config.json
 // Формат — config.example.json. Без ключа соответствующий источник или способ входа недоступен.
 const fs = require('fs');

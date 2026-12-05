@@ -33,7 +33,7 @@
    - Основной источник версии — поле `"version"` в корневом `package.json`.
    - Тег GitHub для релиза обязан быть `v<version>` (например, `v2.0.0` при `"version": "2.0.0"`), иначе джоба `plan` остановит сборку.
    - Для Android Gradle читает версию из `package.json` автоматически; для iOS обновляйте `MARKETING_VERSION` в `ios/project.yml` (в CI это делается автоматически).
-4. **Иконки генерируются из исходника одной командой:** если меняете логотип, выполните `npm run build:icons` — скрипт `tools/build-icons.mjs` пересоберёт `build/icon.ico`, `build/icon.icns`, `build/icons/*.png`, `public/icon.png` и `ios/AnixApp/Assets.xcassets/AppIcon.appiconset/*`.
+4. **Единственный исходник иконки — `build/icon.svg`:** если меняете логотип, отредактируйте этот SVG и выполните `npm run build:icons`. Скрипт `tools/build-icons.mjs` пересоберёт `build/icon.png`, `build/icon.ico`, `build/icon.icns`, `build/icons/*.png`, `public/icon.png`, `docs/site/icon.{png,svg}` и `ios/AnixApp/Assets.xcassets/AppIcon.appiconset/*`. Для растеризации SVG нужен один из инструментов: `rsvg-convert` (librsvg), `resvg`, ImageMagick (`magick`/`convert`) или Inkscape.
 5. **`config.local.json` опционален:** если файла нет, приложение полностью собирается и работает (просто без приватных ключей из этого файла). Если создаёте его, он обязан быть валидным JSON (см. `config.example.json`).
 
 ---
