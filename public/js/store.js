@@ -77,10 +77,14 @@ const DEFAULTS = {
   UI_ANIMATIONS: true, // плавные анимации переходов, панелей и графиков (отключается без перезапуска)
   UI_SCALE: 100, // масштаб интерфейса в процентах (80–130) для всех платформ
   // Навигация, карточки, Жидкое стекло и зимнее оформление
-  NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'top'
+  NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'capsule' | 'top'
   NAV_SIZE: 'normal', // 'compact' | 'normal' | 'large'
   CARD_SIZE: 'normal', // 'compact' | 'normal' | 'large'
   NAV_TABS: null, // пользовательский порядок и видимость кнопок панели: [{ tab, hidden }]
+  QUICK_CONTINUE: true, // плавающая панель «Продолжить просмотр»
+  QUICK_CONTINUE_DISMISSED: '', // ключ скрытой записи (показывается снова при просмотре новой серии)
+  QUICK_STRIP_ENABLED: true, // быстрая лента закладок на широких и горизонтальных экранах
+  QUICK_STRIP_LIST: '1', // список для быстрой ленты: '1' Смотрю, '2' В планах, '3' Просмотрено, '4' Отложено, '5' Брошено, 'fav' Избранное
   GLASS_PRESET: 'auto', // 'auto' | 'off' | 'soft' | 'liquid' | 'custom'
   GLASS_BLUR: 18, // 0..40 px
   GLASS_ALPHA: 42, // 10..90 %
@@ -292,13 +296,21 @@ export const db = {
   },
   // Последняя просмотренная серия: releaseId, typeId, sourceId, position, timestamp;
   // typeName/sourceName — для заголовка скелетона, пока экран серий открывает запомненный выбор
-  addLastWatched(releaseId, typeId, sourceId, position, { typeName, sourceName, typeIcon } = {}) {
+  addLastWatched(releaseId, typeId, sourceId, position, { typeName, sourceName, typeIcon, title, image, epName } = {}) {
     const all = load('anixart.db.lastWatched', {});
+    const prev = all[releaseId] || {};
     const now = Date.now();
-    all[releaseId] = { releaseId, typeId, sourceId, position, typeName, sourceName, typeIcon, timestamp: Math.floor(now / 1000), at: stamp() };
+    all[releaseId] = {
+      releaseId, typeId, sourceId, position, typeName, sourceName, typeIcon,
+      title: title || prev.title || '',
+      image: image || prev.image || '',
+      epName: epName || prev.epName || '',
+      timestamp: Math.floor(now / 1000), at: stamp(),
+    };
     save('anixart.db.lastWatched', all);
     this.setChoice(releaseId, { typeId, sourceId, typeName, sourceName, typeIcon });
     changed(releaseId, ['last']);
+    try { window.dispatchEvent(new CustomEvent('watch-updated', { detail: { releaseId } })); } catch { /* ignore */ }
   },
   lastWatched(releaseId) { return load('anixart.db.lastWatched', {})[releaseId] || null; },
   lastWatchedAll() { return load('anixart.db.lastWatched', {}); },
@@ -338,7 +350,10 @@ export const db = {
         if (typeId && sourceId) choices[r] = { typeId, sourceId, typeName, sourceName, typeIcon };
       }
     }
-    if (out.length) { save('anixart.db.episodes', all); save('anixart.db.lastWatched', lw); save('anixart.db.choice', choices); }
+    if (out.length) {
+      save('anixart.db.episodes', all); save('anixart.db.lastWatched', lw); save('anixart.db.choice', choices);
+      try { window.dispatchEvent(new CustomEvent('watch-updated', { detail: { synced: out } })); } catch { /* ignore */ }
+    }
     return out;
   },
   // Аниме, которые смотрели на этом устройстве (последняя серия или место в серии) — первая отправка на сервер

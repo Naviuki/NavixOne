@@ -244,7 +244,7 @@ function apiHeaders() {
   return {
     'User-Agent': userAgent(),
     'Sign': sign(DEVICE.sdk),
-    'X-Media-Session': mediaSessionHeader(),
+    'X-Media-Session': '',
     'X-Codec-Profile': codecProfileHeader(),
   };
 }

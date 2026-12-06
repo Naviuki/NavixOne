@@ -558,10 +558,23 @@ registerScreen('tab:profile', async (_p, ctx) => {
   const holder = h('div');
   const load = async () => {
     const prev = holder.firstChild;
+    const hasProfile = prev && !prev.dataset?.profileError;
     try {
-      const view = await profileView(auth.profileId, { fromMain: true, blog: prev?.blog || null, cover: prev?.coverUrl || '' });
-      holder.replaceChildren(prev ? markAppeared(view) : view);
-    } catch { /* оставляем прежний вид */ }
+      const view = await profileView(auth.profileId, { fromMain: true, blog: hasProfile ? (prev?.blog || null) : null, cover: hasProfile ? (prev?.coverUrl || '') : '' });
+      holder.replaceChildren(hasProfile ? markAppeared(view) : view);
+    } catch (e) {
+      if (!hasProfile) {
+        const errWrap = h('div', { 'data-profile-error': '1' },
+          mainToolbar({ hint: 'Поиск пользователей' }),
+          emptyView('Не удалось загрузить профиль', {
+            icon: 'ic_alert',
+            sub: String(e && e.message || 'Проверьте подключение к интернету'),
+            action: { label: 'Повторить', onClick: () => { holder.replaceChildren(mainToolbar({ hint: 'Поиск пользователей' }), skeleton('profile')); load(); } },
+          }),
+        );
+        holder.replaceChildren(errWrap);
+      }
+    }
   };
   await load();
   ctx.setOnShow(({ returning }) => { if (returning) load(); });

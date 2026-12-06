@@ -102,6 +102,22 @@ export class ApiError extends Error {
   constructor(message, status, body) { super(message); this.status = status; this.body = body; }
 }
 
+export function safeJson(val) {
+  const seen = new WeakSet();
+  try {
+    return JSON.stringify(val, (_k, v) => {
+      if (v && typeof v === 'object') {
+        if (seen.has(v)) return '[Circular]';
+        seen.add(v);
+      }
+      return v;
+    });
+  } catch { return ''; }
+}
+
+const inflightGet = new Map();
+let rateLimitUntil = 0;
+
 async function request(method, path, { query = {}, body, form, json, apiVersion, withToken = true } = {}) {
   const params = { ...query };
   if (withToken && auth.token && params.token === undefined) params.token = auth.token;
@@ -121,13 +137,35 @@ async function request(method, path, { query = {}, body, form, json, apiVersion,
     payload = '';
   }
   if (apiVersion) headers['X-Api-Version'] = apiVersion;
-  const r = await fetch(url, { method, headers, body: payload });
-  const text = await r.text();
-  let data;
-  try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
-  if (!r.ok) throw new ApiError(`HTTP ${r.status}`, r.status, data);
-  const out = resolveRefs(data);
-  return mirrorEnabled() ? mirrorDeep(out) : out;
+
+  const exec = async () => {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const r = await fetch(url, { method, headers, body: payload });
+      const text = await r.text();
+      let data;
+      try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+      if (r.status === 429) {
+        rateLimitUntil = Date.now() + 30000;
+        if (attempt === 0 && method === 'GET') {
+          await new Promise((ok) => setTimeout(ok, 850));
+          continue;
+        }
+      }
+      if (!r.ok) throw new ApiError(`HTTP ${r.status}`, r.status, data);
+      const out = resolveRefs(data);
+      return mirrorEnabled() ? mirrorDeep(out) : out;
+    }
+  };
+
+  if (method === 'GET') {
+    const key = `${url}|${apiVersion || ''}`;
+    const existing = inflightGet.get(key);
+    if (existing) return existing;
+    const p = exec().finally(() => { if (inflightGet.get(key) === p) inflightGet.delete(key); });
+    inflightGet.set(key, p);
+    return p;
+  }
+  return exec();
 }
 
 export const api = {
@@ -305,6 +343,7 @@ let prefetchTimes = [];
 export function prefetchRelease(id, { now: pressed = false } = {}) {
   if (!id || relPrefetch.has(id) || recentRelease(id)) return;
   const now = Date.now();
+  if (!pressed && now < rateLimitUntil) return;
   prefetchTimes = prefetchTimes.filter((x) => now - x < 60000);
   if (prefetchTimes.length >= (pressed ? 30 : 15)) return;
   if (!pressed && [...relPrefetch.values()].some((x) => x.pending)) return;
@@ -363,11 +402,11 @@ export function remembered(key, load, onFresh) {
   const gen = cacheGen; const e = reads.get(key);
   const pre = inflight.get(key); inflight.delete(key);
   const p = (pre && pre.gen === cacheGen && Date.now() - pre.at < INFLIGHT_MS ? pre.p : load()).then((d) => {
-    if (gen === cacheGen) { reads.delete(key); reads.set(key, { d, at: Date.now(), json: JSON.stringify(d) }); if (reads.size > 40) reads.delete(reads.keys().next().value); }
+    if (gen === cacheGen) { reads.delete(key); reads.set(key, { d, at: Date.now(), json: safeJson(d) }); if (reads.size > 40) reads.delete(reads.keys().next().value); }
     return d;
   });
   if (!e || Date.now() - e.at > RECENT_MS) return p;
-  p.then((d) => { if (gen === cacheGen && onFresh && JSON.stringify(d) !== e.json) onFresh(d); }, () => {});
+  p.then((d) => { if (gen === cacheGen && onFresh && safeJson(d) !== e.json) onFresh(d); }, () => {});
   return Promise.resolve(e.d);
 }
 

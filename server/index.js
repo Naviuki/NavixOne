@@ -87,28 +87,47 @@ function logError(entry) {
   console.error('[proxy]', JSON.stringify(e));
 }
 
-// Запрос к бекенду с повторами при кратковременных сбоях:
-// GET — при сетевой ошибке, таймауте или 502/503/504; POST (могут быть записи: голос, комментарий) —
-// только если соединение не установилось, т.е. запрос точно не дошёл до сервера.
-const RETRY_DELAYS = [300, 900];
+// Запрос к бекенду с повторами при кратковременных сбоях и переключением зеркала при 429/502/503/504:
+// GET — при сетевой ошибке, таймауте, 429 или 502/503/504; POST (могут быть записи: голос, комментарий) —
+// только если соединение не установилось, т.е. запрос точно не дошёл до сервера (или это повторяемый auth POST).
+const RETRY_DELAYS = [300, 900, 1500];
+const API_MIRRORS = ['https://api-s.anixsekai.com/', 'https://api-s2.anixsekai.com/', 'https://api.anixsekai.com/'];
 const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
 // Вход через соцсеть (токен → профиль) повторять можно: ничего не записывает, повтор вернёт тот же профиль. Бекенд
 // временами отвечает на него 502 — вход через Google проходил «через раз»
 const REPEATABLE_POST = /\/auth\/(google|vk|telegram|yandex)$/;
-async function fetchUpstream(target, opts) {
-  const idempotent = opts.method === 'GET' || opts.method === 'HEAD' || REPEATABLE_POST.test(new URL(String(target)).pathname);
+const inflightApiGet = new Map();
+
+function mirrorList() {
+  const list = [apiBase, ...API_MIRRORS].map((b) => (b.endsWith('/') ? b : b + '/'));
+  return [...new Set(list)];
+}
+
+async function fetchUpstream(relPath, opts, headerFactory) {
+  const bases = mirrorList();
+  const firstTarget = new URL(relPath, bases[0]);
+  const idempotent = opts.method === 'GET' || opts.method === 'HEAD' || REPEATABLE_POST.test(firstTarget.pathname);
   for (let attempt = 0; ; attempt++) {
     const last = attempt >= RETRY_DELAYS.length;
+    const base = bases[attempt % bases.length];
+    const target = new URL(relPath, base);
+    const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
     try {
-      const r = await fetch(target, { ...opts, signal: AbortSignal.timeout(idempotent ? 15000 : 30000) });
+      const r = await fetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 15000 : 30000) });
       const buf = Buffer.from(await r.arrayBuffer());
-      if (idempotent && !last && [502, 503, 504].includes(r.status)) {
-        logError({ path: target.pathname, status: r.status, retry: attempt + 1 });
-      } else return { r, buf };
+      if (idempotent && !last && [429, 502, 503, 504].includes(r.status)) {
+        logError({ path: target.pathname, host: target.host, status: r.status, retry: attempt + 1 });
+        const ra = Number(r.headers.get('retry-after'));
+        const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1200) : RETRY_DELAYS[attempt];
+        await new Promise((ok) => setTimeout(ok, delay));
+        continue;
+      }
+      if (r.ok && base !== apiBase && !process.env.ANIXART_API_BASE) apiBase = base;
+      return { r, buf, target };
     } catch (e) {
       const code = (e && e.cause && e.cause.code) || (e && e.name) || '';
       if (last || !(idempotent || CONNECT_ERRORS.has(code))) throw e;
-      logError({ path: target.pathname, error: String(e && e.message || e), cause: code, retry: attempt + 1 });
+      logError({ path: target.pathname, host: target.host, error: String(e && e.message || e), cause: code, retry: attempt + 1 });
     }
     await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[attempt]));
   }
@@ -120,18 +139,31 @@ async function handleApi(req, res, url) {
     const ms = Date.now() - t0;
     if (res.statusCode >= 400 || ms > 3000) logError({ path: url.pathname, status: res.statusCode, ms });
   });
-  const target = new URL(url.pathname.replace(/^\/api\//, '') + url.search, apiBase);
-  const headers = apiHeaders();
+  const relPath = url.pathname.replace(/^\/api\//, '') + url.search;
   const ct = req.headers['content-type'];
-  if (ct) headers['Content-Type'] = ct;
-  if (req.headers['x-api-version']) headers['API-Version'] = req.headers['x-api-version'];
-  const opts = { method: req.method, headers, redirect: 'follow' };
+  const apiVer = req.headers['x-api-version'];
+  const makeHeaders = () => {
+    const headers = apiHeaders();
+    if (ct) headers['Content-Type'] = ct;
+    if (apiVer) headers['API-Version'] = apiVer;
+    return headers;
+  };
+  const opts = { method: req.method, redirect: 'follow' };
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     const body = await readBody(req);
     // Мобильный клиент всегда шлёт тело POST, даже пустое
     opts.body = body;
   }
-  const { r, buf } = await fetchUpstream(target, opts);
+  const cacheKey = req.method === 'GET' ? `${relPath}|${apiVer || ''}` : null;
+  let promise = cacheKey ? inflightApiGet.get(cacheKey) : null;
+  if (!promise) {
+    promise = fetchUpstream(relPath, opts, makeHeaders);
+    if (cacheKey) {
+      inflightApiGet.set(cacheKey, promise);
+      promise.finally(() => { if (inflightApiGet.get(cacheKey) === promise) inflightApiGet.delete(cacheKey); });
+    }
+  }
+  const { r, buf, target } = await promise;
   if (target.pathname.endsWith('/config/toggles')) {
     try { setCodecProfile(JSON.parse(buf.toString('utf8')).codecProfile); } catch (_) { /* ignore */ }
   }

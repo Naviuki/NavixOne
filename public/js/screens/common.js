@@ -3,9 +3,9 @@ import { h, icon, bump, rollTo, flySend, nudge, iconButton, img, toast, dialog, 
 import { bellIcon, eyeIcon } from '../lottie.js';
 import { A, auth, prefetchRelease, dropPrefetchedRelease, patchCachedRelease } from '../api.js';
 import { t, tp } from '../store.js';
-import { navigate } from '../router.js';
+import { navigate, switchTab } from '../router.js';
 import { partyEntryButton } from '../party/ui.js';
-import { haptic, touch } from '../platform.js';
+import { haptic, touch, APP_NAME } from '../platform.js';
 
 // ---------- Форматирование ----------
 export function gradeText(g) {
@@ -66,6 +66,7 @@ export function releaseChanged(rel) {
   const changed = { profile_list_status: rel.profile_list_status, is_favorite: rel.is_favorite, favorites_count: rel.favorites_count };
   patchCachedRelease(rel.id, changed); // и в памяти недавно открытых (api.js)
   for (const ref of relViews.get(rel.id) || []) ref.deref()?.__relPaint(changed);
+  try { window.dispatchEvent(new CustomEvent('release-changed', { detail: { id: rel.id, ...changed } })); } catch { /* ignore */ }
 }
 
 function posterEl(rel, cls = 'poster') {
@@ -287,16 +288,50 @@ function notifButton() {
   return btn;
 }
 
-// ---------- Тулбар главных вкладок (search_bar + уведомления + настройки) ----------
+// Компактная кнопка аватара для шапки в режиме капсульного дока (переход в Профиль / Вход)
+function headerAvatarButton() {
+  const btn = h('button', {
+    class: 'appbar-avatar-btn',
+    title: auth.loggedIn ? (auth.profile?.login || t('profile')) : 'Войти',
+    'aria-label': t('profile'),
+    onclick: () => (auth.loggedIn ? switchTab('profile') : navigate('auth')),
+  });
+  const paint = () => {
+    btn.replaceChildren();
+    const p = auth.profile;
+    btn.title = auth.loggedIn ? (p?.login || t('profile')) : 'Войти';
+    if (auth.loggedIn && p?.avatar) {
+      btn.append(img(p.avatar, 'appbar-avatar-img', p.login || ''));
+    } else {
+      btn.append(icon('ic_profile', 'sm'));
+    }
+  };
+  paint();
+  btn.__paintAvatar = paint;
+  return btn;
+}
+
+window.addEventListener('auth-changed', () => {
+  document.querySelectorAll('.appbar-avatar-btn').forEach((b) => b.__paintAvatar?.());
+});
+
+// ---------- Тулбар главных вкладок (search_bar + уведомления + настройки; в режиме capsule — бренд + аватар) ----------
 export function mainToolbar({ hint = t('search_bar_text'), onSearch } = {}) {
-  const bar = h('div', { class: 'appbar' },
+  const bar = h('div', { class: 'appbar main-appbar' },
+    h('button', {
+      class: 'appbar-brand',
+      type: 'button',
+      title: APP_NAME,
+      onclick: () => switchTab('home'),
+    }, icon('logo', 'appbar-brand-logo'), h('span', { class: 'appbar-brand-name' }, APP_NAME)),
     h('div', { class: 'searchbar', role: 'button', tabindex: '0', onclick: () => (onSearch ? onSearch() : navigate('search', {})) },
       icon('ic_search'), h('span', { class: 'placeholder' }, hint)),
     h('div', { class: 'grow' }),
     h('div', { class: 'actions' },
       partyEntryButton(), // «Смотреть вместе» (party/ui.js)
       notifButton(),
-      iconButton('ic_settings', t('settings') !== 'settings' ? t('settings') : 'Настройки', () => navigate('settings'))));
+      iconButton('ic_settings', t('settings') !== 'settings' ? t('settings') : 'Настройки', () => navigate('settings')),
+      headerAvatarButton()));
   return bar;
 }
 

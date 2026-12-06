@@ -243,7 +243,14 @@ export async function startEpisode({ release, type, source, episodes, index, sor
     if (!player) return;
   }
   ep.releaseId = release.id; ep.sourceId = source.id;
-  db.addLastWatched(release.id, type.id, source.id, ep.position, { typeName: type.name, sourceName: source.name, typeIcon: type.icon });
+  db.addLastWatched(release.id, type.id, source.id, ep.position, {
+    typeName: type.name,
+    sourceName: source.name,
+    typeIcon: type.icon,
+    title: release.title_ru || release.title_original || '',
+    image: release.image || '',
+    epName: ep.name || '',
+  });
   if (auth.loggedIn) {
     A.historyAdd(release.id, source.id, ep.position).then(() => { release.is_viewed = true; release.last_view_episode = ep; release.last_view_timestamp = Math.floor(Date.now() / 1000); }).catch(() => {});
     A.episodeWatch(release.id, source.id, ep.position).catch(() => {});

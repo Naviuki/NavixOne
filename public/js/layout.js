@@ -8,6 +8,7 @@ export const NAV_LABELS = {
   side: 'Боковая панель',
   bottom: 'Нижняя панель',
   dock: 'Плавающий док',
+  capsule: 'Капсульный док',
   top: 'Верхняя панель',
 };
 
@@ -15,6 +16,7 @@ export const NAV_DESC = {
   side: 'Боковая панель слева в едином стиле темы',
   bottom: 'Закреплённая нижняя панель во всю ширину',
   dock: 'Компактный плавающий док снизу с пружинным индикатором',
+  capsule: 'Плавающая капсула с раскрытием вкладки, отдельной кнопкой поиска и компактной шапкой',
   top: 'Горизонтальная панель навигации сверху',
 };
 
@@ -362,13 +364,14 @@ export function setAnimationsEnabled(on) {
   return applyAnimations(!!on);
 }
 
-// Скользящий индикатор активной вкладки внутри плавающего дока
+// Скользящий индикатор активной вкладки внутри плавающего и капсульного дока
 export function syncDockIndicator(animate = true) {
   const bn = document.getElementById('bottomnav');
   if (!bn) return;
   const ind = bn.querySelector('.dock-indicator');
   if (!ind) return;
-  const isDock = document.documentElement.dataset.nav === 'dock';
+  const nav = document.documentElement.dataset.nav;
+  const isDock = nav === 'dock' || nav === 'capsule';
   const active = bn.querySelector('.nav-item.active');
   if (!isDock || !active || !active.offsetWidth) {
     ind.style.opacity = '0';
@@ -396,7 +399,7 @@ function measureBars() {
   const tn = document.getElementById('topnav');
   const bnH = bn && bn.offsetHeight ? bn.offsetHeight : 0;
   let dockExtra = 0;
-  if (nav === 'dock' && bnH > 0) {
+  if ((nav === 'dock' || nav === 'capsule') && bnH > 0) {
     const cs = getComputedStyle(bn);
     const bot = parseFloat(cs.bottom) || 14;
     dockExtra = Math.ceil(bot + 10);
@@ -438,7 +441,14 @@ export function initLayout() {
     measureBars();
   };
   const ro = new ResizeObserver(measureBars);
-  if (bn) ro.observe(bn);
+  if (bn) {
+    ro.observe(bn);
+    bn.addEventListener('transitionend', (e) => {
+      if (document.documentElement.dataset.nav === 'capsule' && e.target.closest?.('.nav-item')) {
+        syncDockIndicator(false);
+      }
+    });
+  }
   if (tn) ro.observe(tn);
   window.addEventListener('resize', onResize);
   window.visualViewport?.addEventListener('resize', onResize);

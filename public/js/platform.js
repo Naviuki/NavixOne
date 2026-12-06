@@ -91,10 +91,10 @@ export function hasKeyboard() {
   return isTvDevice();
 }
 
-// Доступные стили панели навигации: ПК — все 4, телефон — низ/док/верх, Android TV — боковая или верхняя
+// Доступные стили панели навигации: ПК — все 5, телефон — низ/док/капсула/верх, Android TV — боковая или верхняя
 export function allowedNavLayouts(tvActive = false) {
   if (tvActive) return ['side', 'top'];
-  return MOBILE ? ['bottom', 'dock', 'top'] : ['side', 'bottom', 'dock', 'top'];
+  return MOBILE ? ['bottom', 'dock', 'capsule', 'top'] : ['side', 'bottom', 'dock', 'capsule', 'top'];
 }
 
 export function defaultNavLayout(tvActive = false) {

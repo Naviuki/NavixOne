@@ -290,21 +290,24 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (say) hint(FITS[i][1]);
   }
   const controls = h('div', { class: 'player-controls' },
-    seek,
-    h('div', { class: 'row' },
-      prevBtn,
-      rewBtn,
-      playBtn,
-      fwdBtn,
-      nextBtn,
-      opBtn,
+    h('div', { class: 'p-seek-bar' }, seek),
+    h('div', { class: 'row p-ctrl-row' },
+      h('div', { class: 'p-ctrl-group p-playback' },
+        prevBtn,
+        rewBtn,
+        playBtn,
+        fwdBtn,
+        nextBtn,
+        opBtn),
       h('div', { class: 'grow' }),
-      timeEl,
-      MOBILE ? null : volume, // на телефоне громкость — кнопками телефона
-      gearBtn,
-      MOBILE ? fitBtn : null,
-      pipOk || nativePip ? h('button', { class: 'icon-btn pip-btn', title: 'Картинка в картинке (I) — серия в маленьком окне поверх всех окон', onclick: () => togglePip() }, icon('ic_player_pip')) : null,
-      MOBILE ? null : fsBtn)); // на телефоне плеер и так на весь экран
+      h('div', { class: 'p-ctrl-group p-meta' },
+        timeEl,
+        MOBILE ? null : volume), // на телефоне громкость — кнопками телефона
+      h('div', { class: 'p-ctrl-group p-tools' },
+        gearBtn,
+        MOBILE ? fitBtn : null,
+        pipOk || nativePip ? h('button', { class: 'icon-btn pip-btn', title: 'Картинка в картинке (I) — серия в маленьком окне поверх всех окон', onclick: () => togglePip() }, icon('ic_player_pip')) : null,
+        MOBILE ? null : fsBtn))); // на телефоне плеер и так на весь экран
   // На паузе посреди экрана — «Продолжить»; продолжить можно, как и раньше, и тапом по любому месту (жесты — ниже).
   // Нажатие по кнопке до жестов не доходит: ни двойного тапа, ни удержания ×2
   const centerPlay = h('button', { class: 'p-center', title: 'Продолжить (пробел)', 'aria-label': 'Продолжить', tabindex: '-1',
@@ -713,7 +716,16 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     cur = { ep, res, quality };
     if (startAt === 0) restartPosition(ep);
     if (db.getEpisode(ep.releaseId, ep.sourceId, ep.position)?.finished) db.putEpisode(ep.releaseId, ep.sourceId, ep.position, { finished: false });
-    if (typeId) db.addLastWatched(release.id, typeId, ep.sourceId, ep.position, { typeName: dub, sourceName: ep.source?.name, typeIcon: ep.source?.type?.icon });
+    if (typeId) {
+      db.addLastWatched(release.id, typeId, ep.sourceId, ep.position, {
+        typeName: dub,
+        sourceName: ep.source?.name,
+        typeIcon: ep.source?.type?.icon,
+        title: release?.title_ru || release?.title_original || '',
+        image: release?.image || '',
+        epName: ep?.name || '',
+      });
+    }
     rp.episode(ep);
     ensureTypeIcon();
     paintPChips();

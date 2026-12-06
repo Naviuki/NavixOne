@@ -15,7 +15,7 @@ import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
 import { has, APP_NAME, touch, MOBILE, allowedNavLayouts } from '../platform.js';
 import {
-  NAV_LABELS, NAV_SIZE_LABELS, CARD_SIZE_LABELS, GLASS_PRESET_LABELS, GLASS_TINT_PRESETS,
+  NAV_LABELS, NAV_DESC, NAV_SIZE_LABELS, CARD_SIZE_LABELS, GLASS_PRESET_LABELS, GLASS_TINT_PRESETS,
   applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive,
   getUiScale, setUiScale, getNavSize, setNavSize, getCardSize, setCardSize,
   getNavConfig, setNavConfig, resetNavConfig,
@@ -23,6 +23,7 @@ import {
   getAnimationsEnabled, setAnimationsEnabled,
 } from '../layout.js';
 import { WINTER_LABELS, getWinterMode, setWinterMode, isWinterSeason } from '../winter.js';
+import { QUICK_STRIP_LISTS } from '../quick-strip.js';
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
 import { neuralState, runCheck, NEURAL_HINT, onNeuralChecked } from '../upscale/phone-check.js';
@@ -333,12 +334,6 @@ function lookSection() {
   const navSub = h('div', { class: 'sub' });
   const paintNavSub = () => { navSub.textContent = NAV_LABELS[getNavLayout()] || getNavLayout(); };
   paintNavSub();
-  const navDescriptions = {
-    side: 'Боковая панель слева в едином стиле темы',
-    bottom: 'Закреплённая нижняя панель во всю ширину',
-    dock: 'Компактный плавающий док снизу с пружинным индикатором',
-    top: 'Горизонтальная панель навигации сверху',
-  };
   const navItem = h('div', {
     class: 'menu-item',
     onclick: () => {
@@ -346,7 +341,7 @@ function lookSection() {
       const cur = getNavLayout();
       sheet('Стиль панели навигации', allowed.map((id) => ({
         label: NAV_LABELS[id] || id,
-        sub: navDescriptions[id],
+        sub: NAV_DESC[id],
         checked: id === cur,
         onClick: () => { setNavLayout(id); paintNavSub(); },
       })));
@@ -418,6 +413,24 @@ function lookSection() {
     choice('ic_tune', 'Размер панели навигации', Object.entries(NAV_SIZE_LABELS), getNavSize, (v) => setNavSize(v)),
     toggle('ic_preference_appearance', 'Только значки на нижней панели и в доке', 'Скрывает подписи под иконками — больше места для контента', 'COMPACT_NAV',
       () => applyLayout()),
+
+    cat('Быстрый доступ'),
+    toggle('ic_play_circle', 'Панель «Продолжить просмотр»',
+      'Плавающая карточка с последней серией и запуском в один клик (крестик скрывает до новой серии)',
+      'QUICK_CONTINUE', (on) => {
+        if (on) prefs.set('QUICK_CONTINUE_DISMISSED', '');
+        window.dispatchEvent(new CustomEvent('quick-continue-changed'));
+      }),
+    toggle('ic_bookmarks', 'Быстрая лента закладок',
+      'Компактная полоса постеров выбранного списка на широких и горизонтальных экранах (сверху или сбоку)',
+      'QUICK_STRIP_ENABLED', () => window.dispatchEvent(new CustomEvent('quick-strip-changed'))),
+    choice('ic_collections', 'Список для быстрой ленты',
+      QUICK_STRIP_LISTS.map(([id, label, dot]) => [id, label, { dot }]),
+      () => String(prefs.get('QUICK_STRIP_LIST') || '1'),
+      (v) => {
+        prefs.set('QUICK_STRIP_LIST', String(v));
+        window.dispatchEvent(new CustomEvent('quick-strip-changed'));
+      }),
 
     cat('Масштаб и сетка'),
     scaleCard,

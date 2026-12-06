@@ -1,7 +1,7 @@
 import { h, icon, centerEmpties } from './ui.js';
 import { A, auth } from './api.js';
 import { loadStrings, t, prefs, applyTheme } from './store.js';
-import { initRouter, switchTab, TABS, resetAllTabs, backTab } from './router.js';
+import { initRouter, switchTab, navigate, TABS, resetAllTabs, backTab } from './router.js';
 import './screens/index.js';
 import { initDragScroll } from './dragscroll.js';
 import { preloadLottie, navIcon } from './lottie.js';
@@ -16,25 +16,45 @@ import { hideBarOnScroll } from './hidebar.js';
 import { initLayout, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics } from './layout.js';
 import { initTvNavigation } from './tv.js';
 import { initWinter } from './winter.js';
+import { initQuickContinue } from './quick-continue.js';
+import { initQuickStrip } from './quick-strip.js';
 
 let activeTab = '';
 let lastNotifCount = 0;
+let capsuleSyncTimer = 0;
 
 function buildNav(container, withLogo) {
   if (!container) return;
   container.replaceChildren();
   if (withLogo) container.append(h('div', { class: 'logo' }, icon('logo', 'logo')));
-  if (container.id === 'bottomnav') container.append(h('span', { class: 'dock-indicator', 'aria-hidden': 'true' }));
+  const isBottom = container.id === 'bottomnav';
+  const host = isBottom ? h('div', { class: 'dock-pill' }) : container;
+  if (isBottom) {
+    host.append(h('span', { class: 'dock-indicator', 'aria-hidden': 'true' }));
+    container.append(host);
+  }
   for (const n of getVisibleNavTabs()) {
+    const label = n.label || t(n.titleKey);
     const btn = h('button', {
       class: `nav-item${n.tab === activeTab ? ' active' : ''}`,
       dataset: { tab: n.tab },
+      title: label,
+      'aria-label': label,
       onclick: () => switchTab(n.tab),
     },
     h('span', { class: 'pill' }, icon(n.icon, 'off'), navIcon(n.tab, n.iconOn, 'on')), // залитая — с жестом «выбрано» (lottie.js)
-    h('span', null, n.label || t(n.titleKey)));
+    h('span', { class: 'nav-lbl' }, label));
     if (activeTab) btn.dataset.seen = '1';
-    container.append(btn);
+    host.append(btn);
+  }
+  if (isBottom) {
+    container.append(h('button', {
+      class: 'dock-search-btn',
+      type: 'button',
+      title: t('search_bar_text') || 'Поиск',
+      'aria-label': t('search_bar_text') || 'Поиск',
+      onclick: () => navigate('search', {}),
+    }, icon('ic_search')));
   }
 }
 
@@ -70,6 +90,11 @@ function onTabChange(tab) {
     b.classList.toggle('active', on); // иконки переключает CSS (.nav-item.active .ic.on)
   });
   syncDockIndicator(true);
+  if (document.documentElement.dataset.nav === 'capsule') {
+    clearTimeout(capsuleSyncTimer);
+    requestAnimationFrame(() => syncDockIndicator(true));
+    capsuleSyncTimer = setTimeout(() => syncDockIndicator(true), 240);
+  }
 }
 
 async function refreshNotifBadge() {
@@ -152,6 +177,8 @@ async function main() {
   });
 
   initLinks(); // ссылки на Anixart — в приложении (links.js)
+  initQuickContinue(); // плавающая панель «Продолжить просмотр»
+  initQuickStrip(); // адаптивная быстрая лента закладок (широкие и горизонтальные экраны)
   if (MOBILE && window.anixartNative?.onDeepLink) {
     const diag = (u) => { if (/^anixdesktop:\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
     window.anixartNative.onDeepLink(diag); launchLink().then(diag);

@@ -488,7 +488,18 @@ export function createAndroidAiEngine(relayFetch) {
         emit({ type: 'update', update: { sessionUpdate: 'tool_call', toolCallId: callId, title: name, status: 'in_progress' } });
         const result = await callClientTool(name, args);
         emit({ type: 'update', update: { sessionUpdate: 'tool_call_update', toolCallId: callId, status: result?.error ? 'failed' : 'completed' } });
-        sess.history.push({ role: 'tool', tool_call_id: callId, content: JSON.stringify(result).slice(0, 14000) });
+        let serialized = '';
+        try {
+          const seen = new WeakSet();
+          serialized = JSON.stringify(result, (_k, v) => {
+            if (v && typeof v === 'object') {
+              if (seen.has(v)) return '[Circular]';
+              seen.add(v);
+            }
+            return v;
+          });
+        } catch { serialized = String(result ?? ''); }
+        sess.history.push({ role: 'tool', tool_call_id: callId, content: serialized.slice(0, 14000) });
       }
     }
   }
