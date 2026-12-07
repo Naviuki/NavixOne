@@ -418,36 +418,43 @@ export function getUiScale() {
 
 let lastVw = -1;
 let lastVh = -1;
+let lastRawW = -1;
 export function syncViewportMetrics(ratio = getUiScale() / 100) {
   const root = document.documentElement;
   const scale = ratio > 0 ? ratio : 1;
-  const rawW = window.visualViewport?.width || window.innerWidth || 360;
-  const rawH = window.visualViewport?.height || window.innerHeight || 640;
+  const rawW = Math.round(window.visualViewport?.width || window.innerWidth || 360);
+  const rawH = Math.round(window.visualViewport?.height || window.innerHeight || 640);
   const cw = root.clientWidth || 0;
   const ch = root.clientHeight || 0;
   const scaledW = Math.floor(rawW / scale);
   const scaledH = Math.floor(rawH / scale);
   const effW = Math.max(240, cw > 0 ? Math.min(cw, scaledW) : scaledW);
   const effH = Math.max(300, ch > 0 ? Math.min(ch, scaledH) : scaledH);
+  // Адаптивные брейкпоинты (narrow/compactW/tinyW) считаем по физической ширине экрана,
+  // чтобы изменение общего масштаба интерфейса (UI_SCALE) не перекидывало мобильный док/карточки между режимами.
+  if (rawW !== lastRawW) {
+    lastRawW = rawW;
+    if (rawW <= 720) root.dataset.narrow = '1'; else delete root.dataset.narrow;
+    if (rawW <= 460) root.dataset.compactW = '1'; else delete root.dataset.compactW;
+    if (rawW <= 355) root.dataset.tinyW = '1'; else delete root.dataset.tinyW;
+  }
   if (effW !== lastVw) {
     lastVw = effW;
     root.style.setProperty('--vw', `${effW}px`);
-    if (effW <= 680) root.dataset.narrow = '1'; else delete root.dataset.narrow;
-    if (effW <= 460) root.dataset.compactW = '1'; else delete root.dataset.compactW;
-    if (effW <= 355) root.dataset.tinyW = '1'; else delete root.dataset.tinyW;
   }
   if (effH !== lastVh) {
     lastVh = effH;
     root.style.setProperty('--vh', `${effH}px`);
   }
-  return { effW, effH };
+  return { effW, effH, rawW, rawH };
 }
 
 export function applyUiScale(pct = getUiScale()) {
   const s = clampUiScale(pct);
   const ratio = s / 100;
-  // Частичная обратная компенсация zoom для панели навигации и карточек (~78% независимости от общего масштаба)
-  const scaleComp = Math.pow(ratio, -0.78);
+  // Полная обратная компенсация zoom (1 / ratio) для панели навигации и карточек аниме —
+  // их физический размер на экране определяется только их собственными ползунками и не «уезжает» от общего масштаба.
+  const scaleComp = 1 / ratio;
   const root = document.documentElement;
   root.style.setProperty('--ui-scale', String(ratio));
   root.style.setProperty('--scale-comp', scaleComp.toFixed(4));

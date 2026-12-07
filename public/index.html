@@ -70,17 +70,18 @@
         }
         var sc = Number(localStorage.getItem('anixart.uiscale.resolved') || 100);
         var ratio = (sc >= 80 && sc <= 130) ? sc / 100 : 1;
-        document.documentElement.style.setProperty('--scale-comp', Math.pow(ratio, -0.78).toFixed(4));
+        document.documentElement.style.setProperty('--scale-comp', (1 / ratio).toFixed(4));
         if (ratio !== 1) {
           document.documentElement.style.setProperty('--ui-scale', String(ratio));
           document.documentElement.style.zoom = String(ratio);
           document.documentElement.dataset.scaled = '1';
         }
-        var effW = Math.max(240, Math.floor((window.innerWidth || 360) / ratio));
+        var rawW = Math.round(window.innerWidth || 360);
+        var effW = Math.max(240, Math.floor(rawW / ratio));
         document.documentElement.style.setProperty('--vw', effW + 'px');
-        if (effW <= 680) document.documentElement.dataset.narrow = '1';
-        if (effW <= 460) document.documentElement.dataset.compactW = '1';
-        if (effW <= 355) document.documentElement.dataset.tinyW = '1';
+        if (rawW <= 720) document.documentElement.dataset.narrow = '1';
+        if (rawW <= 460) document.documentElement.dataset.compactW = '1';
+        if (rawW <= 355) document.documentElement.dataset.tinyW = '1';
       } catch (e) {}
       // своя шапка окна (electron/main.js, js/titlebar.js): место под кнопки окна — с первого кадра, без сдвига
       if (window.anixartNative && window.anixartNative.titlebar) {

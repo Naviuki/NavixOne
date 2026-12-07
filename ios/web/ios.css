@@ -3,6 +3,8 @@
 html {
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
   overscroll-behavior: none;
 }
 
@@ -20,30 +22,31 @@ html {
 }
 
 .ios #viewport .screen .appbar {
+  height: auto;
   padding-top: var(--safe-t);
-  min-height: calc(56px + var(--safe-t));
+  min-height: calc(var(--appbar-h, 48px) + var(--safe-t));
 }
 
 .ios #viewport {
-  --stick-top: calc(56px + var(--safe-t));
+  --stick-top: calc(var(--appbar-h, 48px) + var(--safe-t));
   padding-left: var(--safe-l);
   padding-right: var(--safe-r);
   -webkit-overflow-scrolling: touch;
 }
 
 /* ВАЖНО: не задавать height через var(--bottomnav-h) — layout.js записывает offsetHeight обратно в --bottomnav-h */
-.ios:not([data-nav="dock"]) #bottomnav {
+.ios:not([data-nav="dock"]):not([data-nav="capsule"]) #bottomnav {
   height: auto;
   padding-bottom: calc(8px + var(--safe-b));
 }
 
-.ios[data-nav="dock"] #bottomnav {
-  bottom: calc(12px + var(--safe-b));
+.ios:is([data-nav="dock"], [data-nav="capsule"]) #bottomnav {
+  bottom: calc(10px + var(--safe-b));
 }
 
 .ios[data-nav="top"] #topnav {
   padding-top: var(--safe-t);
-  height: calc(56px + var(--safe-t));
+  height: calc(48px + var(--safe-t));
 }
 
 .ios #toast {

@@ -2,7 +2,7 @@
 
 /* Синяя подсветка WebView на нажатом элементе — не как в приложениях: отклик на нажатие — свой, :active в app.css
    (строка списка темнеет, кнопка чуть сжимается) */
-html { -webkit-tap-highlight-color: transparent; }
+html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 
 /* «Картинка в картинке» (MainActivity): в маленьком окне — только видео, без кнопок плеера, тостов и окон */
 .android-pip .player-overlay > :not(.player-stage),

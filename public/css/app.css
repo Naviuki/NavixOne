@@ -59,6 +59,7 @@
 }
 
 * { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 html, body { margin: 0; height: 100%; }
 body {
   background: var(--bg); color: var(--text);
@@ -165,8 +166,8 @@ img { display: block; }
   --nav-scale: 1;
   --card-scale: 1;
   --scale-comp: 1;
-  --nav-s: clamp(0.62, calc(var(--nav-scale, 1) * var(--scale-comp, 1)), 1.44);
-  --card-s: clamp(0.58, calc(var(--card-scale, 1) * var(--scale-comp, 1)), 1.50);
+  --nav-s: calc(var(--nav-scale, 1) * var(--scale-comp, 1));
+  --card-s: calc(var(--card-scale, 1) * var(--scale-comp, 1));
   --dock-pad-y: calc(6px * var(--nav-s));
   --dock-pad-x: calc(9px * var(--nav-s));
   --dock-item-h: calc(48px * var(--nav-s));
@@ -187,9 +188,9 @@ img { display: block; }
 :root[data-nav="dock"] #bottomnav {
   display: flex; align-items: center; justify-content: center; gap: calc(4px * var(--nav-s));
   position: fixed; left: 0; right: 0; margin-inline: auto;
-  bottom: max(14px, calc(env(safe-area-inset-bottom, 0px) + 10px));
+  bottom: max(calc(14px * var(--scale-comp, 1)), calc(env(safe-area-inset-bottom, 0px) + 10px * var(--scale-comp, 1)));
   z-index: 90;
-  width: fit-content; max-width: calc(var(--vw, 100%) - 20px);
+  width: fit-content; max-width: calc(var(--vw, 100%) - 20px * var(--scale-comp, 1));
   padding: var(--dock-pad-y) var(--dock-pad-x); border-radius: 999px;
   overflow: hidden;
   background: var(--nav-bg);
@@ -242,23 +243,19 @@ img { display: block; }
 :root[data-nav="dock"] #viewport { padding-bottom: calc(var(--bottomnav-h, 88px) + 18px); }
 :root[data-nav="dock"] .screen[data-screen="tab:ai"] .ai-composer { margin-bottom: calc(var(--bottomnav-h, 88px) + 8px); }
 
-/* Адаптация дока под мобильный (вертикальный) режим — компактнее на ~25–30% и с полным откликом на масштаб панели */
-:root[data-narrow="1"] { --nav-s: clamp(0.62, calc(var(--nav-scale, 1) * var(--scale-comp, 1)), 1.34); }
-:root[data-compact-w="1"] { --nav-s: clamp(0.62, calc(var(--nav-scale, 1) * var(--scale-comp, 1)), 1.28); }
-:root[data-tiny-w="1"] { --nav-s: clamp(0.60, calc(var(--nav-scale, 1) * var(--scale-comp, 1)), 1.22); }
-
+/* Адаптация дока под мобильный (вертикальный) режим — компактнее на ~25–30%, полностью независимо от UI_SCALE */
 :root[data-narrow="1"][data-nav="dock"] #bottomnav {
-  width: min(500px, calc(var(--vw, 100%) - 16px));
-  max-width: calc(var(--vw, 100%) - 16px);
+  width: min(calc(500px * var(--scale-comp, 1)), calc(var(--vw, 100%) - 16px * var(--scale-comp, 1)));
+  max-width: calc(var(--vw, 100%) - 16px * var(--scale-comp, 1));
   justify-content: space-between;
   padding: calc(4px * var(--nav-s)) calc(5px * var(--nav-s));
-  gap: 2px;
+  gap: calc(2px * var(--scale-comp, 1));
   border-radius: 999px;
 }
 :root[data-narrow="1"][data-nav="dock"] #bottomnav .nav-item {
   flex: 1 1 0; min-width: 0;
   min-height: calc(36px * var(--nav-s));
-  padding: calc(3.5px * var(--nav-s)) 3px;
+  padding: calc(3.5px * var(--nav-s)) calc(3px * var(--scale-comp, 1));
   gap: calc(2px * var(--nav-s));
   border-radius: 999px;
 }
@@ -268,66 +265,27 @@ img { display: block; }
 :root[data-narrow="1"][data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: calc(9.5px * var(--nav-s)); letter-spacing: -.015em; }
 
 :root[data-compact-w="1"][data-nav="dock"] #bottomnav {
-  width: calc(var(--vw, 100%) - 14px);
-  max-width: calc(var(--vw, 100%) - 14px);
-  bottom: max(9px, calc(env(safe-area-inset-bottom, 0px) + 7px));
-  padding: calc(3.5px * var(--nav-s)) 4px; gap: 1px; border-radius: 999px;
+  width: calc(var(--vw, 100%) - 14px * var(--scale-comp, 1));
+  max-width: calc(var(--vw, 100%) - 14px * var(--scale-comp, 1));
+  bottom: max(calc(9px * var(--scale-comp, 1)), calc(env(safe-area-inset-bottom, 0px) + 7px * var(--scale-comp, 1)));
+  padding: calc(3.5px * var(--nav-s)) calc(4px * var(--scale-comp, 1)); gap: calc(1px * var(--scale-comp, 1)); border-radius: 999px;
 }
 :root[data-compact-w="1"][data-nav="dock"] #bottomnav .dock-indicator { border-radius: 999px; }
-:root[data-compact-w="1"][data-nav="dock"] #bottomnav .nav-item { min-height: calc(34px * var(--nav-s)); padding: calc(3px * var(--nav-s)) 2px; gap: 1.5px; border-radius: 999px; }
+:root[data-compact-w="1"][data-nav="dock"] #bottomnav .nav-item { min-height: calc(34px * var(--nav-s)); padding: calc(3px * var(--nav-s)) calc(2px * var(--scale-comp, 1)); gap: calc(1.5px * var(--scale-comp, 1)); border-radius: 999px; }
 :root[data-compact-w="1"][data-nav="dock"] #bottomnav .nav-item .pill { width: calc(20px * var(--nav-s)); height: calc(18px * var(--nav-s)); }
 :root[data-compact-w="1"][data-nav="dock"] #bottomnav .nav-item .ic { width: calc(17.5px * var(--nav-s)); height: calc(17.5px * var(--nav-s)); }
 :root[data-compact-w="1"][data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: calc(9px * var(--nav-s)); letter-spacing: -.015em; }
 
 :root[data-tiny-w="1"][data-nav="dock"] #bottomnav {
-  width: calc(var(--vw, 100%) - 12px);
-  max-width: calc(var(--vw, 100%) - 12px);
-  padding: calc(3px * var(--nav-s)) 3px; gap: 0; border-radius: 999px;
+  width: calc(var(--vw, 100%) - 12px * var(--scale-comp, 1));
+  max-width: calc(var(--vw, 100%) - 12px * var(--scale-comp, 1));
+  padding: calc(3px * var(--nav-s)) calc(3px * var(--scale-comp, 1)); gap: 0; border-radius: 999px;
 }
 :root[data-tiny-w="1"][data-nav="dock"] #bottomnav .dock-indicator { border-radius: 999px; }
-:root[data-tiny-w="1"][data-nav="dock"] #bottomnav .nav-item { min-height: calc(32px * var(--nav-s)); padding: calc(2.5px * var(--nav-s)) 1px; gap: 1px; border-radius: 999px; }
+:root[data-tiny-w="1"][data-nav="dock"] #bottomnav .nav-item { min-height: calc(32px * var(--nav-s)); padding: calc(2.5px * var(--nav-s)) calc(1px * var(--scale-comp, 1)); gap: calc(1px * var(--scale-comp, 1)); border-radius: 999px; }
 :root[data-tiny-w="1"][data-nav="dock"] #bottomnav .nav-item .pill { width: calc(19px * var(--nav-s)); height: calc(17px * var(--nav-s)); }
 :root[data-tiny-w="1"][data-nav="dock"] #bottomnav .nav-item .ic { width: calc(16.5px * var(--nav-s)); height: calc(16.5px * var(--nav-s)); }
 :root[data-tiny-w="1"][data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: calc(8.5px * var(--nav-s)); letter-spacing: -.02em; }
-
-@media (max-width: 760px) {
-  :root { --nav-s: clamp(0.62, calc(var(--nav-scale, 1) * var(--scale-comp, 1)), 1.34); }
-  :root[data-nav="dock"] #bottomnav {
-    width: min(500px, calc(var(--vw, 100%) - 16px));
-    max-width: calc(var(--vw, 100%) - 16px);
-    justify-content: space-between;
-    padding: calc(4px * var(--nav-s)) calc(5px * var(--nav-s));
-    gap: 2px; border-radius: 999px;
-  }
-  :root[data-nav="dock"] #bottomnav .nav-item {
-    flex: 1 1 0; min-width: 0;
-    min-height: calc(36px * var(--nav-s));
-    padding: calc(3.5px * var(--nav-s)) 3px;
-    gap: calc(2px * var(--nav-s));
-    border-radius: 999px;
-  }
-  :root[data-nav="dock"] #bottomnav .dock-indicator { border-radius: 999px; }
-  :root[data-nav="dock"] #bottomnav .nav-item .pill { width: calc(21px * var(--nav-s)); height: calc(19px * var(--nav-s)); }
-  :root[data-nav="dock"] #bottomnav .nav-item .ic { width: calc(18px * var(--nav-s)); height: calc(18px * var(--nav-s)); }
-  :root[data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: calc(9.5px * var(--nav-s)); letter-spacing: -.015em; }
-}
-@media (max-width: 480px) {
-  :root { --nav-s: clamp(0.62, calc(var(--nav-scale, 1) * var(--scale-comp, 1)), 1.28); }
-  :root[data-nav="dock"] #bottomnav {
-    width: calc(var(--vw, 100%) - 14px); max-width: calc(var(--vw, 100%) - 14px);
-    bottom: max(9px, calc(env(safe-area-inset-bottom, 0px) + 7px));
-    padding: calc(3.5px * var(--nav-s)) 4px; gap: 1px; border-radius: 999px;
-  }
-  :root[data-nav="dock"] #bottomnav .dock-indicator { border-radius: 999px; }
-  :root[data-nav="dock"] #bottomnav .nav-item { min-height: calc(34px * var(--nav-s)); padding: calc(3px * var(--nav-s)) 2px; gap: 1.5px; border-radius: 999px; }
-  :root[data-nav="dock"] #bottomnav .nav-item .pill { width: calc(20px * var(--nav-s)); height: calc(18px * var(--nav-s)); }
-  :root[data-nav="dock"] #bottomnav .nav-item .ic { width: calc(17.5px * var(--nav-s)); height: calc(17.5px * var(--nav-s)); }
-  :root[data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: calc(9px * var(--nav-s)); letter-spacing: -.015em; }
-}
-@media (max-width: 360px) {
-  :root { --nav-s: clamp(0.60, calc(var(--nav-scale, 1) * var(--scale-comp, 1)), 1.22); }
-  :root[data-nav="dock"] #bottomnav .nav-item > span:last-child { font-size: calc(8.5px * var(--nav-s)); letter-spacing: -.02em; }
-}
 
 /* Компактное нижнее меню / док (настройки → Внешний вид): только иконки, без подписей */
 .compact-nav #bottomnav .nav-item > span:last-child { display: none; }
@@ -341,19 +299,20 @@ img { display: block; }
 :root[data-nav="capsule"] #bottomnav {
   display: flex; align-items: center; justify-content: center; gap: calc(10px * var(--nav-s));
   position: fixed; left: 0; right: 0; margin-inline: auto;
-  bottom: max(14px, calc(env(safe-area-inset-bottom, 0px) + 10px));
+  bottom: max(calc(14px * var(--scale-comp, 1)), calc(env(safe-area-inset-bottom, 0px) + 10px * var(--scale-comp, 1)));
   z-index: 90;
-  width: fit-content; max-width: calc(var(--vw, 100%) - 18px);
+  width: fit-content; max-width: calc(var(--vw, 100%) - 18px * var(--scale-comp, 1));
   padding: 0; background: transparent; border: 0; box-shadow: none;
   pointer-events: none;
 }
 :root[data-nav="capsule"] #bottomnav .dock-pill {
   position: relative; display: flex; align-items: center; gap: calc(4px * var(--nav-s));
+  flex: 0 1 auto; min-width: 0;
   padding: var(--dock-pad-y) var(--dock-pad-x); border-radius: 999px;
   background: var(--nav-bg); border: 1px solid var(--sep);
   box-shadow: 0 10px 28px rgba(0, 0, 0, .14), 0 2px 8px rgba(0, 0, 0, .06);
   isolation: isolate; overflow: hidden; pointer-events: auto;
-  max-width: calc(var(--vw, 100%) - var(--dock-total-h) - 24px);
+  max-width: calc(var(--vw, 100%) - var(--dock-total-h) - 26px * var(--scale-comp, 1));
 }
 :root[data-theme="dark"][data-nav="capsule"] #bottomnav .dock-pill {
   box-shadow: 0 14px 36px rgba(0, 0, 0, .48), 0 2px 10px rgba(0, 0, 0, .28);
@@ -371,7 +330,7 @@ img { display: block; }
   position: relative; z-index: 1;
   flex-direction: row; align-items: center; justify-content: center;
   width: auto; min-width: calc(52px * var(--nav-s)); height: var(--dock-item-h);
-  padding: 0 calc(13px * var(--nav-s)); gap: 0; border-radius: 999px; flex: 0 0 auto;
+  padding: 0 calc(13px * var(--nav-s)); gap: 0; border-radius: 999px; flex: 0 1 auto;
   transition: padding .24s var(--ease-out), gap .24s var(--ease-out), color .18s ease, transform .2s cubic-bezier(.34, 1.4, .64, 1);
 }
 @media (min-width: 1280px) {
@@ -392,7 +351,7 @@ img { display: block; }
   width: calc(22px * var(--nav-s)); height: calc(22px * var(--nav-s));
 }
 :root[data-nav="capsule"] #bottomnav .nav-item .nav-lbl {
-  display: inline-block; max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap;
+  display: inline-block; max-width: 0; opacity: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
   font-size: calc(13.5px * var(--nav-s)); font-weight: 600; letter-spacing: .005em; line-height: 1.2;
   transition: max-width .26s var(--ease-out), opacity .18s ease;
 }
@@ -426,8 +385,10 @@ img { display: block; }
 
 /* Компактная шапка и округлые вкладки в стиле капсульного дока */
 :root[data-nav="capsule"] { --appbar-h: 56px; }
-:root[data-nav="capsule"] .main-appbar { height: var(--appbar-h); padding: 0 14px; }
+:root[data-nav="capsule"] .main-appbar { height: var(--appbar-h); padding: 0 14px; justify-content: space-between; }
 :root[data-nav="capsule"] .main-appbar .searchbar { display: none; }
+:root[data-nav="capsule"] .main-appbar .grow { flex: 1 1 0 !important; min-width: 0; }
+:root[data-nav="capsule"] .main-appbar .actions { margin-left: auto; flex: none; gap: 2px; }
 :root[data-nav="capsule"] .appbar-brand {
   display: inline-flex; align-items: center; gap: 9px; flex: none;
   padding: 4px 8px 4px 2px; border-radius: 14px; color: var(--text);
@@ -446,83 +407,122 @@ img { display: block; }
 }
 :root[data-nav="capsule"] .appbar-avatar-btn:hover { border-color: var(--carmine); transform: scale(1.04); }
 :root[data-nav="capsule"] .appbar-avatar-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+:root[data-compact-w="1"][data-nav="capsule"] .main-appbar { padding: 0 12px; }
+:root[data-compact-w="1"][data-nav="capsule"] .main-appbar .icon-btn { width: 38px; height: 38px; }
+:root[data-compact-w="1"][data-nav="capsule"] .appbar-brand { gap: 7px; padding-right: 4px; }
+:root[data-compact-w="1"][data-nav="capsule"] .appbar-brand-logo { width: 26px; height: 26px; }
+:root[data-compact-w="1"][data-nav="capsule"] .appbar-brand-name { font-size: 17px; }
+:root[data-tiny-w="1"][data-nav="capsule"] .main-appbar .icon-btn { width: 34px; height: 34px; }
+:root[data-tiny-w="1"][data-nav="capsule"] .appbar-avatar-btn { width: 32px; height: 32px; }
+:root[data-tiny-w="1"][data-nav="capsule"] .appbar-brand-name { font-size: 16px; }
 
-/* Адаптация капсульного дока под мобильный вертикальный режим (~25–30% компактнее и полный отклик на --nav-s) */
+/* Адаптация капсульного дока под мобильный вертикальный режим — все 6 вкладок всегда помещаются без обрезки при любом масштабе */
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav {
-  gap: 7px;
+  --cap-gap: calc(7px * var(--scale-comp, 1));
+  --cap-h: calc(min(46px, calc(36px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  --cap-pad-y: calc(min(6px, calc(4px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  --cap-btn-sz: calc(var(--cap-h) + var(--cap-pad-y) * 2 + 2px);
+  gap: var(--cap-gap);
+  max-width: calc(var(--vw, 100%) - 16px * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: calc(4px * var(--nav-s)) calc(5px * var(--nav-s)); gap: 2px;
-  max-width: calc(var(--vw, 100%) - calc(36px * var(--nav-s) + 10px * var(--nav-s)) - 22px);
+  padding: var(--cap-pad-y) calc(5px * var(--scale-comp, 1));
+  gap: calc(2px * var(--scale-comp, 1));
+  max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 16px * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item {
-  min-width: calc(35px * var(--nav-s)); height: calc(36px * var(--nav-s)); padding: 0 calc(7px * var(--nav-s));
+  flex: 0 1 calc(min(44px, calc(36px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  min-width: calc(26px * var(--scale-comp, 1));
+  height: var(--cap-h);
+  padding: 0;
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item.active {
-  padding: 0 calc(11px * var(--nav-s)) 0 calc(9px * var(--nav-s)); gap: calc(5px * var(--nav-s));
+  flex: 0 1 auto; min-width: 0; max-width: 46%;
+  padding: 0 calc(min(13px, calc(11px * var(--nav-scale, 1))) * var(--scale-comp, 1)) 0 calc(min(11px, calc(9px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  gap: calc(min(6px, calc(5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl {
-  max-width: calc(92px * var(--nav-s)); font-size: calc(11.5px * var(--nav-s));
+  max-width: calc(min(108px, calc(90px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  font-size: calc(min(13.5px, calc(11.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+}
+:root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item .pill {
+  width: calc(min(22px, calc(20px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  height: calc(min(22px, calc(20px * var(--nav-scale, 1))) * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item .ic {
-  width: calc(18.5px * var(--nav-s)); height: calc(18.5px * var(--nav-s));
+  width: calc(min(21px, calc(18.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  height: calc(min(21px, calc(18.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .dock-search-btn {
-  width: calc(36px * var(--nav-s) + 8px * var(--nav-s) + 2px);
-  height: calc(36px * var(--nav-s) + 8px * var(--nav-s) + 2px);
+  width: var(--cap-btn-sz);
+  height: var(--cap-btn-sz);
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic {
-  width: calc(18.5px * var(--nav-s)); height: calc(18.5px * var(--nav-s));
+  width: calc(min(21px, calc(18.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  height: calc(min(21px, calc(18.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
 }
 
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav,
-:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav {
-  gap: 6px; bottom: max(9px, calc(env(safe-area-inset-bottom, 0px) + 7px));
-  max-width: calc(var(--vw, 100%) - 14px);
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav {
+  --cap-gap: calc(6px * var(--scale-comp, 1));
+  --cap-h: calc(min(44px, calc(35px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  --cap-pad-y: calc(min(5px, calc(3.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  --cap-btn-sz: calc(var(--cap-h) + var(--cap-pad-y) * 2 + 2px);
+  bottom: max(calc(9px * var(--scale-comp, 1)), calc(env(safe-area-inset-bottom, 0px) + 7px * var(--scale-comp, 1)));
+  max-width: calc(var(--vw, 100%) - 14px * var(--scale-comp, 1));
 }
 :root[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: calc(3.5px * var(--nav-s)) 4px; gap: 1.5px;
-  max-width: calc(var(--vw, 100%) - calc(34px * var(--nav-s) + 10px * var(--nav-s)) - 18px);
+  padding: var(--cap-pad-y) calc(4px * var(--scale-comp, 1));
+  gap: calc(1.5px * var(--scale-comp, 1));
+  max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 14px * var(--scale-comp, 1));
 }
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item { min-width: calc(33px * var(--nav-s)); height: calc(34px * var(--nav-s)); padding: 0 calc(6px * var(--nav-s)); }
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item.active { padding: 0 calc(10px * var(--nav-s)) 0 calc(8px * var(--nav-s)); gap: calc(4px * var(--nav-s)); }
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl { max-width: calc(82px * var(--nav-s)); font-size: calc(11px * var(--nav-s)); }
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item .ic { width: calc(18px * var(--nav-s)); height: calc(18px * var(--nav-s)); }
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn {
-  width: calc(34px * var(--nav-s) + 7px * var(--nav-s) + 2px);
-  height: calc(34px * var(--nav-s) + 7px * var(--nav-s) + 2px);
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item {
+  flex: 0 1 calc(min(42px, calc(34px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  min-width: calc(25px * var(--scale-comp, 1));
 }
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic { width: calc(18px * var(--nav-s)); height: calc(18px * var(--nav-s)); }
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item.active {
+  flex: 0 1 auto; min-width: 0; max-width: 44%;
+  padding: 0 calc(min(12px, calc(10px * var(--nav-scale, 1))) * var(--scale-comp, 1)) 0 calc(min(10px, calc(8px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  gap: calc(min(5.5px, calc(4.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+}
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl {
+  max-width: calc(min(96px, calc(82px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  font-size: calc(min(13px, calc(11.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+}
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item .ic,
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic {
+  width: calc(min(20px, calc(18px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  height: calc(min(20px, calc(18px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+}
 
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav {
+  --cap-gap: calc(5px * var(--scale-comp, 1));
+  --cap-h: calc(min(40px, calc(32px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  --cap-pad-y: calc(min(4px, calc(3px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  --cap-btn-sz: calc(var(--cap-h) + var(--cap-pad-y) * 2 + 2px);
+  max-width: calc(var(--vw, 100%) - 12px * var(--scale-comp, 1));
+}
 :root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: calc(3px * var(--nav-s)) 3px; gap: 1px;
-  max-width: calc(var(--vw, 100%) - calc(32px * var(--nav-s) + 8px * var(--nav-s)) - 16px);
+  padding: var(--cap-pad-y) calc(3px * var(--scale-comp, 1));
+  gap: calc(1px * var(--scale-comp, 1));
+  max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 12px * var(--scale-comp, 1));
 }
-:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item { min-width: calc(30px * var(--nav-s)); height: calc(32px * var(--nav-s)); padding: 0 calc(4.5px * var(--nav-s)); }
-:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item.active { padding: 0 calc(9px * var(--nav-s)) 0 calc(7px * var(--nav-s)); gap: calc(3.5px * var(--nav-s)); }
-:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl { max-width: calc(68px * var(--nav-s)); font-size: calc(10.5px * var(--nav-s)); }
-:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item .ic { width: calc(17px * var(--nav-s)); height: calc(17px * var(--nav-s)); }
-:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn {
-  width: calc(32px * var(--nav-s) + 6px * var(--nav-s) + 2px);
-  height: calc(32px * var(--nav-s) + 6px * var(--nav-s) + 2px);
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item {
+  flex: 0 1 calc(min(36px, calc(30px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  min-width: calc(22px * var(--scale-comp, 1));
 }
-:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic { width: calc(17px * var(--nav-s)); height: calc(17px * var(--nav-s)); }
-
-@media (max-width: 480px) {
-  :root[data-nav="capsule"] #bottomnav { gap: 6px; bottom: max(9px, calc(env(safe-area-inset-bottom, 0px) + 7px)); }
-  :root[data-nav="capsule"] #bottomnav .dock-pill {
-    padding: calc(3.5px * var(--nav-s)) 4px; gap: 1.5px;
-    max-width: calc(var(--vw, 100%) - calc(34px * var(--nav-s) + 10px * var(--nav-s)) - 18px);
-  }
-  :root[data-nav="capsule"] #bottomnav .nav-item { min-width: calc(33px * var(--nav-s)); height: calc(34px * var(--nav-s)); padding: 0 calc(6px * var(--nav-s)); }
-  :root[data-nav="capsule"] #bottomnav .nav-item.active { padding: 0 calc(10px * var(--nav-s)) 0 calc(8px * var(--nav-s)); gap: calc(4px * var(--nav-s)); }
-  :root[data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl { max-width: calc(82px * var(--nav-s)); font-size: calc(11px * var(--nav-s)); }
-  :root[data-nav="capsule"] #bottomnav .nav-item .ic { width: calc(18px * var(--nav-s)); height: calc(18px * var(--nav-s)); }
-  :root[data-nav="capsule"] #bottomnav .dock-search-btn {
-    width: calc(34px * var(--nav-s) + 7px * var(--nav-s) + 2px);
-    height: calc(34px * var(--nav-s) + 7px * var(--nav-s) + 2px);
-  }
-  :root[data-nav="capsule"] #bottomnav .dock-search-btn .ic { width: calc(18px * var(--nav-s)); height: calc(18px * var(--nav-s)); }
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item.active {
+  flex: 0 1 auto; min-width: 0; max-width: 42%;
+  padding: 0 calc(min(10px, calc(8.5px * var(--nav-scale, 1))) * var(--scale-comp, 1)) 0 calc(min(8px, calc(7px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  gap: calc(min(4.5px, calc(3.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+}
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl {
+  max-width: calc(min(76px, calc(66px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  font-size: calc(min(11.5px, calc(10.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+}
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item .ic,
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic {
+  width: calc(min(18px, calc(16.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
+  height: calc(min(18px, calc(16.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
 }
 
 /* Верхняя панель (на ПК и телефоне) */
@@ -601,8 +601,8 @@ img { display: block; }
    фильтр) уезжали за край экрана */
 .searchbar input { flex: 1; width: 0; border: 0; outline: 0; background: transparent; font-size: 15.5px; color: var(--text); min-width: 0; }
 .searchbar .placeholder { flex: 1; font-size: 15.5px; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* узкое окно (телефон): строка поиска не делит ширину пополам с пустым местом справа — подсказка в одну строку */
-@media (max-width: 600px) { .searchbar + .grow { flex-grow: .001; } }
+/* узкое окно (телефон): строка поиска не делит ширину пополам с пустым местом справа — подсказка в одну строку; в капсульном режиме поиск скрыт, .grow держит кнопки справа */
+@media (max-width: 600px) { :root:not([data-nav="capsule"]) .searchbar + .grow { flex-grow: .001; } }
 
 /* ---------- Вкладки: плавающая капсула с мягким скользящим индикатором (вертикальный и горизонтальный режимы) ---------- */
 .tabbar {
@@ -720,7 +720,8 @@ img { display: block; }
     max-width: calc(100% - 20px);
     height: 36px;
     margin: 4px 10px 8px;
-    padding: 3px 4px;
+    padding: 3px 6px;
+    scroll-padding-inline: 14px;
   }
   .tabbar > .icon-btn { width: 28px; height: 28px; }
   .tab { height: 28px; padding: 0 12px; font-size: 12.5px; }
@@ -732,7 +733,8 @@ img { display: block; }
   max-width: calc(100% - 20px);
   height: 36px;
   margin: 4px 10px 8px;
-  padding: 3px 4px;
+  padding: 3px 6px;
+  scroll-padding-inline: 14px;
 }
 :root[data-narrow="1"] .tabbar > .icon-btn { width: 28px; height: 28px; }
 :root[data-narrow="1"] .tab { height: 28px; padding: 0 12px; font-size: 12.5px; }
@@ -801,13 +803,13 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .list { display: flex; flex-direction: column; min-width: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; padding: 14px var(--gutter); }
 /* строки списков: подсветка при наведении — скруглённая и с отступом от краёв экрана (margin + padding = прежние 20px) */
-.release-row { display: flex; gap: 14px; margin: 0 calc(var(--gutter) - 12px); padding: 10px 12px; border-radius: 14px; cursor: pointer; transition: background .12s; position: relative; content-visibility: auto; contain-intrinsic-size: auto 176px; }
+.release-row { display: flex; align-items: flex-start; gap: 14px; margin: 0 calc(var(--gutter) - 12px); padding: 10px 12px; border-radius: 14px; cursor: pointer; transition: background .12s; position: relative; content-visibility: auto; contain-intrinsic-size: auto 176px; }
 .release-row:hover { background: var(--block); }
-.poster { position: relative; flex: none; width: 104px; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden;
+.poster { position: relative; flex: none; align-self: flex-start; width: 104px; height: auto; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden;
   background: linear-gradient(135deg, var(--ph1), var(--ph2));
   box-shadow: 0 3px 12px rgba(0, 0, 0, .14), inset 0 0 0 1px rgba(255, 255, 255, .06); }
 :root[data-theme="dark"] .poster { box-shadow: 0 4px 16px rgba(0, 0, 0, .34), inset 0 0 0 1px rgba(255, 255, 255, .07); }
-.poster img { width: 100%; height: 100%; object-fit: cover; }
+.poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .poster img.noimg { opacity: 0; }
 .release-row .info { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; padding-top: 2px; }
 .release-row .t { font-size: 16px; font-weight: 500; line-height: 1.3; }
@@ -2801,7 +2803,7 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 
 /* ==========================================================================
    Гибкий размер панели навигации (--nav-s) и карточек аниме (--card-s)
-   С частичной компенсацией --scale-comp, чтобы оба параметра работали независимо от общего масштаба
+   С полной компенсацией --scale-comp (1 / ui-scale), чтобы оба параметра были 100% независимы от общего масштаба
    ========================================================================== */
 :root { --rail-w: calc(88px * var(--nav-s, 1)); }
 #rail .nav-item {
@@ -2819,7 +2821,7 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 #rail .logo { width: calc(40px * var(--nav-s, 1)); height: calc(40px * var(--nav-s, 1)); margin: calc(6px * var(--nav-s, 1)) 0 calc(16px * var(--nav-s, 1)); }
 
 :root[data-nav="bottom"] #bottomnav { padding: calc(5px * var(--nav-s)) calc(10px * var(--nav-s)) calc(6px * var(--nav-s)); }
-:root[data-nav="bottom"] #bottomnav .nav-item { padding: calc(2.5px * var(--nav-s)) 4px calc(3.5px * var(--nav-s)); font-size: calc(11.5px * var(--nav-s)); min-width: 0; }
+:root[data-nav="bottom"] #bottomnav .nav-item { padding: calc(2.5px * var(--nav-s)) calc(4px * var(--scale-comp, 1)) calc(3.5px * var(--nav-s)); font-size: calc(11.5px * var(--nav-s)); min-width: 0; }
 :root[data-nav="bottom"] #bottomnav .nav-item .pill { width: min(calc(50px * var(--nav-s)), 100%); height: calc(28px * var(--nav-s)); border-radius: calc(14px * var(--nav-s)); }
 :root[data-nav="bottom"] #bottomnav .nav-item .ic { width: calc(21px * var(--nav-s)); height: calc(21px * var(--nav-s)); }
 
@@ -2833,44 +2835,55 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   gap: calc(7px * var(--nav-s));
 }
 :root[data-nav="top"] #topnav .nav-item .ic { width: calc(21px * var(--nav-s)); height: calc(21px * var(--nav-s)); }
-@media (max-width: 760px) {
-  :root[data-nav="top"] #topnav { height: calc(44px * var(--nav-s)); }
-  :root[data-nav="top"] #topnav .nav-item { padding: 0 6px; flex: 1 1 0; min-width: 0; height: calc(32px * var(--nav-s)); }
-  :root[data-nav="bottom"] #bottomnav { padding: calc(3.5px * var(--nav-s)) 4px calc(4.5px * var(--nav-s)); }
-  :root[data-nav="bottom"] #bottomnav .nav-item { padding: calc(2px * var(--nav-s)) 2px; font-size: calc(10px * var(--nav-s)); }
-  :root[data-nav="bottom"] #bottomnav .nav-item .pill { width: min(calc(44px * var(--nav-s)), 100%); height: calc(24px * var(--nav-s)); }
-  :root[data-nav="bottom"] #bottomnav .nav-item .ic { width: calc(18.5px * var(--nav-s)); height: calc(18.5px * var(--nav-s)); }
-}
+:root[data-narrow="1"][data-nav="top"] #topnav { height: calc(44px * var(--nav-s)); }
+:root[data-narrow="1"][data-nav="top"] #topnav .nav-item { padding: 0 calc(6px * var(--scale-comp, 1)); flex: 1 1 0; min-width: 0; height: calc(32px * var(--nav-s)); }
+:root[data-narrow="1"][data-nav="bottom"] #bottomnav { padding: calc(3.5px * var(--nav-s)) calc(4px * var(--scale-comp, 1)) calc(4.5px * var(--nav-s)); }
+:root[data-narrow="1"][data-nav="bottom"] #bottomnav .nav-item { padding: calc(2px * var(--nav-s)) calc(2px * var(--scale-comp, 1)); font-size: calc(10px * var(--nav-s)); }
+:root[data-narrow="1"][data-nav="bottom"] #bottomnav .nav-item .pill { width: min(calc(44px * var(--nav-s)), 100%); height: calc(24px * var(--nav-s)); }
+:root[data-narrow="1"][data-nav="bottom"] #bottomnav .nav-item .ic { width: calc(18.5px * var(--nav-s)); height: calc(18.5px * var(--nav-s)); }
 
-/* Гибкий масштаб карточек аниме (--card-s: 0.65–1.45 × --scale-comp) */
+/* Гибкий масштаб карточек аниме — строго независим от UI_SCALE и с безопасной минимальной шириной в мобильном и десктопном режимах */
 .grid {
-  grid-template-columns: repeat(auto-fill, minmax(calc(154px * var(--card-s, 1)), 1fr));
-  gap: clamp(10px, calc(17px * var(--card-s, 1)), 26px) clamp(8px, calc(14px * var(--card-s, 1)), 22px);
+  grid-template-columns: repeat(auto-fill, minmax(calc(clamp(118px, calc(154px * var(--card-scale, 1)), 224px) * var(--scale-comp, 1)), 1fr));
+  gap: calc(clamp(10px, calc(17px * var(--card-scale, 1)), 24px) * var(--scale-comp, 1)) calc(clamp(8px, calc(14px * var(--card-scale, 1)), 20px) * var(--scale-comp, 1));
 }
-.grid .release-card { contain-intrinsic-size: calc(160px * var(--card-s, 1)) calc(286px * var(--card-s, 1)); }
-.hscroll .release-card { width: calc(140px * var(--card-s, 1)); }
-.release-card .t { font-size: clamp(11px, calc(14px * var(--card-s, 1)), 17px); }
-.release-card .meta { font-size: clamp(10px, calc(12px * var(--card-s, 1)), 14.5px); }
-.release-row .poster { width: calc(104px * var(--card-s, 1)); }
+.grid .release-card {
+  contain-intrinsic-size: calc(clamp(118px, calc(160px * var(--card-scale, 1)), 228px) * var(--scale-comp, 1)) calc(clamp(220px, calc(286px * var(--card-scale, 1)), 390px) * var(--scale-comp, 1));
+}
+.hscroll .release-card {
+  width: calc(clamp(108px, calc(140px * var(--card-scale, 1)), 204px) * var(--scale-comp, 1));
+}
+.release-card .t { font-size: calc(clamp(11.5px, calc(14px * var(--card-scale, 1)), 17px) * var(--scale-comp, 1)); }
+.release-card .meta { font-size: calc(clamp(10.5px, calc(12px * var(--card-scale, 1)), 14.5px) * var(--scale-comp, 1)); }
+.release-row .poster {
+  width: calc(clamp(82px, calc(104px * var(--card-scale, 1)), 154px) * var(--scale-comp, 1));
+  height: auto;
+  aspect-ratio: 2 / 3;
+  align-self: flex-start;
+}
+.release-row .t { font-size: calc(clamp(13.5px, calc(16px * var(--card-scale, 1)), 19px) * var(--scale-comp, 1)); }
+.release-row .meta { font-size: calc(clamp(11.5px, calc(13px * var(--card-scale, 1)), 15px) * var(--scale-comp, 1)); }
+.release-row .desc { font-size: calc(clamp(11.5px, calc(13px * var(--card-scale, 1)), 15px) * var(--scale-comp, 1)); }
 
-@media (max-width: 720px) {
-  .grid {
-    grid-template-columns: repeat(auto-fill, minmax(calc(112px * var(--card-s, 1)), 1fr));
-    gap: clamp(8px, calc(13px * var(--card-s, 1)), 20px) clamp(6px, calc(10px * var(--card-s, 1)), 16px);
-    padding: 10px 12px;
-  }
-  .grid .release-card { contain-intrinsic-size: calc(116px * var(--card-s, 1)) calc(214px * var(--card-s, 1)); }
-  .hscroll .release-card { width: calc(114px * var(--card-s, 1)); }
-  .release-row .poster { width: calc(86px * var(--card-s, 1)); }
-}
 :root[data-narrow="1"] .grid {
-  grid-template-columns: repeat(auto-fill, minmax(calc(112px * var(--card-s, 1)), 1fr));
-  gap: clamp(8px, calc(13px * var(--card-s, 1)), 20px) clamp(6px, calc(10px * var(--card-s, 1)), 16px);
-  padding: 10px 12px;
+  grid-template-columns: repeat(auto-fill, minmax(calc(clamp(98px, calc(118px * var(--card-scale, 1)), 176px) * var(--scale-comp, 1)), 1fr));
+  gap: calc(clamp(8px, calc(13px * var(--card-scale, 1)), 18px) * var(--scale-comp, 1)) calc(clamp(7px, calc(10px * var(--card-scale, 1)), 14px) * var(--scale-comp, 1));
+  padding: calc(10px * var(--scale-comp, 1)) calc(12px * var(--scale-comp, 1));
 }
-:root[data-narrow="1"] .grid .release-card { contain-intrinsic-size: calc(116px * var(--card-s, 1)) calc(214px * var(--card-s, 1)); }
-:root[data-narrow="1"] .hscroll .release-card { width: calc(114px * var(--card-s, 1)); }
-:root[data-narrow="1"] .release-row .poster { width: calc(86px * var(--card-s, 1)); }
+:root[data-narrow="1"] .grid .release-card {
+  contain-intrinsic-size: calc(clamp(98px, calc(118px * var(--card-scale, 1)), 176px) * var(--scale-comp, 1)) calc(clamp(184px, calc(218px * var(--card-scale, 1)), 310px) * var(--scale-comp, 1));
+}
+:root[data-narrow="1"] .hscroll .release-card {
+  width: calc(clamp(96px, calc(118px * var(--card-scale, 1)), 172px) * var(--scale-comp, 1));
+}
+:root[data-narrow="1"] .release-row {
+  margin: 0 calc(4px * var(--scale-comp, 1));
+  padding: calc(10px * var(--scale-comp, 1)) calc(8px * var(--scale-comp, 1));
+  gap: calc(12px * var(--scale-comp, 1));
+}
+:root[data-narrow="1"] .release-row .poster {
+  width: calc(clamp(74px, calc(96px * var(--card-scale, 1)), 136px) * var(--scale-comp, 1));
+}
 
 /* ==========================================================================
    Режим «Жидкое стекло» v3:
