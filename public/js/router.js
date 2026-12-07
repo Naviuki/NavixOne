@@ -71,7 +71,14 @@ function makeEntry(name, params) {
     const instant = await skeletonSettled(wrap);
     put(errorView(e, () => {
       const fresh = makeEntry(name, params);
-      Object.assign(entry, { node: fresh.node });
+      Object.assign(entry, {
+        node: fresh.node,
+        ready: fresh.ready,
+        dispose: fresh.dispose,
+        onShow: fresh.onShow,
+        refreshPlaceholder: fresh.refreshPlaceholder,
+        failed: false,
+      });
       render();
     }), instant);
   });
@@ -84,8 +91,11 @@ function makeEntry(name, params) {
 // въезжает сразу со скелетоном (без задержки появления) и сменяется контентом, как только тот придёт.
 // Готов — фабрика вернула экран и внутри не осталось скелетонов (экран может догружать данные сам).
 // Пока экран ждёт показа, прежний не принимает нажатия: повторный клик не откроет экран второй раз.
-const NAV_WAIT = 100;
+const NAV_WAIT = 55;
 let pending = null;
+function clearPending() {
+  if (pending) { pending = null; if (viewport) viewport.inert = false; }
+}
 function showWhenReady(entry, direction) {
   let done = false;
   pending = entry;
@@ -123,15 +133,26 @@ function render(direction = 'fade') {
   if (!e) return;
   viewport.replaceChildren(e.node);
   enterScreen(e.node, direction); // одна анимация въезда — контент под шапкой (ui.js)
-  viewport.scrollTop = e.scroll || 0;
-  requestAnimationFrame(() => { viewport.scrollTop = e.scroll || 0; });
+  const targetScroll = e.scroll || 0;
+  viewport.scrollTop = targetScroll;
+  let userScrolled = false;
+  const onUserScroll = () => { userScrolled = true; };
+  viewport.addEventListener('scroll', onUserScroll, { passive: true, once: true });
+  requestAnimationFrame(() => {
+    viewport.removeEventListener('scroll', onUserScroll);
+    if (!userScrolled && topEntry() === e && viewport.scrollTop !== targetScroll) {
+      viewport.scrollTop = targetScroll;
+    }
+  });
   // onShow({returning}) — экран показан повторно (вернулись назад или на вкладку): можно обновить данные
   const returning = !!e.shown;
   e.shown = true;
   e.onShow && e.onShow({ returning });
   document.body.dataset.depth = String(state.stacks[state.current].length);
   document.body.dataset.screen = e.name; // какой экран показан (android.css: экраны без нижнего меню)
-  window.dispatchEvent(new CustomEvent('screen-shown'));
+  window.dispatchEvent(new CustomEvent('screen-shown', {
+    detail: { name: e.name, tab: state.current, depth: state.stacks[state.current].length },
+  }));
 }
 
 export function navigate(name, params = {}) {
@@ -144,6 +165,7 @@ export function navigate(name, params = {}) {
 }
 
 export function replace(name, params = {}) {
+  clearPending();
   const st = state.stacks[state.current];
   const old = st.pop();
   old && old.dispose && old.dispose();
@@ -153,13 +175,21 @@ export function replace(name, params = {}) {
 }
 
 function popInternal() {
+  clearPending();
   const st = state.stacks[state.current];
   if (st.length <= 1) return false;
   const old = st.pop();
   old.dispose && old.dispose();
   // экран ещё не успел показаться — на месте и так прежний
   if (old.shown) render('back');
-  else { document.body.dataset.depth = String(st.length); document.body.dataset.screen = st[st.length - 1].name; }
+  else {
+    const cur = st[st.length - 1];
+    document.body.dataset.depth = String(st.length);
+    document.body.dataset.screen = cur.name;
+    window.dispatchEvent(new CustomEvent('screen-shown', {
+      detail: { name: cur.name, tab: state.current, depth: st.length },
+    }));
+  }
   return true;
 }
 
@@ -169,6 +199,7 @@ export function back() {
 }
 
 export function switchTab(tab, { reset = false } = {}) {
+  clearPending();
   if (tab === state.current && !reset) {
     // Повторное нажатие на вкладку — вернуться к корню (как в приложении)
     const st = state.stacks[tab];
@@ -192,6 +223,7 @@ export function switchTab(tab, { reset = false } = {}) {
 }
 
 export function resetAllTabs() {
+  clearPending();
   for (const t of TABS) { state.stacks[t].forEach((e) => e.dispose && e.dispose()); state.stacks[t] = []; }
   const cur = state.current;
   state.current = '';

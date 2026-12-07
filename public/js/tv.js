@@ -1,7 +1,11 @@
-// Пространственная навигация с пульта (D-pad) и кинотеатральная адаптация под Android TV.
-// Работает автоматически в режиме Android TV (настройка «Авто» на ТВ-устройствах или «Вкл»),
-// поддерживает память фокуса рельс↔контент, автофокус на пропуске опенинга, ускоренную перемотку
-// при удержании стрелок, быстрое меню серий/озвучки и компактную строку подсказок пульта.
+// Пространственная навигация с пульта (D-pad) и кинотеатральная адаптация под Android TV (v2).
+// Особенности:
+// — Сверхбыстрый движок без layout-thrashing (один проход чтения геометрии за нажатие, без getComputedStyle на каждый элемент).
+// — Умная навигация по горизонтальным каруселям, сеткам по колонкам, двухколоночным настройкам и быстрой ленте.
+// — Память фокуса рельс↔контент, раздел настроек↔содержимое и стек возврата после диалогов/поповеров.
+// — Долгое нажатие OK или кнопка Меню на карточке аниме → быстрое меню статусов/избранного без выхода из сетки.
+// — Листание длинных сеток страницами (Ch+/Ch−, PageUp/PageDown), выход стрелками ↑/↓ из поля поиска,
+//   управление ползунками стрелками ←/→, контекстные подсказки пульта (#tv-hints) и автофокус пропуска опенинга.
 import { isTvModeActive } from './layout.js';
 import { getSeekStep } from './hotkeys.js';
 import { markHardwareKeyboard } from './platform.js';
@@ -18,6 +22,8 @@ const FOCUSABLE = [
   '.nav-item',
   '.tab',
   '.settings-tab',
+  '.fold-head',
+  'label.menu-item',
   '.menu-item:not(.off)',
   '.sheet-item:not(:disabled)',
   '.release-card',
@@ -39,8 +45,20 @@ const FOCUSABLE = [
   '.skip-go',
   '.skip-watch',
   '.op-btn',
+  '.qc-body',
+  '.qc-play',
+  '.qc-close',
+  '.qs-switch',
+  '.qs-item',
+  '.ai-hub-card',
+  '.ai-prov-row',
   '.ai-prov-btn',
+  '.scale-chip',
+  '.glass-swatch',
 ].join(',');
+
+const HORIZ_STRIP_SEL = '.hscroll, .banners, .screens, .wchips, .tabbar, .scale-presets, .glass-swatches, .qs-topnav .qs-items';
+const CARD_CTX_SEL = '.release-card, .release-row, .comment';
 
 let currentFocus = null;
 let initialized = false;
@@ -48,6 +66,7 @@ let hintBar = null;
 let lastHintKey = '';
 const screenFocusMemory = new Map();
 const railReturnMap = new Map();
+const settingsReturnMap = new Map();
 const scopeRestoreStack = [];
 
 // Ускоренная перемотка при удержании ← / → на пульте (×1 → ×2 → ×4 → ×8)
@@ -64,17 +83,43 @@ function seekMultiplier(dir, isRepeat) {
     return 1;
   }
   const held = now - holdSeek.startedAt;
-  if (held > 2600) return 8;
-  if (held > 1400) return 4;
-  if (held > 550) return 2;
+  if (held > 2400) return 8;
+  if (held > 1300) return 4;
+  if (held > 520) return 2;
   return 1;
 }
 
+// Долгое нажатие OK на карточке → быстрое контекстное меню
+const longOk = { el: null, timer: 0, fired: false };
+function resetLongOk() {
+  clearTimeout(longOk.timer);
+  longOk.el = null;
+  longOk.timer = 0;
+  longOk.fired = false;
+}
+
+function triggerContextMenu(el) {
+  if (!el || !el.isConnected) return false;
+  const r = el.getBoundingClientRect();
+  const ev = new MouseEvent('contextmenu', {
+    bubbles: true,
+    cancelable: true,
+    clientX: Math.round(r.left + r.width / 2),
+    clientY: Math.round(r.top + r.height / 2),
+  });
+  return !el.dispatchEvent(ev); // true если обработчик сделал preventDefault()
+}
+
+// Быстрая проверка видимости без лишних вызовов getComputedStyle на каждый элемент сетки
 function isVisible(el) {
   if (!el || !el.isConnected) return false;
-  if (el.hidden || el.closest('[hidden], .closing, [inert]')) return false;
-  const st = getComputedStyle(el);
-  if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+  if (el.hidden || el.disabled) return false;
+  if (el.closest('[hidden], .closing, [inert]')) return false;
+  if (el.offsetParent === null) {
+    // offsetParent === null бывает у fixed-элементов и у display:none — проверяем только для них
+    const st = getComputedStyle(el);
+    if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) return false;
+  }
   const r = el.getBoundingClientRect();
   return r.width > 4 && r.height > 4;
 }
@@ -83,12 +128,14 @@ function activePlayer() {
   return document.querySelector('.player-overlay:not(.mini):not(.pip)');
 }
 
-// Верхний активный слой интерфейса (фокус-ловушка для диалогов, поповеров, меню плеера и плеера)
+// Верхний активный слой интерфейса (фокус-ловушка для диалогов, поповеров, просмотрщика картинок, меню и плеера)
 function activeScope() {
-  const dlg = [...document.querySelectorAll('.backdrop:not(.closing)')].pop();
-  if (dlg) return dlg;
-  const pop = [...document.querySelectorAll('.popover:not(.closing)')].pop();
-  if (pop) return pop;
+  const iv = document.querySelector('.iv');
+  if (iv && isVisible(iv)) return iv;
+  const dlgs = document.querySelectorAll('.backdrop:not(.closing)');
+  if (dlgs.length) return dlgs[dlgs.length - 1];
+  const pops = document.querySelectorAll('.popover:not(.closing)');
+  if (pops.length) return pops[pops.length - 1];
   const pm = document.querySelector('.player-menu');
   if (pm && isVisible(pm)) return pm;
   const player = activePlayer();
@@ -96,32 +143,95 @@ function activeScope() {
   return document.getElementById('app') || document.body;
 }
 
-function candidatesIn(scope) {
-  return [...scope.querySelectorAll(FOCUSABLE)].filter((el) => {
-    if (el.closest('.switch')) return false;
-    // Не фокусируем внутреннюю кнопку, если уже фокусируется её родительская карточка (кроме явных кнопок действий)
-    return isVisible(el);
-  });
+function shouldSkipCandidate(el) {
+  // Скрытый чекбокс внутри .switch или .glass-color-native — фокусируем саму строку label.menu-item / .glass-swatch
+  if (el.closest('.switch') || el.classList.contains('glass-color-native')) return true;
+  // Кнопка «Ещё» внутри строки релиза — в ТВ-режиме её заменяет удержание OK / кнопка Меню
+  if (el.classList.contains('icon-btn') && el.closest('.release-row')) return true;
+  // Внутренний button внутри .fold-head, когда он скрыт (например, кнопка «Сброс»)
+  if (el.hidden) return true;
+  return false;
+}
+
+// Единый проход чтения геометрии (ноль чередующихся DOM-чтений/записей)
+function collectCandidates(scope) {
+  const nodes = scope.querySelectorAll(FOCUSABLE);
+  const out = [];
+  for (let i = 0; i < nodes.length; i++) {
+    const el = nodes[i];
+    if (shouldSkipCandidate(el)) continue;
+    if (el.disabled || el.closest('[hidden], .closing, [inert]')) continue;
+    if (el.offsetParent === null) {
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden' || Number(st.opacity) === 0) continue;
+    }
+    const r = el.getBoundingClientRect();
+    if (r.width <= 4 || r.height <= 4) continue;
+    out.push({
+      el,
+      l: r.left,
+      r: r.right,
+      t: r.top,
+      b: r.bottom,
+      w: r.width,
+      h: r.height,
+      cx: r.left + r.width * 0.5,
+      cy: r.top + r.height * 0.5,
+    });
+  }
+  return out;
 }
 
 function clearFocusVisual() {
+  resetLongOk();
   if (currentFocus) currentFocus.classList.remove('tv-focus');
   currentFocus = null;
   updateHintBar();
 }
 
-function smoothScrollIntoView(el) {
-  const behavior = document.documentElement.classList.contains('economy') ? 'auto' : 'smooth';
-  const inHoriz = !!el.closest('.hscroll, .screens, .banners, .wchips, .tabbar.scrollable');
-  const inViewport = !!el.closest('#viewport');
-  const opts = {
-    block: inViewport ? 'center' : 'nearest',
-    inline: inHoriz ? 'center' : 'nearest',
-    behavior,
-  };
-  try { el.scrollIntoView(opts); } catch {
-    try { el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); } catch { /* ignore */ }
+// Мягкая комфортная прокрутка с учётом липкой шапки и нижней полосы подсказок пульта
+function tvScrollIntoView(el) {
+  const calm = document.documentElement.classList.contains('economy') || document.documentElement.classList.contains('no-animations');
+  const behavior = calm ? 'auto' : 'smooth';
+
+  // 1. Горизонтальная прокрутка внутри карусели / полосы вкладок
+  const hStrip = el.closest(HORIZ_STRIP_SEL);
+  if (hStrip && hStrip.scrollWidth > hStrip.clientWidth + 2) {
+    const sr = hStrip.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    const margin = Math.min(72, sr.width * 0.14);
+    if (er.left < sr.left + margin || er.right > sr.right - margin) {
+      const targetLeft = hStrip.scrollLeft + (er.left + er.width / 2) - (sr.left + sr.width / 2);
+      hStrip.scrollTo({ left: Math.max(0, targetLeft), behavior });
+    }
   }
+
+  // 2. Вертикальная прокрутка внутри #viewport, .settings-body, .dialog-content, .popover, #rail
+  const scroller = el.closest('.dialog-content, .popover, .player-menu, .qs-rail .qs-items, .qs-left .qs-items, #viewport');
+  if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+    const sr = scroller.getBoundingClientRect();
+    const er = el.getBoundingClientRect();
+    let topPad = 24;
+    let botPad = 36;
+    if (scroller.id === 'viewport') {
+      const appbar = scroller.querySelector('.screen > * > .appbar, .appbar');
+      const tabbar = scroller.querySelector('.tabbar:not(.static)');
+      topPad = (appbar?.offsetHeight || 0) + (tabbar?.offsetHeight || 0) + 28;
+      botPad = document.documentElement.classList.contains('no-tv-hints') ? 44 : 84;
+    }
+    const safeTop = sr.top + topPad;
+    const safeBot = sr.bottom - botPad;
+    if (er.top < safeTop) {
+      const delta = er.top - safeTop - Math.min(48, (safeBot - safeTop) * 0.15);
+      scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + delta), behavior });
+    } else if (er.bottom > safeBot) {
+      const delta = er.bottom - safeBot + Math.min(56, (safeBot - safeTop) * 0.18);
+      scroller.scrollTo({ top: scroller.scrollTop + delta, behavior });
+    }
+    return;
+  }
+
+  try { el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior }); } catch { /* ignore */ }
 }
 
 export function focusElement(el, { scroll = true } = {}) {
@@ -133,49 +243,118 @@ export function focusElement(el, { scroll = true } = {}) {
   currentFocus = el;
   el.classList.add('tv-focus');
   try { el.focus({ preventScroll: true }); } catch { /* ignore */ }
-  if (scroll) smoothScrollIntoView(el);
+  if (scroll) tvScrollIntoView(el);
+
   const scr = document.body.dataset.screen;
   if (scr && el.closest('#viewport')) {
     screenFocusMemory.set(scr, el);
     railReturnMap.set(scr, el);
+    if (el.closest('.settings-body')) {
+      const activeSt = document.querySelector('.settings-tab.active');
+      if (activeSt) settingsReturnMap.set(activeSt.textContent?.trim() || 's', el);
+    }
   }
   updateHintBar();
   return true;
 }
 
+// Шаг влево/вправо строго по элементам горизонтальной карусели (включая слегка выходящие за край экрана)
+function stepInHorizStrip(from, dir) {
+  const strip = from.closest(HORIZ_STRIP_SEL);
+  if (!strip) return { handled: false, el: null };
+  const items = [...strip.querySelectorAll(FOCUSABLE)].filter((el) => !shouldSkipCandidate(el) && isVisible(el));
+  const idx = items.indexOf(from);
+  if (idx < 0) return { handled: false, el: null };
+  if (dir === 'ArrowRight' && idx + 1 < items.length) return { handled: true, el: items[idx + 1] };
+  if (dir === 'ArrowLeft' && idx > 0) return { handled: true, el: items[idx - 1] };
+  return { handled: false, el: null, atStart: idx === 0, atEnd: idx === items.length - 1 };
+}
+
 function findNext(from, dir, scope) {
-  const list = candidatesIn(scope).filter((el) => el !== from);
-  if (!list.length) return null;
+  const items = collectCandidates(scope);
+  if (!items.length) return null;
+
   if (!from || !scope.contains(from) || !isVisible(from)) {
-    return list.find((el) => el.classList.contains('cur') || el.classList.contains('on') || el.classList.contains('active')) || list[0];
+    const pref = items.find((c) => c.el.classList.contains('cur') || c.el.classList.contains('on') || c.el.classList.contains('active'));
+    return (pref || items[0]).el;
   }
 
-  // Плавная память рельса ↔ контента: из боковой панели → возвращает на последний элемент контента,
-  // а с левого края контента ← переводит прямо на активный пункт рельса
+  // 1. Внутри горизонтальной полосы/карусели — последовательный переход без перепрыгивания через карточки
+  if (dir === 'ArrowLeft' || dir === 'ArrowRight') {
+    const stripRes = stepInHorizStrip(from, dir);
+    if (stripRes.handled && stripRes.el) return stripRes.el;
+  }
+
   const rail = document.getElementById('rail');
   const scr = document.body.dataset.screen;
-  if (scope.id === 'app' && rail && isVisible(rail)) {
+  const inAppScope = scope.id === 'app' || scope === document.body;
+
+  // 2. Двухколоночные настройки: мгновенный переход Разделы ↔ Параметры ↔ Боковая панель
+  if (inAppScope && scr === 'settings') {
+    const stTab = from.closest('.settings-tab');
+    const stBody = from.closest('.settings-body');
+    if (stTab && dir === 'ArrowRight') {
+      const activeKey = stTab.textContent?.trim() || 's';
+      const mem = settingsReturnMap.get(activeKey);
+      if (mem && scope.contains(mem) && isVisible(mem)) return mem;
+      const bodyItem = items.find((c) => c.el.closest('.settings-body'));
+      if (bodyItem) return bodyItem.el;
+    }
+    if (stTab && dir === 'ArrowLeft' && rail && isVisible(rail)) {
+      const activeNav = rail.querySelector('.nav-item.active') || rail.querySelector('.nav-item');
+      if (activeNav && isVisible(activeNav)) return activeNav;
+    }
+    if (stBody && dir === 'ArrowLeft') {
+      // Если элемент находится у левого края .settings-body — переходим сразу на активный раздел настроек
+      const fromRect = from.getBoundingClientRect();
+      const bodyLeft = stBody.getBoundingClientRect().left;
+      const hasLeftInBody = items.some((c) => c.el !== from && c.el.closest('.settings-body') && c.cx < fromRect.left - 4 && Math.abs(c.cy - (fromRect.top + fromRect.height / 2)) < fromRect.height * 0.9);
+      if (!hasLeftInBody || fromRect.left - bodyLeft < 48) {
+        const activeSt = document.querySelector('.settings-tab.active') || document.querySelector('.settings-tab');
+        if (activeSt && isVisible(activeSt)) return activeSt;
+      }
+    }
+  }
+
+  // 3. Память рельса ↔ контента
+  if (inAppScope && rail && isVisible(rail)) {
     if (dir === 'ArrowRight' && rail.contains(from)) {
       const remembered = scr && railReturnMap.get(scr);
       if (remembered && scope.contains(remembered) && !rail.contains(remembered) && isVisible(remembered)) {
         return remembered;
       }
+      const firstContent = items.find((c) => c.el.closest('#viewport'));
+      if (firstContent) return firstContent.el;
+    }
+    // Внутри самого рельса (кнопки навигации + быстрая лента закладок) ходим вертикально строго внутри рельса
+    if ((dir === 'ArrowUp' || dir === 'ArrowDown') && rail.contains(from)) {
+      const railItems = items.filter((c) => rail.contains(c.el));
+      const rIdx = railItems.findIndex((c) => c.el === from);
+      if (rIdx >= 0) {
+        if (dir === 'ArrowDown' && rIdx + 1 < railItems.length) return railItems[rIdx + 1].el;
+        if (dir === 'ArrowUp' && rIdx > 0) return railItems[rIdx - 1].el;
+        return null; // Не выпрыгиваем случайно из рельса в контент по вертикали
+      }
     }
   }
 
+  // 4. Взвешенный пространственный поиск (единый кеш прямоугольников)
   const a = from.getBoundingClientRect();
-  const acx = a.left + a.width / 2;
-  const acy = a.top + a.height / 2;
+  const acx = a.left + a.width * 0.5;
+  const acy = a.top + a.height * 0.5;
+  const inGrid = !!from.closest('.grid');
 
   let best = null;
   let bestScore = Infinity;
 
-  for (const el of list) {
-    const b = el.getBoundingClientRect();
-    const bcx = b.left + b.width / 2;
-    const bcy = b.top + b.height / 2;
-    const dx = bcx - acx;
-    const dy = bcy - acy;
+  for (let i = 0; i < items.length; i++) {
+    const c = items[i];
+    if (c.el === from) continue;
+    // Из рельса не уходим налево, из контента при ↑/↓ не прыгаем в рельс
+    if (rail && (dir === 'ArrowUp' || dir === 'ArrowDown') && !rail.contains(from) && rail.contains(c.el)) continue;
+
+    const dx = c.cx - acx;
+    const dy = c.cy - acy;
 
     let primary = 0;
     let ortho = 0;
@@ -183,45 +362,79 @@ function findNext(from, dir, scope) {
 
     if (dir === 'ArrowRight') {
       if (dx <= 4) continue;
-      primary = Math.max(0, b.left - a.right) + dx * 0.25;
+      primary = Math.max(0, c.l - a.right) + dx * 0.22;
       ortho = Math.abs(dy);
-      overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0;
+      overlap = Math.min(a.bottom, c.b) - Math.max(a.top, c.t) > 2;
     } else if (dir === 'ArrowLeft') {
       if (dx >= -4) continue;
-      primary = Math.max(0, a.left - b.right) + Math.abs(dx) * 0.25;
+      primary = Math.max(0, a.left - c.r) + Math.abs(dx) * 0.22;
       ortho = Math.abs(dy);
-      overlap = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0;
+      overlap = Math.min(a.bottom, c.b) - Math.max(a.top, c.t) > 2;
     } else if (dir === 'ArrowDown') {
       if (dy <= 4) continue;
-      primary = Math.max(0, b.top - a.bottom) + dy * 0.25;
+      primary = Math.max(0, c.t - a.bottom) + dy * 0.22;
       ortho = Math.abs(dx);
-      overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0;
+      overlap = Math.min(a.right, c.r) - Math.max(a.left, c.l) > 2;
     } else if (dir === 'ArrowUp') {
       if (dy >= -4) continue;
-      primary = Math.max(0, a.top - b.bottom) + Math.abs(dy) * 0.25;
+      primary = Math.max(0, a.top - c.b) + Math.abs(dy) * 0.22;
       ortho = Math.abs(dx);
-      overlap = Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0;
+      overlap = Math.min(a.right, c.r) - Math.max(a.left, c.l) > 2;
     } else {
       continue;
     }
 
-    // Элементы в одной строке/колонке получают существенный приоритет
-    const penalty = overlap ? ortho * 0.8 : ortho * 3.2 + 240;
+    // В сетках (.grid) строго держим колонку при ↑/↓, а в строках — приоритет элементам на той же линии
+    const orthoMul = inGrid && (dir === 'ArrowUp' || dir === 'ArrowDown')
+      ? (overlap ? 0.45 : 4.2)
+      : (overlap ? 0.72 : 3.0);
+    const penalty = overlap ? ortho * orthoMul : ortho * orthoMul + 220;
     const score = primary + penalty;
     if (score < bestScore) {
       bestScore = score;
-      best = el;
+      best = c.el;
     }
   }
 
-  // Если нажали ← в контенте и кандидат ушёл в рельс — фокусируем именно активную вкладку рельса
-  if (dir === 'ArrowLeft' && rail && best && rail.contains(best) && !rail.contains(from)) {
+  // При нажатии ← с левого края контента — сразу переводим фокус на активную вкладку рельса
+  if (dir === 'ArrowLeft' && rail && isVisible(rail) && !rail.contains(from) && (!best || rail.contains(best))) {
     if (scr && from.closest('#viewport')) railReturnMap.set(scr, from);
-    const activeNav = rail.querySelector('.nav-item.active');
+    const activeNav = rail.querySelector('.nav-item.active') || rail.querySelector('.nav-item');
     if (activeNav && isVisible(activeNav)) return activeNav;
   }
 
+  // Если при ↑ вверху контента ничего выше не нашлось — пробуем докрутить #viewport до самого верха
+  if (dir === 'ArrowUp' && !best && from.closest('#viewport')) {
+    const vp = document.getElementById('viewport');
+    if (vp && vp.scrollTop > 8) {
+      vp.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
   return best;
+}
+
+// Быстрое постраничное листание длинных сеток/списков (ChannelUp/Down, PageUp/Down)
+function pageJump(dir) {
+  const vp = document.getElementById('viewport');
+  if (!vp || vp.scrollHeight <= vp.clientHeight + 20) return false;
+  const step = Math.round(vp.clientHeight * 0.76) * dir;
+  vp.scrollBy({ top: step, behavior: 'auto' });
+  const scope = activeScope();
+  const list = collectCandidates(scope).filter((c) => c.el.closest('#viewport'));
+  if (!list.length) return true;
+  const vr = vp.getBoundingClientRect();
+  const targetY = vr.top + vr.height * 0.42;
+  const curX = currentFocus ? (currentFocus.getBoundingClientRect().left + currentFocus.getBoundingClientRect().width / 2) : (vr.left + vr.width * 0.3);
+  let best = null;
+  let bestDist = Infinity;
+  for (const c of list) {
+    if (c.b < vr.top + 20 || c.t > vr.bottom - 20) continue;
+    const d = Math.abs(c.cy - targetY) * 1.4 + Math.abs(c.cx - curX) * 0.5;
+    if (d < bestDist) { bestDist = d; best = c.el; }
+  }
+  if (best) focusElement(best, { scroll: false });
+  return true;
 }
 
 function isTextInput(el) {
@@ -229,12 +442,33 @@ function isTextInput(el) {
   if (el.tagName === 'TEXTAREA') return true;
   if (el.tagName === 'INPUT') {
     const t = (el.type || 'text').toLowerCase();
-    return !['checkbox', 'radio', 'range', 'button', 'submit'].includes(t);
+    return !['checkbox', 'radio', 'range', 'button', 'submit', 'color'].includes(t);
   }
   return !!el.isContentEditable;
 }
 
-// ---------- Компактная строка подсказок кнопок пульта (#tv-hints) ----------
+function isRangeInput(el) {
+  return el && el.tagName === 'INPUT' && (el.type || '').toLowerCase() === 'range';
+}
+
+function activateElement(el) {
+  if (!el || !isVisible(el)) return;
+  if (el.tagName === 'LABEL' && el.classList.contains('menu-item')) {
+    const cb = el.querySelector('input[type="checkbox"]');
+    if (cb && !cb.disabled) {
+      cb.checked = !cb.checked;
+      cb.dispatchEvent(new Event('change', { bubbles: true }));
+      return;
+    }
+  }
+  if (isTextInput(el)) {
+    el.focus();
+    return;
+  }
+  el.click();
+}
+
+// ---------- Контекстная строка подсказок кнопок пульта (#tv-hints) ----------
 function ensureHintBar() {
   if (hintBar && hintBar.isConnected) return hintBar;
   hintBar = document.createElement('div');
@@ -272,8 +506,6 @@ function updateHintBar() {
   const pm = document.querySelector('.player-menu');
   const player = activePlayer();
 
-  // В режиме плеера без оверлеев при скрытой панели — не перекрываем видео, показываем только когда
-  // активен пропуск опенинга или открыты элементы управления/меню
   if (player && !dlg && !pop && !(pm && isVisible(pm))) {
     const skipBtn = player.__tvSkipBtn?.();
     const isIdle = player.classList.contains('idle');
@@ -303,28 +535,67 @@ function updateHintBar() {
 
   bar.hidden = false;
   bar.classList.toggle('in-player', !!player);
+
   if (pop) {
     renderHints([
       ['↑ ↓ ← →', 'Выбор'],
       ['OK', 'Применить'],
-      ['Меню', 'Серии / Озвучка'],
       ['Назад', 'Закрыть'],
     ]);
-  } else if (dlg || (pm && isVisible(pm))) {
+    return;
+  }
+  if (dlg || (pm && isVisible(pm))) {
     renderHints([
       ['↑ ↓', 'Перемещение'],
       ['OK', 'Выбрать'],
       ['Назад', 'Закрыть'],
     ]);
-  } else {
-    const depth = Number(document.body.dataset.depth || 1);
-    const items = [
-      ['↑ ↓ ← →', 'Навигация'],
+    return;
+  }
+
+  const depth = Number(document.body.dataset.depth || 1);
+  if (isRangeInput(currentFocus)) {
+    renderHints([
+      ['← →', 'Изменить значение'],
+      ['↑ ↓', 'Другой пункт'],
+      ['Назад', 'Назад'],
+    ]);
+    return;
+  }
+  if (currentFocus?.closest('#rail')) {
+    renderHints([
+      ['↑ ↓', 'Разделы'],
       ['OK', 'Открыть'],
+      ['→', 'К контенту'],
+    ]);
+    return;
+  }
+  if (currentFocus?.matches?.('label.menu-item')) {
+    renderHints([
+      ['OK', 'Переключить'],
+      ['←', 'Разделы'],
+      ['Назад', 'Вернуться'],
+    ]);
+    return;
+  }
+  if (currentFocus?.matches?.(CARD_CTX_SEL)) {
+    const items = [
+      ['OK', 'Открыть'],
+      ['Удерж. OK', 'Быстрое меню'],
+      ['←', 'Панель'],
     ];
     if (depth > 1) items.push(['Назад', 'Вернуться']);
     renderHints(items);
+    return;
   }
+
+  const items = [
+    ['↑ ↓ ← →', 'Навигация'],
+    ['OK', 'Выбрать'],
+    ['Меню', 'Панель'],
+  ];
+  if (depth > 1) items.push(['Назад', 'Вернуться']);
+  renderHints(items);
 }
 
 function handleTvKey(e) {
@@ -335,25 +606,52 @@ function handleTvKey(e) {
   const isBackKey = key === 'Escape' || key === 'Backspace' || key === 'GoBack' || key === 'BrowserBack';
   const isMenuKey = key === 'ContextMenu' || key === 'Menu' || key === 'F10' || key === 'Info';
 
-  // Любое нажатие аппаратных стрелок/клавиш отмечаем для player.js на Android
   if (e.isTrusted && (isNavKey || isSelectKey || (e.code && e.code !== 'Unidentified'))) {
     markHardwareKeyboard();
   }
 
   if (!tvActive) return;
 
-  // Не мешаем вводу текста (кроме Escape для выхода из поля)
+  // Удобный выход из однострочного поля ввода стрелками ↑ / ↓ или Escape на ТВ
   const ae = document.activeElement;
   if (isTextInput(ae)) {
-    if (key === 'Escape') { ae.blur(); e.preventDefault(); }
+    if (key === 'Escape' || key === 'GoBack') {
+      ae.blur();
+      e.preventDefault();
+      return;
+    }
+    if (ae.tagName === 'INPUT' && (key === 'ArrowDown' || key === 'ArrowUp')) {
+      e.preventDefault();
+      ae.blur();
+      const scope = activeScope();
+      const next = findNext(ae, key, scope);
+      if (next) focusElement(next);
+      return;
+    }
     return;
   }
 
-  // Плеер на весь экран: кинотеатральное управление с пульта
-  const player = activePlayer();
-  const hasModal = !!document.querySelector('.backdrop:not(.closing), .popover:not(.closing), .player-menu');
+  // Ползунок (<input type="range">): ←/→ меняют значение плавно, ↑/↓ переходят к соседнему пункту
+  if (isRangeInput(currentFocus) && (key === 'ArrowLeft' || key === 'ArrowRight')) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const step = Number(currentFocus.step) || 1;
+    const min = currentFocus.min !== '' ? Number(currentFocus.min) : 0;
+    const max = currentFocus.max !== '' ? Number(currentFocus.max) : 100;
+    const val = Number(currentFocus.value) || 0;
+    const next = Math.max(min, Math.min(max, val + (key === 'ArrowRight' ? step : -step)));
+    if (next !== val) {
+      currentFocus.value = String(next);
+      currentFocus.dispatchEvent(new Event('input', { bubbles: true }));
+      currentFocus.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+    return;
+  }
 
-  // Быстрое переключение «Серии ↔ Озвучка» кнопкой Меню даже при открытом поповере серий/озвучки
+  const player = activePlayer();
+  const hasModal = !!document.querySelector('.backdrop:not(.closing), .popover:not(.closing), .player-menu, .iv');
+
+  // Быстрое переключение «Серии ↔ Озвучка» кнопкой Меню в плеере
   if (player && isMenuKey && !document.querySelector('.backdrop:not(.closing)')) {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -362,7 +660,7 @@ function handleTvKey(e) {
     return;
   }
 
-  // Медиаклавиши пульта в плеере
+  // Кинотеатральное управление в полноэкранном плеере
   if (player && !hasModal) {
     if (key === 'MediaPlayPause' || key === 'MediaPlay' || key === 'MediaPause') {
       e.preventDefault(); e.stopImmediatePropagation();
@@ -390,7 +688,6 @@ function handleTvKey(e) {
     const isIdle = player.classList.contains('idle');
     const skipBtn = player.__tvSkipBtn?.();
 
-    // Если сейчас видна кнопка «Пропустить опенинг/эндинг» и фокус на ней — OK сразу пропускает!
     if (skipBtn && currentFocus === skipBtn && isSelectKey) {
       e.preventDefault();
       e.stopImmediatePropagation();
@@ -415,7 +712,6 @@ function handleTvKey(e) {
         return;
       }
       if (key === 'ArrowUp') {
-        // Стрелка вверх из чистого просмотра — быстрый доступ к озвучке и сериям наверху!
         e.preventDefault();
         e.stopImmediatePropagation();
         const chip = player.__tvOpenChips?.();
@@ -440,7 +736,6 @@ function handleTvKey(e) {
         return;
       }
     } else {
-      // Панель плеера открыта: на таймлайне ←/→ выполняют ускоренную перемотку при удержании
       if (currentFocus && currentFocus.classList.contains('seek') && (key === 'ArrowLeft' || key === 'ArrowRight')) {
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -475,7 +770,47 @@ function handleTvKey(e) {
     return;
   }
 
-  // Навигация вне плеера (или внутри диалога/поповера/меню плеера)
+  // Вне плеера: быстрые клавиши пульта (страницы, Home, Search, Menu)
+  if (!hasModal) {
+    if (key === 'ChannelDown' || key === 'PageDown') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      pageJump(1);
+      return;
+    }
+    if (key === 'ChannelUp' || key === 'PageUp') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      pageJump(-1);
+      return;
+    }
+    if (key === 'BrowserHome' || key === 'Guide') {
+      const homeBtn = document.querySelector('#rail .nav-item[data-tab="home"]');
+      if (homeBtn) { e.preventDefault(); homeBtn.click(); return; }
+    }
+    if (key === 'BrowserSearch' || key === 'F2') {
+      const sb = document.querySelector('.searchbar');
+      if (sb) { e.preventDefault(); sb.click(); return; }
+    }
+    if (isMenuKey) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (currentFocus?.matches?.(CARD_CTX_SEL) && triggerContextMenu(currentFocus)) return;
+      const rail = document.getElementById('rail');
+      if (rail && isVisible(rail)) {
+        if (currentFocus && rail.contains(currentFocus)) {
+          const next = findNext(currentFocus, 'ArrowRight', activeScope());
+          if (next) focusElement(next);
+        } else {
+          const activeNav = rail.querySelector('.nav-item.active') || rail.querySelector('.nav-item');
+          if (activeNav) focusElement(activeNav);
+        }
+      }
+      return;
+    }
+  }
+
+  // Пространственная D-pad навигация
   if (isNavKey) {
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -485,17 +820,32 @@ function handleTvKey(e) {
     return;
   }
 
+  // Выбор элемента (OK / Enter) + долгое нажатие на карточке аниме для контекстного меню
   if (isSelectKey && currentFocus && isVisible(currentFocus)) {
-    // На нативных кнопках Enter сам кликнет, но для div-карточек и элементов списка вызываем click явно
+    if (e.isTrusted && currentFocus.matches(CARD_CTX_SEL)) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (e.repeat) return;
+      resetLongOk();
+      const target = currentFocus;
+      longOk.el = target;
+      longOk.timer = setTimeout(() => {
+        if (longOk.el === target && isVisible(target)) {
+          longOk.fired = true;
+          triggerContextMenu(target);
+        }
+      }, 460);
+      return;
+    }
     if (!/^(BUTTON|A|INPUT|SELECT)$/.test(currentFocus.tagName)) {
       e.preventDefault();
-      currentFocus.click();
+      e.stopImmediatePropagation();
+      activateElement(currentFocus);
     }
     return;
   }
 
   if (isBackKey && key !== 'Escape') {
-    // Backspace / GoBack как «Назад» на пульте Android TV
     e.preventDefault();
     if (typeof window.__anixBack === 'function') {
       window.__anixBack();
@@ -504,6 +854,19 @@ function handleTvKey(e) {
       if (!document.querySelector('.backdrop:not(.closing), .popover:not(.closing)') && Number(document.body.dataset.depth || 1) > 1) {
         history.back();
       }
+    }
+  }
+}
+
+function handleTvKeyUp(e) {
+  if (e.key === holdSeek.dir) resetHoldSeek();
+  const isSelectKey = e.key === 'Enter' || e.key === ' ' || e.key === 'Select';
+  if (isSelectKey && longOk.el) {
+    const target = longOk.el;
+    const wasLong = longOk.fired;
+    resetLongOk();
+    if (!wasLong && isTvModeActive() && isVisible(target)) {
+      target.click();
     }
   }
 }
@@ -518,7 +881,6 @@ function ensureInitialFocus() {
     updateHintBar();
     return;
   }
-  // Если закрыли диалог/поповер — возвращаем фокус на тот элемент, с которого его открыли
   while (scopeRestoreStack.length) {
     const saved = scopeRestoreStack.pop();
     if (saved && scope.contains(saved) && isVisible(saved)) {
@@ -529,7 +891,8 @@ function ensureInitialFocus() {
   const scr = document.body.dataset.screen;
   const mem = scr && screenFocusMemory.get(scr);
   if (mem && scope.contains(mem) && isVisible(mem)) { focusElement(mem); return; }
-  const first = candidatesIn(scope).find((el) => el.closest('#viewport')) || candidatesIn(scope)[0];
+  const cands = collectCandidates(scope);
+  const first = cands.find((c) => c.el.closest('#viewport'))?.el || cands[0]?.el;
   if (first) focusElement(first);
   else updateHintBar();
 }
@@ -543,6 +906,12 @@ window.__anixTvMenu = () => {
     updateHintBar();
     return true;
   }
+  if (currentFocus?.matches?.(CARD_CTX_SEL) && triggerContextMenu(currentFocus)) return true;
+  const rail = document.getElementById('rail');
+  if (rail && isVisible(rail)) {
+    const activeNav = rail.querySelector('.nav-item.active') || rail.querySelector('.nav-item');
+    if (activeNav) { focusElement(activeNav); return true; }
+  }
   return false;
 };
 
@@ -550,14 +919,10 @@ export function initTvNavigation() {
   if (initialized) return;
   initialized = true;
 
-  // Захватываем на фазе capture до локальных обработчиков, чтобы пульт в TV-режиме всегда предсказуемо работал
   document.addEventListener('keydown', handleTvKey, true);
-  document.addEventListener('keyup', (e) => {
-    if (e.key === holdSeek.dir) resetHoldSeek();
-  }, true);
-  window.addEventListener('blur', resetHoldSeek);
+  document.addEventListener('keyup', handleTvKeyUp, true);
+  window.addEventListener('blur', () => { resetHoldSeek(); resetLongOk(); });
 
-  // При касании/клике мышью убираем визуальное кольцо ТВ-фокуса
   document.addEventListener('pointerdown', clearFocusVisual, { passive: true });
   window.addEventListener('screen-shown', () => setTimeout(ensureInitialFocus, 60));
   window.addEventListener('tv-hints-changed', updateHintBar);
@@ -567,7 +932,6 @@ export function initTvNavigation() {
     updateHintBar();
   });
 
-  // Автофокус на кнопке пропуска опенинга / эндинга в ТВ-плеере (нажатие OK пропускает сразу)
   window.addEventListener('player-skip-shown', (ev) => {
     if (!isTvModeActive()) return;
     const hasModal = !!document.querySelector('.backdrop:not(.closing), .popover:not(.closing), .player-menu');
@@ -593,47 +957,52 @@ export function initTvNavigation() {
     updateHintBar();
   });
 
-  // Диалоги, поповеры, меню плеера и сам плеер автоматически получают фокус и возвращают его при закрытии
+  // Лёгкий наблюдатель только за прямыми оверлеями body (диалоги, поповеры, плеер, iv) — 0% CPU при скролле
   let lastScope = null;
   let mutRaf = 0;
+  const OVERLAY_SEL = '.backdrop, .popover, .player-overlay, .player-menu, .iv';
   const onDomShift = () => {
     mutRaf = 0;
     if (!isTvModeActive()) return;
     const scope = activeScope();
     if (scope !== lastScope) {
-      const enteringModal = scope.matches('.backdrop, .popover, .player-menu');
+      const enteringModal = scope.matches('.backdrop, .popover, .player-menu, .iv');
       if (enteringModal && currentFocus && isVisible(currentFocus) && !scope.contains(currentFocus)) {
         scopeRestoreStack.push(currentFocus);
       }
       lastScope = scope;
     }
     if (currentFocus && (!scope.contains(currentFocus) || !isVisible(currentFocus))) {
-      // Ищем подходящий элемент в новом слое (в поповере серий — текущая серия!)
       const preferred = scope.querySelector('.p-ep.cur, .pop-item.on, .sheet-item.checked, .pm-opt.on');
       if (preferred && isVisible(preferred)) {
         focusElement(preferred, { scroll: true });
-      } else if (scopeRestoreStack.length && !scope.matches('.backdrop, .popover, .player-menu')) {
+      } else if (scopeRestoreStack.length && !scope.matches('.backdrop, .popover, .player-menu, .iv')) {
         ensureInitialFocus();
       } else {
-        const first = candidatesIn(scope)[0];
+        const first = collectCandidates(scope)[0]?.el;
         if (first) focusElement(first, { scroll: !scope.matches('.player-overlay') });
       }
     }
     updateHintBar();
   };
+
+  const hasOverlay = (nodes) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.nodeType === 1 && n.matches?.(OVERLAY_SEL)) return true;
+    }
+    return false;
+  };
   new MutationObserver((records) => {
     if (!isTvModeActive() || mutRaf) return;
-    // Игнорируем изменения самого #tv-hints и класса .tv-focus
-    const relevant = records.some((r) => {
-      if (r.target === hintBar || (hintBar && hintBar.contains(r.target))) return false;
-      if (r.type === 'attributes') {
-        const el = r.target;
-        return el.classList?.contains('player-overlay') || el.classList?.contains('backdrop') || el.classList?.contains('popover') || el.classList?.contains('player-menu');
+    for (let i = 0; i < records.length; i++) {
+      const r = records[i];
+      if (hasOverlay(r.addedNodes) || hasOverlay(r.removedNodes)) {
+        mutRaf = requestAnimationFrame(onDomShift);
+        return;
       }
-      return true;
-    });
-    if (relevant) mutRaf = requestAnimationFrame(onDomShift);
-  }).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
+    }
+  }).observe(document.body, { childList: true });
 
   updateHintBar();
 }

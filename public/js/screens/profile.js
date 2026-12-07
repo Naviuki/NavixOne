@@ -180,6 +180,18 @@ export function watchDynamics(dyn, { animate = true } = {}) {
   chartBox.addEventListener('pointerleave', () => setActive(-1));
 
   if (animate && !animationsOff()) {
+    let applied = false;
+    const reveal = () => {
+      if (applied) return;
+      applied = true;
+      chartBox.classList.remove('anim-prep');
+      chartBox.classList.add('anim-in');
+      linePath.style.strokeDashoffset = '0';
+      setTimeout(() => {
+        linePath.style.strokeDasharray = '';
+        linePath.style.strokeDashoffset = '';
+      }, 900);
+    };
     chartBox.classList.add('anim-prep');
     requestAnimationFrame(() => {
       try {
@@ -189,16 +201,9 @@ export function watchDynamics(dyn, { animate = true } = {}) {
           linePath.style.strokeDashoffset = `${len}`;
         }
       } catch {}
-      requestAnimationFrame(() => {
-        chartBox.classList.remove('anim-prep');
-        chartBox.classList.add('anim-in');
-        linePath.style.strokeDashoffset = '0';
-        setTimeout(() => {
-          linePath.style.strokeDasharray = '';
-          linePath.style.strokeDashoffset = '';
-        }, 900);
-      });
+      requestAnimationFrame(reveal);
     });
+    setTimeout(reveal, 160);
   }
 
   return h('div', { class: 'card wdyn-card' },
@@ -311,7 +316,10 @@ function createStatsSection(p, rows, { animate = true } = {}) {
   }));
 
   if (animate && !animationsOff()) {
-    requestAnimationFrame(() => requestAnimationFrame(() => {
+    let applied = false;
+    const reveal = () => {
+      if (applied) return;
+      applied = true;
       segEls.forEach((s) => {
         s.circle.style.transitionDelay = `${s.circle.dataset.delay}ms`;
         s.circle.setAttribute('stroke-dasharray', s.circle.dataset.targetDash);
@@ -319,7 +327,9 @@ function createStatsSection(p, rows, { animate = true } = {}) {
       setTimeout(() => {
         segEls.forEach((s) => { s.circle.style.transitionDelay = '0ms'; });
       }, 950);
-    }));
+    };
+    requestAnimationFrame(() => requestAnimationFrame(reveal));
+    setTimeout(reveal, 160);
   }
 
   return h('div', { class: 'stats-visual' }, donutWrap, grid);
@@ -356,7 +366,7 @@ function friendButtons(p, rebuild) {
 
 // blog — блок «Записи» прежнего вида того же профиля: при тихом обновлении переносится как есть,
 // чтобы не грузить его заново со скелетоном; cover — уже известная обложка канала, чтобы не мигала при возврате
-async function profileView(id, { fromMain = false, blog = null, cover = '' } = {}) {
+async function profileView(id, { fromMain = false, blog = null, cover = '', animate = true } = {}) {
   const root = h('div');
   // повторный заход — сразу из памяти; свежие данные фоном: изменились — профиль пересобирается (api.js remembered)
   const r = await remembered(`profile:${id}`, () => A.profile(id), (fresh) => {
@@ -388,7 +398,7 @@ async function profileView(id, { fromMain = false, blog = null, cover = '' } = {
       title: 'Изменить обложку',
       'aria-label': 'Изменить обложку',
       onclick: (e) => { e.stopPropagation(); navigate('profile-settings'); },
-    }, icon('ic_edit', 'xs'), h('span', null, 'Обложка')) : null);
+    }, icon('ic_edit_outline', 'xs'), h('span', null, 'Обложка')) : null);
     slot.append(coverBox);
   };
   const applyCover = (url) => {
@@ -482,10 +492,11 @@ async function profileView(id, { fromMain = false, blog = null, cover = '' } = {
     if (!(p.is_stats_hidden && p.is_counts_hidden)) {
       const rows = [['Смотрю', p.watching_count, 'green', 1], ['В планах', p.plan_count, 'purple', 2], ['Просмотрено', p.completed_count, 'blue', 3], ['Отложено', p.hold_on_count, 'yellow', 4], ['Брошено', p.dropped_count, 'red', 5]];
       const nextSig = rows.map((x) => x[1] || 0).join('-');
-      const keepStats = building && nextSig === statsSig;
+      const hasPrevStats = !!root.querySelector('.stats-visual .donut-svg');
+      const keepStats = building && hasPrevStats && nextSig === statsSig;
       statsSig = nextSig;
       const pref = (arr) => (arr || []).slice().sort((a, b) => b.percentage - a.percentage).map((x) => `${x.name} ${x.percentage}%`).join(', ');
-      const statsVisual = keepStats ? h('div', { class: 'stats-visual', 'data-keep': '' }) : createStatsSection(p, rows, { animate: !building });
+      const statsVisual = keepStats ? h('div', { class: 'stats-visual', 'data-keep': '' }) : createStatsSection(p, rows, { animate: animate && !building });
       body.append(h('div', { class: 'card stats-card' }, h('div', { class: 'card-title' }, 'Статистика'),
         statsVisual,
         h('div', { class: 'info-rows', style: { marginTop: '14px' } },
@@ -505,9 +516,10 @@ async function profileView(id, { fromMain = false, blog = null, cover = '' } = {
     const dyn = (p.watch_dynamics || []).filter((d) => d && d.timestamp);
     if (dyn.length && !p.is_stats_hidden) {
       const nextDynSig = dyn.map((d) => `${d.timestamp}:${d.count}`).join(',');
-      const keepDyn = building && nextDynSig === dynSig;
+      const hasPrevDyn = !!root.querySelector('.wdyn-card .wdyn-svg');
+      const keepDyn = building && hasPrevDyn && nextDynSig === dynSig;
       dynSig = nextDynSig;
-      body.append(keepDyn ? h('div', { class: 'card wdyn-card', 'data-keep': '' }) : watchDynamics(dyn, { animate: !building }));
+      body.append(keepDyn ? h('div', { class: 'card wdyn-card', 'data-keep': '' }) : watchDynamics(dyn, { animate: animate && !building }));
     }
 
     if ((p.votes || []).length) {
@@ -560,7 +572,7 @@ registerScreen('tab:profile', async (_p, ctx) => {
     const prev = holder.firstChild;
     const hasProfile = prev && !prev.dataset?.profileError;
     try {
-      const view = await profileView(auth.profileId, { fromMain: true, blog: hasProfile ? (prev?.blog || null) : null, cover: hasProfile ? (prev?.coverUrl || '') : '' });
+      const view = await profileView(auth.profileId, { fromMain: true, animate: !hasProfile, blog: hasProfile ? (prev?.blog || null) : null, cover: hasProfile ? (prev?.coverUrl || '') : '' });
       holder.replaceChildren(hasProfile ? markAppeared(view) : view);
     } catch (e) {
       if (!hasProfile) {

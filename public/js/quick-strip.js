@@ -1,6 +1,9 @@
-// Адаптивная лента быстрого доступа к закладкам: показывает компактные постеры из выбранного списка
-// на широких и горизонтальных экранах (сверху над контентом или вертикальной полосой справа при верхней
-// навигации / в горизонтальной ориентации телефона). При наведении показывает всплывающую карточку с постером и названием.
+// Адаптивная стеклянная лента быстрого доступа к закладкам:
+// - при боковой панели (side): вертикально прямо внутри #rail сразу за основными кнопками навигации;
+// - при верхней панели (top): горизонтально прямо внутри #topnav справа от основных кнопок;
+// - при нижней панели, плавающем и капсульном доке (bottom/dock/capsule): отдельной стеклянной
+//   вертикальной полосой у левого края экрана (на широких и горизонтальных экранах).
+// При наведении (или долгом нажатии на сенсоре) показывает всплывающую стеклянную карточку с постером и названием.
 import { h, icon, img, sheet } from './ui.js';
 import { A, auth } from './api.js';
 import { prefs } from './store.js';
@@ -22,7 +25,7 @@ const listCache = new Map(); // `${uid}:${listId}` -> { at, items, inflight }
 let stripEl = null;
 let popEl = null;
 let popTimer = 0;
-let currentMode = 'hidden'; // 'hidden' | 'top' | 'side'
+let currentMode = 'hidden'; // 'hidden' | 'rail' | 'topnav' | 'left'
 let currentScreen = '';
 let currentItems = [];
 let lastLoadKey = '';
@@ -49,9 +52,14 @@ function computeMode() {
   if (w < 640) return 'hidden';
   if (w < 880 && hPx >= w) return 'hidden';
   const nav = root.dataset.nav || 'side';
-  // В горизонтальной ориентации на компактной высоте или при верхней панели — вертикальная полоса справа
-  if (nav === 'top' || hPx < 540) return 'side';
-  return 'top';
+  if (nav === 'side') {
+    // При узком окне (<= 720px без TV-режима) боковая панель схлопывается в нижнюю — выводим слева
+    if (w <= 720 && !root.classList.contains('tv-mode')) return 'left';
+    return 'rail';
+  }
+  if (nav === 'top') return 'topnav';
+  // bottom / dock / capsule — парящая стеклянная вертикальная полоса у левого края экрана
+  return 'left';
 }
 
 function hidePopover() {
@@ -77,34 +85,73 @@ function showPopover(rel, anchor) {
   popEl.classList.add('show');
   popEl.removeAttribute('aria-hidden');
 
+  const z = parseFloat(document.documentElement.style.zoom) || 1;
   const r = anchor.getBoundingClientRect();
-  const pr = popEl.getBoundingClientRect();
-  const vw = window.innerWidth;
-  const vh = window.innerHeight;
+  const rl = r.left / z; const rr = r.right / z; const rt = r.top / z; const rb = r.bottom / z;
+  const rw = r.width / z; const rh = r.height / z;
+  const pw = popEl.offsetWidth || 244;
+  const ph = popEl.offsetHeight || 88;
+  const vw = window.innerWidth / z;
+  const vh = window.innerHeight / z;
   let left; let top;
-  if (currentMode === 'side') {
-    left = Math.max(10, r.left - pr.width - 10);
-    top = Math.max(10, Math.min(vh - pr.height - 10, r.top + (r.height - pr.height) / 2));
+  if (currentMode === 'topnav') {
+    left = Math.max(10, Math.min(vw - pw - 10, rl + (rw - pw) / 2));
+    top = Math.min(vh - ph - 10, rb + 10);
   } else {
-    left = Math.max(10, Math.min(vw - pr.width - 10, r.left + (r.width - pr.width) / 2));
-    top = Math.min(vh - pr.height - 10, r.bottom + 10);
+    // rail и left расположены у левого края — карточка раскрывается вправо
+    left = Math.min(vw - pw - 10, rr + 12);
+    top = Math.max(10, Math.min(vh - ph - 10, rt + (rh - ph) / 2));
   }
   popEl.style.left = `${Math.round(left)}px`;
   popEl.style.top = `${Math.round(top)}px`;
 }
 
+let stripOpen = false;
+let closeTimer = 0;
+
+function isPinned() {
+  return !!prefs.get('QUICK_STRIP_PINNED');
+}
+
+function setStripOpen(open) {
+  if (!stripEl) return;
+  const pinned = isPinned();
+  stripOpen = pinned ? true : !!open;
+  stripEl.classList.toggle('qs-open', stripOpen);
+  stripEl.classList.toggle('qs-pinned', pinned);
+  if (!stripOpen) hidePopover();
+}
+
+function scheduleClose(ms = 240) {
+  clearTimeout(closeTimer);
+  if (isPinned() || currentMode !== 'left') return;
+  closeTimer = setTimeout(() => {
+    if (!stripEl || isPinned() || currentMode !== 'left') return;
+    if (stripEl.matches(':hover') || stripEl.contains(document.activeElement)) return;
+    setStripOpen(false);
+  }, ms);
+}
+
 function placeStrip(mode) {
   if (!stripEl) return;
+  const rail = document.getElementById('rail');
+  const topnav = document.getElementById('topnav');
   const app = document.getElementById('app');
-  const main = document.getElementById('main');
-  const vp = document.getElementById('viewport');
-  if (mode === 'side') {
-    if (app && stripEl.parentElement !== app) app.append(stripEl);
-  } else if (main && vp && (stripEl.parentElement !== main || stripEl.nextElementSibling !== vp)) {
-    main.insertBefore(stripEl, vp);
+  if (mode === 'rail' && rail) {
+    if (stripEl.parentElement !== rail || rail.lastElementChild !== stripEl) rail.append(stripEl);
+  } else if (mode === 'topnav' && topnav) {
+    if (stripEl.parentElement !== topnav || topnav.lastElementChild !== stripEl) topnav.append(stripEl);
+  } else if (mode === 'left' && app) {
+    if (stripEl.parentElement !== app || app.lastElementChild !== stripEl) app.append(stripEl);
   }
-  stripEl.classList.toggle('qs-top', mode === 'top');
-  stripEl.classList.toggle('qs-side', mode === 'side');
+  stripEl.classList.toggle('qs-rail', mode === 'rail');
+  stripEl.classList.toggle('qs-topnav', mode === 'topnav');
+  stripEl.classList.toggle('qs-left', mode === 'left');
+  if (mode === 'left') setStripOpen(isPinned() || stripOpen);
+  else {
+    stripOpen = false;
+    stripEl.classList.remove('qs-open', 'qs-pinned');
+  }
   document.documentElement.dataset.qstrip = mode === 'hidden' || !currentItems.length ? 'off' : mode;
 }
 
@@ -129,6 +176,7 @@ function render() {
   currentMode = mode;
   if (mode === 'hidden' || !currentItems.length) {
     stripEl.hidden = true;
+    stripEl.classList.remove('qs-rail', 'qs-topnav', 'qs-left', 'qs-open', 'qs-pinned');
     document.documentElement.dataset.qstrip = 'off';
     return;
   }
@@ -136,6 +184,9 @@ function render() {
   placeStrip(mode);
   stripEl.hidden = false;
   const [, listLabel, listColor] = activeListMeta();
+  const isHorizontal = mode === 'topnav';
+  const isLeft = mode === 'left';
+  const pinned = isPinned();
 
   const switchBtn = h('button', {
     class: 'qs-switch',
@@ -145,8 +196,8 @@ function render() {
     onclick: openListPicker,
   },
   h('span', { class: 'qs-dot', style: { background: listColor } }),
-  mode === 'top' ? h('span', { class: 'qs-switch-lbl' }, listLabel) : null,
-  mode === 'top' ? icon('ic_arrow_drop_down', 'xs') : null);
+  isHorizontal ? h('span', { class: 'qs-switch-lbl' }, listLabel) : null,
+  isHorizontal ? icon('ic_arrow_drop_down', 'xs') : null);
 
   const itemsWrap = h('div', { class: 'qs-items', role: 'list' }, currentItems.map((rel) => {
     const title = rel.title_ru || rel.title_original || '';
@@ -155,23 +206,33 @@ function render() {
       type: 'button',
       role: 'listitem',
       'aria-label': title,
-      onclick: () => { hidePopover(); openRelease(rel); },
+      onclick: () => { hidePopover(); if (isLeft && !isPinned()) setStripOpen(false); openRelease(rel); },
     }, img(rel.image, 'qs-img', title));
 
     if (!touch) {
       btn.addEventListener('pointerenter', () => {
         clearTimeout(popTimer);
-        popTimer = setTimeout(() => showPopover(rel, btn), 110);
+        popTimer = setTimeout(() => showPopover(rel, btn), 100);
       });
       btn.addEventListener('pointerleave', hidePopover);
+    } else {
+      let holdTimer = 0;
+      btn.addEventListener('pointerdown', () => {
+        clearTimeout(holdTimer);
+        holdTimer = setTimeout(() => showPopover(rel, btn), 320);
+      }, { passive: true });
+      const cancelHold = () => { clearTimeout(holdTimer); };
+      btn.addEventListener('pointerup', cancelHold, { passive: true });
+      btn.addEventListener('pointercancel', cancelHold, { passive: true });
+      btn.addEventListener('pointermove', cancelHold, { passive: true });
     }
-    btn.addEventListener('focus', () => showPopover(rel, btn));
+    btn.addEventListener('focus', () => { if (isLeft) setStripOpen(true); showPopover(rel, btn); });
     btn.addEventListener('blur', hidePopover);
     return btn;
   }));
 
   itemsWrap.addEventListener('scroll', hidePopover, { passive: true });
-  if (mode === 'top') {
+  if (isHorizontal) {
     itemsWrap.addEventListener('wheel', (e) => {
       if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && itemsWrap.scrollWidth > itemsWrap.clientWidth) {
         itemsWrap.scrollLeft += e.deltaY;
@@ -180,7 +241,39 @@ function render() {
     }, { passive: false });
   }
 
-  stripEl.replaceChildren(switchBtn, itemsWrap);
+  const divider = mode === 'rail' || mode === 'topnav'
+    ? h('span', { class: 'qs-divider', 'aria-hidden': 'true' })
+    : null;
+
+  const pinBtn = isLeft ? h('button', {
+    class: `qs-pin ${pinned ? 'on' : ''}`,
+    type: 'button',
+    title: pinned ? 'Скрывать автоматически' : 'Закрепить панель',
+    'aria-label': pinned ? 'Скрывать автоматически' : 'Закрепить панель',
+    'aria-pressed': String(pinned),
+    onclick: () => {
+      const next = !isPinned();
+      prefs.set('QUICK_STRIP_PINNED', next);
+      setStripOpen(next);
+      render();
+    },
+  }, icon('ic_pin', 'xs')) : null;
+
+  const handleBtn = isLeft ? h('button', {
+    class: 'qs-handle',
+    type: 'button',
+    title: `Быстрые закладки: ${listLabel}`,
+    'aria-label': `Быстрые закладки: ${listLabel}`,
+    onclick: (e) => {
+      e.stopPropagation();
+      setStripOpen(!stripOpen);
+    },
+  },
+  h('span', { class: 'qs-handle-dot', style: { background: listColor } }),
+  h('span', { class: 'qs-handle-bar', 'aria-hidden': 'true' })) : null;
+
+  const tray = h('div', { class: 'qs-tray' }, switchBtn, itemsWrap, pinBtn);
+  stripEl.replaceChildren(...[divider, handleBtn, tray].filter(Boolean));
 }
 
 async function loadList(force = false) {
@@ -236,9 +329,31 @@ export function refreshQuickStrip(force = false) {
 
 export function initQuickStrip() {
   if (stripEl) return;
+  currentScreen = document.body.dataset.screen || '';
   stripEl = h('aside', { id: 'quick-strip', class: 'quick-strip', hidden: true, 'aria-label': 'Быстрые закладки' });
   popEl = h('div', { class: 'qs-pop', role: 'tooltip', 'aria-hidden': 'true' });
   document.body.append(popEl);
+
+  if (!touch) {
+    stripEl.addEventListener('pointerenter', () => {
+      if (currentMode !== 'left') return;
+      clearTimeout(closeTimer);
+      setStripOpen(true);
+    });
+    stripEl.addEventListener('pointerleave', () => {
+      if (currentMode !== 'left') return;
+      scheduleClose(240);
+    });
+  }
+  stripEl.addEventListener('focusout', () => {
+    if (currentMode !== 'left') return;
+    scheduleClose(180);
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (currentMode !== 'left' || !stripOpen || isPinned()) return;
+    if (stripEl.contains(e.target)) return;
+    setStripOpen(false);
+  }, { passive: true });
 
   let resizeTimer = 0;
   const onResize = () => {
@@ -261,6 +376,9 @@ export function initQuickStrip() {
     if (next !== 'hidden' && !currentItems.length) loadList(false);
     else render();
   });
+  window.addEventListener('nav-rebuilt', () => {
+    if (currentMode !== 'hidden' && currentItems.length) render();
+  });
   window.addEventListener('uiscale-changed', onResize);
   window.addEventListener('quick-strip-changed', () => loadList(false));
   window.addEventListener('release-changed', () => {
@@ -274,7 +392,7 @@ export function initQuickStrip() {
     loadList(true);
   });
   window.addEventListener('screen-shown', (e) => {
-    currentScreen = e.detail?.name || '';
+    currentScreen = e.detail?.name || document.body.dataset.screen || '';
     const next = computeMode();
     if (next !== currentMode) {
       if (next !== 'hidden' && !currentItems.length) loadList(false);

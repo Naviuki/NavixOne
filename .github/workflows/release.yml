@@ -279,7 +279,7 @@ jobs:
             build
           mkdir -p ios/ipa_stage/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/NavixOne.app ios/ipa_stage/Payload/
-          (cd ios/ipa_stage && zip -r -y "../../NavixOne-$v.ipa" Payload)
+          (cd ios/ipa_stage && zip -9 -r -y "../../NavixOne-$v.ipa" Payload)
       - uses: actions/upload-artifact@v4
         with:
           name: NavixOne-iOS

@@ -32,6 +32,15 @@ targets:
         INFOPLIST_FILE: AnixApp/Info.plist
         CODE_SIGN_STYLE: Automatic
         ENABLE_BITCODE: NO
+      configs:
+        Release:
+          SWIFT_COMPILATION_MODE: wholemodule
+          SWIFT_OPTIMIZATION_LEVEL: -Osize
+          DEAD_CODE_STRIPPING: YES
+          STRIP_INSTALLED_PRODUCT: YES
+          DEPLOYMENT_POSTPROCESSING: YES
+          COPY_PHASE_STRIP: YES
+          DEBUG_INFORMATION_FORMAT: dwarf
     dependencies:
       - sdk: WebKit.framework
       - sdk: Network.framework

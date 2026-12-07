@@ -15,14 +15,20 @@ import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
 import { has, APP_NAME, touch, MOBILE, allowedNavLayouts } from '../platform.js';
 import {
-  NAV_LABELS, NAV_DESC, NAV_SIZE_LABELS, CARD_SIZE_LABELS, GLASS_PRESET_LABELS, GLASS_TINT_PRESETS,
+  NAV_LABELS, NAV_DESC, NAV_SIZE_LABELS, NAV_SCALE_PRESETS, NAV_SCALE_MIN, NAV_SCALE_MAX, NAV_SCALE_STEP,
+  CARD_SIZE_LABELS, CARD_SCALE_PRESETS, CARD_SCALE_MIN, CARD_SCALE_MAX, CARD_SCALE_STEP,
+  GLASS_PRESET_LABELS, GLASS_TINT_PRESETS,
   applyLayout, getNavLayout, setNavLayout, setTvMode, isTvModeActive,
-  getUiScale, setUiScale, getNavSize, setNavSize, getCardSize, setCardSize,
+  getUiScale, setUiScale, getNavSize, setNavSize, getNavScale, setNavScale,
+  getCardSize, setCardSize, getCardScale, setCardScale,
   getNavConfig, setNavConfig, resetNavConfig,
   getGlassSettings, setGlassPreset, setGlassParam, setGlassTint,
   getAnimationsEnabled, setAnimationsEnabled,
 } from '../layout.js';
-import { WINTER_LABELS, getWinterMode, setWinterMode, isWinterSeason } from '../winter.js';
+import {
+  SEASON_MODES, SEASON_NAMES, SEASON_LABELS, SEASON_SHORT,
+  detectSeason, getSeasonMode, getActiveSeason, setSeasonMode,
+} from '../winter.js';
 import { QUICK_STRIP_LISTS } from '../quick-strip.js';
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
@@ -72,38 +78,87 @@ const cat = (title) => h('div', { class: 'menu-cat' }, title);
 // --- Разделы. Строки берутся при сборке раздела: strings.json грузится после импорта модулей ---
 
 function navTabsEditorDialog(onDone) {
+  const previewWrap = h('div', { class: 'nav-ed-preview', 'aria-label': 'Предпросмотр панели навигации' });
   const listWrap = h('div', { class: 'nav-editor-list' });
+  let dragState = null;
+
+  const paintPreview = (items) => {
+    const visible = items.filter((x) => !x.hidden);
+    previewWrap.replaceChildren(
+      h('div', { class: 'nav-ed-preview-bar' },
+        ...visible.map((entry, i) => {
+          const label = entry.label || t(entry.titleKey);
+          return h('div', { class: `nav-ed-preview-item${i === 0 ? ' active' : ''}` },
+            icon(i === 0 ? (entry.iconOn || entry.icon) : entry.icon, 'sm'),
+            h('span', null, label));
+        })),
+    );
+  };
+
+  const commitOrder = (nextItems) => {
+    setNavConfig(nextItems);
+    paintPreview(nextItems);
+    onDone && onDone();
+  };
+
   const render = () => {
     const items = getNavConfig();
     const visibleCount = items.filter((x) => !x.hidden).length;
-    listWrap.replaceChildren(...items.map((entry, idx) => {
+    paintPreview(items);
+
+    const rows = items.map((entry, idx) => {
       const label = entry.label || t(entry.titleKey);
       const canHide = entry.hidden || visibleCount > 2;
+
+      const grip = h('button', {
+        class: 'nav-ed-grip',
+        type: 'button',
+        title: 'Перетащить',
+        'aria-label': `Перетащить «${label}»`,
+      },
+      h('span', { class: 'nav-ed-dots', 'aria-hidden': 'true' },
+        h('i'), h('i'), h('i'), h('i'), h('i'), h('i')));
+
       const upBtn = h('button', {
-        class: 'nav-ed-btn', type: 'button', title: 'Выше', disabled: idx === 0,
+        class: 'nav-ed-step',
+        type: 'button',
+        title: 'Переместить выше',
+        'aria-label': `Переместить «${label}» выше`,
+        disabled: idx === 0,
         onclick: () => {
-          const next = items.slice();
-          [next[idx - 1], next[idx]] = [next[idx], next[idx - 1]];
-          setNavConfig(next);
+          const cur = getNavConfig();
+          const i = cur.findIndex((x) => x.tab === entry.tab);
+          if (i <= 0) return;
+          const next = cur.slice();
+          [next[i - 1], next[i]] = [next[i], next[i - 1]];
+          commitOrder(next);
           render();
-          onDone && onDone();
         },
       }, '↑');
+
       const downBtn = h('button', {
-        class: 'nav-ed-btn', type: 'button', title: 'Ниже', disabled: idx === items.length - 1,
+        class: 'nav-ed-step',
+        type: 'button',
+        title: 'Переместить ниже',
+        'aria-label': `Переместить «${label}» ниже`,
+        disabled: idx === items.length - 1,
         onclick: () => {
-          const next = items.slice();
-          [next[idx + 1], next[idx]] = [next[idx], next[idx + 1]];
-          setNavConfig(next);
+          const cur = getNavConfig();
+          const i = cur.findIndex((x) => x.tab === entry.tab);
+          if (i < 0 || i >= cur.length - 1) return;
+          const next = cur.slice();
+          [next[i + 1], next[i]] = [next[i], next[i + 1]];
+          commitOrder(next);
           render();
-          onDone && onDone();
         },
       }, '↓');
+
       const cb = h('input', { type: 'checkbox' });
       cb.checked = !entry.hidden;
       cb.disabled = !canHide;
       cb.onchange = () => {
-        const next = items.map((x, i) => (i === idx ? { ...x, hidden: !cb.checked } : x));
+        const cur = getNavConfig();
+        const next = cur.map((x) => (x.tab === entry.tab ? { ...x, hidden: !cb.checked } : x));
         if (!setNavConfig(next)) {
           cb.checked = true;
           toast('На панели должно остаться минимум 2 вкладки');
@@ -112,19 +167,100 @@ function navTabsEditorDialog(onDone) {
         render();
         onDone && onDone();
       };
-      return h('div', { class: `nav-ed-row${entry.hidden ? ' off' : ''}` },
-        icon(entry.icon),
-        h('div', { class: 'grow' }, label),
-        h('div', { class: 'nav-ed-move' }, upBtn, downBtn),
-        h('label', { class: 'switch' }, cb, h('span')));
-    }));
+
+      const row = h('div', { class: `nav-ed-row${entry.hidden ? ' is-hidden' : ''}`, dataset: { tab: entry.tab } },
+        grip,
+        h('div', { class: 'nav-ed-ic' }, icon(entry.icon)),
+        h('div', { class: 'nav-ed-label ellipsis' }, label),
+        h('div', { class: 'nav-ed-actions' }, upBtn, downBtn),
+        h('label', { class: 'switch nav-ed-sw' }, cb, h('span')));
+
+      // Плавное перетаскивание пальцем и мышью за ручку слева
+      grip.addEventListener('pointerdown', (ev) => {
+        if (ev.button !== 0 && ev.pointerType === 'mouse') return;
+        ev.preventDefault();
+        try { grip.setPointerCapture(ev.pointerId); } catch { /* ignore */ }
+        const startY = ev.clientY;
+        const rowList = () => [...listWrap.children];
+        row.classList.add('is-dragging');
+        dragState = { pointerId: ev.pointerId, row, startY, curY: startY };
+
+        const onMove = (me) => {
+          if (!dragState || me.pointerId !== dragState.pointerId) return;
+          me.preventDefault();
+          const dy = me.clientY - dragState.startY;
+          row.style.transform = `translate3d(0, ${dy}px, 0) scale(1.02)`;
+          const rect = row.getBoundingClientRect();
+          const midY = rect.top + rect.height / 2;
+          const siblings = rowList();
+          const curIndex = siblings.indexOf(row);
+
+          if (curIndex > 0) {
+            const prev = siblings[curIndex - 1];
+            const pr = prev.getBoundingClientRect();
+            if (midY < pr.top + pr.height * 0.55) {
+              const beforeTop = row.getBoundingClientRect().top;
+              listWrap.insertBefore(row, prev);
+              const afterTop = row.getBoundingClientRect().top;
+              dragState.startY += (afterTop - beforeTop);
+              row.style.transform = `translate3d(0, ${me.clientY - dragState.startY}px, 0) scale(1.02)`;
+              syncLivePreviewFromDom();
+              return;
+            }
+          }
+          if (curIndex < siblings.length - 1) {
+            const next = siblings[curIndex + 1];
+            const nr = next.getBoundingClientRect();
+            if (midY > nr.top + nr.height * 0.45) {
+              const beforeTop = row.getBoundingClientRect().top;
+              listWrap.insertBefore(next, row);
+              const afterTop = row.getBoundingClientRect().top;
+              dragState.startY += (afterTop - beforeTop);
+              row.style.transform = `translate3d(0, ${me.clientY - dragState.startY}px, 0) scale(1.02)`;
+              syncLivePreviewFromDom();
+            }
+          }
+        };
+
+        const syncLivePreviewFromDom = () => {
+          const curMap = new Map(getNavConfig().map((x) => [x.tab, x]));
+          const ordered = rowList().map((el) => curMap.get(el.dataset.tab)).filter(Boolean);
+          paintPreview(ordered);
+        };
+
+        const finish = () => {
+          if (!dragState) return;
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', finish);
+          window.removeEventListener('pointercancel', finish);
+          row.classList.remove('is-dragging');
+          row.style.transform = '';
+          const curMap = new Map(getNavConfig().map((x) => [x.tab, x]));
+          const ordered = rowList().map((el) => curMap.get(el.dataset.tab)).filter(Boolean);
+          dragState = null;
+          commitOrder(ordered);
+          render();
+        };
+
+        window.addEventListener('pointermove', onMove, { passive: false });
+        window.addEventListener('pointerup', finish);
+        window.addEventListener('pointercancel', finish);
+      });
+
+      return row;
+    });
+
+    listWrap.replaceChildren(...rows);
   };
+
   render();
   dialog({
     title: 'Кнопки панели навигации',
-    content: h('div', null,
-      h('div', { class: 'muted', style: { fontSize: '13px', marginBottom: '12px' } },
-        'Скройте лишние вкладки или поменяйте их порядок — изменения сразу применяются ко всем видам панели (минимум 2 вкладки).'),
+    cls: 'wide scroll-body nav-ed-dialog',
+    content: h('div', { class: 'nav-ed-wrap' },
+      h('div', { class: 'muted', style: { fontSize: '13px', marginBottom: '10px', lineHeight: '1.4' } },
+        'Перетягивайте строки за значок слева или нажимайте ↑ / ↓. Минимум 2 вкладки должны оставаться видимыми.'),
+      previewWrap,
       listWrap),
     actions: [
       { label: 'Сбросить', onClick: () => { resetNavConfig(); render(); onDone && onDone(); return true; } },
@@ -279,11 +415,36 @@ function lookSection() {
     glassPresetBtns.forEach((b) => b.classList.toggle('on', b.dataset.preset === g.preset));
     if (g.preset === 'auto') {
       glassAutoHint.hidden = false;
-      glassAutoHint.textContent = g.apple
-        ? (g.active
-          ? 'Синхронизировано с системой Apple: стекло активно, пока в системе не включено «Понижение прозрачности».'
-          : 'В системе Apple включено «Понижение прозрачности» — стекло автоматически отключено.')
-        : 'На устройствах Apple включает «Жидкое стекло» по системным параметрам прозрачности; на этой платформе в режиме «Авто» выключено.';
+      const platName = g.platform === 'android'
+        ? 'Android'
+        : g.platform === 'ios'
+          ? 'iOS'
+          : g.platform === 'macos'
+            ? 'macOS'
+            : g.platform === 'windows'
+              ? 'Windows'
+              : g.platform === 'linux' ? 'Linux' : 'системы';
+      if (g.active) {
+        glassAutoHint.textContent = g.platform === 'android'
+          ? 'Синхронизировано с Android (Pixel / системное размытие окон): стекло активно, пока в системе включены эффекты размытия и не включена экономия заряда.'
+          : g.platform === 'windows'
+            ? 'Синхронизировано с Windows: стекло активно, пока в параметрах персонализации включены «Эффекты прозрачности».'
+            : g.apple
+              ? `Синхронизировано с ${platName}: стекло активно, пока в системе не включено «Понижение прозрачности».`
+              : `Синхронизировано с параметрами ${platName}: стекло активно, пока в системе не включено понижение прозрачности.`;
+      } else if (g.systemReason === 'tv') {
+        glassAutoHint.textContent = 'На Android TV в режиме «Авто» стекло отключено для максимальной плавности; его можно включить вручную выше.';
+      } else if (g.systemReason === 'unsupported') {
+        glassAutoHint.textContent = 'Текущий браузер или устройство не поддерживает аппаратное размытие фона.';
+      } else if (g.systemReason === 'android-legacy') {
+        glassAutoHint.textContent = 'На Android ниже 12 в режиме «Авто» стекло выключено; при желании выберите «Мягкое» или «Жидкое» вручную.';
+      } else {
+        glassAutoHint.textContent = g.platform === 'android'
+          ? 'В системе Android выключено размытие окон (или активна экономия заряда) — стекло автоматически отключено.'
+          : g.platform === 'windows'
+            ? 'В Windows отключены «Эффекты прозрачности» — стекло автоматически выключено.'
+            : `В системе ${platName} включено понижение прозрачности или высокая контрастность — стекло автоматически отключено.`;
+      }
     } else {
       glassAutoHint.hidden = true;
     }
@@ -395,12 +556,126 @@ function lookSection() {
     ],
   });
 
-  // --- 4. Сезонное зимнее оформление (в нижней части раздела) ---
-  const winterOptions = [
-    ['auto', `${WINTER_LABELS.auto}${isWinterSeason() ? ' · сейчас активно' : ''}`],
-    ['on', WINTER_LABELS.on],
-    ['off', WINTER_LABELS.off],
-  ];
+  // Гибкий размер панели навигации (75%–135% с шагом 5% + быстрые пресеты)
+  const navSizeSub = h('div', { class: 'sub' });
+  const navScaleInput = h('input', {
+    type: 'range', class: 'scale-slider',
+    min: NAV_SCALE_MIN, max: NAV_SCALE_MAX, step: NAV_SCALE_STEP,
+    value: getNavScale(), 'aria-label': 'Размер панели навигации',
+  });
+  const navScaleReset = h('button', {
+    class: 'scale-reset', type: 'button', title: 'Сбросить размер панели до 100%',
+    onclick: (e) => { e.stopPropagation(); updateNavScale(100); },
+  }, 'Сброс');
+  const navScaleBtns = NAV_SCALE_PRESETS.map(([pct, lbl]) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pct: String(pct) },
+    onclick: () => updateNavScale(pct),
+  }, `${lbl} ${pct}%`));
+  const paintNavScale = (s) => {
+    const matched = NAV_SCALE_PRESETS.find(([p]) => p === s);
+    navSizeSub.textContent = matched ? `${matched[1]} · ${s}%` : `${s}%`;
+    navScaleInput.value = String(s);
+    navScaleReset.hidden = s === 100;
+    navScaleBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === s));
+  };
+  const updateNavScale = (v) => { const s = setNavScale(v); paintNavScale(s); };
+  navScaleInput.addEventListener('input', () => updateNavScale(Number(navScaleInput.value)));
+  paintNavScale(getNavScale());
+  const navSizeCard = foldableCard({
+    iconName: 'ic_tune',
+    title: 'Размер панели навигации',
+    subEl: navSizeSub,
+    headEnd: [navScaleReset],
+    initialOpen: false,
+    body: [
+      h('div', { class: 'scale-sub' }, 'Точно настраивает высоту, иконки и отступы панели навигации независимо от общего масштаба интерфейса'),
+      h('div', { class: 'scale-bar' },
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить панель навигации', onclick: () => updateNavScale(getNavScale() - NAV_SCALE_STEP) }, '−'),
+        navScaleInput,
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить панель навигации', onclick: () => updateNavScale(getNavScale() + NAV_SCALE_STEP) }, '+')),
+      h('div', { class: 'scale-presets nav-scale-presets' }, ...navScaleBtns),
+    ],
+  });
+
+  // Гибкий размер карточек аниме (65%–145% с шагом 5% + быстрые пресеты)
+  const cardSizeSub = h('div', { class: 'sub' });
+  const cardScaleInput = h('input', {
+    type: 'range', class: 'scale-slider',
+    min: CARD_SCALE_MIN, max: CARD_SCALE_MAX, step: CARD_SCALE_STEP,
+    value: getCardScale(), 'aria-label': 'Размер карточек аниме',
+  });
+  const cardScaleReset = h('button', {
+    class: 'scale-reset', type: 'button', title: 'Сбросить размер карточек до 100%',
+    onclick: (e) => { e.stopPropagation(); updateCardScale(100); },
+  }, 'Сброс');
+  const cardScaleBtns = CARD_SCALE_PRESETS.map(([pct, lbl]) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pct: String(pct) },
+    onclick: () => updateCardScale(pct),
+  }, `${lbl} ${pct}%`));
+  const paintCardScale = (s) => {
+    const matched = CARD_SCALE_PRESETS.find(([p]) => p === s);
+    cardSizeSub.textContent = matched ? `${matched[1]} · ${s}%` : `${s}%`;
+    cardScaleInput.value = String(s);
+    cardScaleReset.hidden = s === 100;
+    cardScaleBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === s));
+  };
+  const updateCardScale = (v) => { const s = setCardScale(v); paintCardScale(s); };
+  cardScaleInput.addEventListener('input', () => updateCardScale(Number(cardScaleInput.value)));
+  paintCardScale(getCardScale());
+  const cardSizeCard = foldableCard({
+    iconName: 'ic_preference_appearance',
+    title: 'Размер карточек аниме',
+    subEl: cardSizeSub,
+    headEnd: [cardScaleReset],
+    initialOpen: false,
+    body: [
+      h('div', { class: 'scale-sub' }, 'Гибко настраивает ширину постеров, число колонок и текст карточек в сетке, лентах и списках независимо от общего масштаба'),
+      h('div', { class: 'scale-bar' },
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить карточки', onclick: () => updateCardScale(getCardScale() - CARD_SCALE_STEP) }, '−'),
+        cardScaleInput,
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить карточки', onclick: () => updateCardScale(getCardScale() + CARD_SCALE_STEP) }, '+')),
+      h('div', { class: 'scale-presets nav-scale-presets' }, ...cardScaleBtns),
+    ],
+  });
+
+  // --- 4. Сезонное оформление (все 4 сезона: Зима, Весна, Лето, Осень) ---
+  const seasonSub = h('div', { class: 'sub' });
+  const seasonBtns = SEASON_MODES.map((m) => h('button', {
+    class: 'scale-chip',
+    type: 'button',
+    dataset: { season: m },
+    title: SEASON_LABELS[m],
+    onclick: () => { setSeasonMode(m); paintSeason(); },
+  }, SEASON_SHORT[m]));
+  const seasonDesc = h('div', { class: 'scale-sub' });
+  const paintSeason = () => {
+    const mode = getSeasonMode();
+    const active = getActiveSeason();
+    const curAuto = SEASON_NAMES[detectSeason()];
+    if (mode === 'auto') {
+      seasonSub.textContent = `Авто · сейчас ${curAuto}`;
+      seasonDesc.textContent = `Сейчас автоматически включён сезон «${curAuto}». Все эффекты работают только на GPU и автоматически ставятся на паузу в плеере.`;
+    } else if (mode === 'off') {
+      seasonSub.textContent = 'Выключено';
+      seasonDesc.textContent = 'Сезонные эффекты отключены.';
+    } else {
+      seasonSub.textContent = SEASON_NAMES[active] || SEASON_SHORT[mode];
+      seasonDesc.textContent = `${SEASON_LABELS[mode]}. Работает плавно на GPU и не мешает управлению.`;
+    }
+    seasonBtns.forEach((b) => b.classList.toggle('on', b.dataset.season === mode));
+  };
+  paintSeason();
+  const seasonCard = foldableCard({
+    cls: 'season-control',
+    iconName: 'ic_star_rate',
+    title: 'Сезонное оформление',
+    subEl: seasonSub,
+    initialOpen: false,
+    body: [
+      seasonDesc,
+      h('div', { class: 'scale-presets season-presets' }, ...seasonBtns),
+    ],
+  });
 
   return [
     cat('Тема и материал'),
@@ -410,7 +685,7 @@ function lookSection() {
     cat('Панель навигации'),
     navItem,
     navTabsItem,
-    choice('ic_tune', 'Размер панели навигации', Object.entries(NAV_SIZE_LABELS), getNavSize, (v) => setNavSize(v)),
+    navSizeCard,
     toggle('ic_preference_appearance', 'Только значки на нижней панели и в доке', 'Скрывает подписи под иконками — больше места для контента', 'COMPACT_NAV',
       () => applyLayout()),
 
@@ -422,9 +697,9 @@ function lookSection() {
         window.dispatchEvent(new CustomEvent('quick-continue-changed'));
       }),
     toggle('ic_bookmarks', 'Быстрая лента закладок',
-      'Компактная полоса постеров выбранного списка на широких и горизонтальных экранах (сверху или сбоку)',
+      'Полоса постеров выбранного списка в боковой/верхней панели или стеклянной полосой слева на широких экранах',
       'QUICK_STRIP_ENABLED', () => window.dispatchEvent(new CustomEvent('quick-strip-changed'))),
-    choice('ic_collections', 'Список для быстрой ленты',
+    choice('ic_collection', 'Список для быстрой ленты',
       QUICK_STRIP_LISTS.map(([id, label, dot]) => [id, label, { dot }]),
       () => String(prefs.get('QUICK_STRIP_LIST') || '1'),
       (v) => {
@@ -434,7 +709,7 @@ function lookSection() {
 
     cat('Масштаб и сетка'),
     scaleCard,
-    choice('ic_preference_appearance', 'Размер карточек аниме', Object.entries(CARD_SIZE_LABELS), getCardSize, (v) => setCardSize(v)),
+    cardSizeCard,
     choice('ic_preference_appearance', 'Вид списков', [[0, 'Список'], [1, 'Сетка']], () => prefs.get('VIEW_TYPE') || 0, (v) => prefs.set('VIEW_TYPE', v)),
 
     cat('Стартовые экраны и профиль'),
@@ -467,7 +742,7 @@ function lookSection() {
       () => window.anixartNative.appIcon.get(), (v) => { window.anixartNative.appIcon.set(v); toast('Значок на рабочем столе сменится через несколько секунд'); }) : null,
 
     cat('Сезонное оформление'),
-    choice('ic_star_filled', 'Зимнее / новогоднее оформление', winterOptions, getWinterMode, (v) => setWinterMode(v)),
+    seasonCard,
   ];
 }
 
@@ -581,7 +856,9 @@ function aiSection() {
     const cur = getActiveProvider();
     activeSub.textContent = cur ? `${cur.name}${cur.sub ? ` · ${cur.sub}` : ''}` : 'Google Gemini';
     const n = getCustomProviders().length;
-    customSub.textContent = n ? `Добавлено провайдеров: ${n}` : 'OpenRouter, Groq, DeepSeek, Ollama, LM Studio, свой Gemini API…';
+    customSub.textContent = n
+      ? `Подключено провайдеров: ${n} · вход через Google/GitHub, бесплатные облака и локальный AI`
+      : 'Встроенный Gemini, вход через Google/GitHub (OpenRouter), бесплатные Groq/Mistral/GitHub и локальный Ollama';
   };
   paintAiSubs();
   const activeItem = h('div', {
@@ -596,7 +873,7 @@ function aiSection() {
           checked: p.id === curId,
           onClick: () => { setActiveProvider(p.id); paintAiSubs(); },
         })),
-        { label: 'Управление провайдерами…', sub: 'Добавить или изменить свой провайдер', onClick: () => providersDialog(() => paintAiSubs()) },
+        { label: 'Подключить AI через аккаунт / бесплатно…', sub: 'Google Gemini, OpenRouter, Groq, Mistral, Ollama…', onClick: () => providersDialog(() => paintAiSubs()) },
       ]);
     },
   }, icon('ic_ai'), h('div', { class: 'grow' }, h('div', null, 'Активный провайдер'), activeSub));
@@ -604,14 +881,14 @@ function aiSection() {
   const customItem = h('div', {
     class: 'menu-item',
     onclick: () => providersDialog(() => paintAiSubs()),
-  }, icon('ic_plus'), h('div', { class: 'grow' }, h('div', null, 'Свои провайдеры AI'), customSub));
+  }, icon('ic_plus'), h('div', { class: 'grow' }, h('div', null, 'Быстрое подключение AI'), customSub));
 
   return [
-    cat('Провайдер по умолчанию и свои API'),
+    cat('Провайдеры и вход через аккаунт'),
+    customItem,
     activeItem,
     choice('ic_ai', 'Модель Google Gemini', AI_GEMINI_MODELS.map(([v, l, d]) => [v, `${l} — ${d}`]),
       () => prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen', (v) => { prefs.set('AI_GEMINI_MODEL', v); paintAiSubs(); }),
-    customItem,
     ...(!MOBILE ? [
       cat('Claude (подписка)'),
       choice('ic_ai', 'Модель Claude', AI_MODELS.map(([v, l, d]) => [v, `${l} — ${d}`]), () => prefs.get('AI_MODEL'), (v) => { prefs.set('AI_MODEL', v); paintAiSubs(); }),

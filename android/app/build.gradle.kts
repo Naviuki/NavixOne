@@ -69,9 +69,34 @@ android {
         }
     }
 
+    androidResources {
+        localeFilters += listOf("ru", "en")
+    }
+
+    packaging {
+        resources {
+            excludes += listOf(
+                "META-INF/*.kotlin_module",
+                "META-INF/AL2.0",
+                "META-INF/LGPL2.1",
+                "META-INF/LICENSE*",
+                "META-INF/NOTICE*",
+                "META-INF/versions/**",
+                "DebugProbesKt.bin",
+                "kotlin/**",
+                "okhttp3/internal/publicsuffix/NOTICE",
+            )
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(
+                getDefaultProguardFile("proguard-android-optimize.txt"),
+                "proguard-rules.pro",
+            )
             signingConfig = if (storePath != null) signingConfigs.getByName("release") else {
                 logger.warn("android: нет ключа подписи (keystore.properties или ANIX_KEYSTORE) — релиз подписан отладочным ключом")
                 signingConfigs.getByName("debug")

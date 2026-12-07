@@ -74,12 +74,16 @@
   __anixSetFetch(relayFetch); // fetch внутри модулей server/
   window.__anixRelay = relayFetch; // для android/test/server.mjs
 
-  // ---------- адрес бекенда (как resolveApiBase в server/index.js) ----------
-  let apiBase = DEFAULT_API;
+  // ---------- адрес бекенда (мгновенный старт из кэша, обновление в фоне) ----------
+  const API_BASE_KEY = 'anixart.apiBase';
+  let apiBase = (() => {
+    try { const s = localStorage.getItem(API_BASE_KEY); if (s && /^https:\/\//.test(s)) return s; } catch (_) {}
+    return DEFAULT_API;
+  })();
   async function resolveApiBase() {
     const candidates = [];
     try {
-      const j = await (await relayFetch(URLS_JSON, { signal: AbortSignal.timeout(8000) })).json();
+      const j = await (await relayFetch(URLS_JSON, { signal: AbortSignal.timeout(4500) })).json();
       const entry = j.default || Object.values(j)[0];
       if (entry && entry.api_url) candidates.push(entry.api_url);
     } catch (_) { /* сеть/GitHub недоступен */ }
@@ -87,41 +91,46 @@
     for (const c of candidates) {
       try {
         const u = new URL(`config/urls?version_code=${VERSION_CODE}&is_beta=false`, c);
-        const r = await relayFetch(u, { headers: apiHeaders(), signal: AbortSignal.timeout(8000) });
+        const r = await relayFetch(u, { headers: apiHeaders(), signal: AbortSignal.timeout(4500) });
         if (r.ok) {
-          apiBase = c.endsWith('/') ? c : c + '/';
+          let next = c.endsWith('/') ? c : c + '/';
           try {
             const list = (await r.json()).api_urls;
-            if (Array.isArray(list) && list.length && typeof list[0] === 'string') apiBase = list[0];
+            if (Array.isArray(list) && list.length && typeof list[0] === 'string') next = list[0];
           } catch (_) { /* формат ответа не критичен */ }
+          apiBase = next.endsWith('/') ? next : next + '/';
+          try { localStorage.setItem(API_BASE_KEY, apiBase); } catch (_) {}
           return;
         }
       } catch (_) { /* пробуем следующий */ }
     }
   }
-  // Без сети адрес не ищем (каждая попытка ждала бы таймаута, а экран — скелетоном) — найдём, когда сеть вернётся
   let resolved = navigator.onLine;
-  let apiReady = resolved ? resolveApiBase() : Promise.resolve();
-  addEventListener('online', () => { if (!resolved) { resolved = true; apiReady = resolveApiBase(); } });
+  let apiReady = resolved ? resolveApiBase().catch(() => {}) : Promise.resolve();
+  addEventListener('online', () => { if (!resolved) { resolved = true; apiReady = resolveApiBase().catch(() => {}); } });
   const NO_NET = 'Нет подключения к интернету';
 
   // ---------- маршруты ----------
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
   const NULL_BODY = new Set([101, 204, 205, 304]);
 
-  // Повторы при кратковременных сбоях и переключение зеркала при 429/502/503/504 — как в server/index.js
-  const RETRY_DELAYS = [300, 900, 1500];
+  const RETRY_DELAYS = [200, 600, 1200];
   const API_MIRRORS = ['https://api-s.anixsekai.com/', 'https://api-s2.anixsekai.com/', 'https://api.anixsekai.com/'];
   const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
-  // Вход через соцсеть (токен → профиль) повторять можно: ничего не записывает, повтор вернёт тот же профиль. Бекенд
-  // временами отвечает на него 502 — вход через Google проходил «через раз»
-  const REPEATABLE_POST = /\/auth\/(google|vk|telegram|yandex)$/;
-  const inflightApiGet = new Map();
+  const REPEATABLE_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/(google|vk|telegram|yandex|signIn|qr\/(create|status)))/;
+  const CACHEABLE_READ_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/)/;
+  const MUTATING_GET = /\/(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|subscribe|unsubscribe)(\/|$)/;
+  const LONG_TTL_API = /\/(config\/toggles|schedule|type\/all|episode\/\d+)/;
+  const inflightApi = new Map();
+  const apiRespCache = new Map();
+  const API_CACHE_MAX = 140;
   const mirrorList = () => [...new Set([apiBase, ...API_MIRRORS].map((b) => (b.endsWith('/') ? b : b + '/')))];
+  const apiCacheTtl = (p) => (LONG_TTL_API.test(p) ? 60000 : /\/(discover\/|filter\/|release\/\d+|related\/|collection\/|channel\/)/.test(p) ? 25000 : 12000);
 
   async function fetchUpstream(relPath, opts, headerFactory) {
     const bases = mirrorList();
     const firstTarget = new URL(relPath, bases[0]);
+    const isSignIn = /\/auth\/signIn$/.test(firstTarget.pathname);
     const idempotent = opts.method === 'GET' || opts.method === 'HEAD' || REPEATABLE_POST.test(firstTarget.pathname);
     for (let attempt = 0; ; attempt++) {
       const last = attempt >= RETRY_DELAYS.length;
@@ -129,15 +138,24 @@
       const target = new URL(relPath, base);
       const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
       try {
-        const r = await relayFetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 15000 : 30000) });
+        const r = await relayFetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 12000 : 25000) });
         const buf = await r.arrayBuffer();
         if (idempotent && !last && [429, 502, 503, 504].includes(r.status)) {
           const ra = Number(r.headers.get('retry-after'));
-          const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1200) : RETRY_DELAYS[attempt];
+          const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1000) : RETRY_DELAYS[attempt];
           await new Promise((ok) => setTimeout(ok, delay));
           continue;
         }
-        if (r.ok && base !== apiBase) apiBase = base;
+        if (isSignIn && r.ok && attempt === 0 && bases.length > 1) {
+          try {
+            const j = JSON.parse(new TextDecoder().decode(buf));
+            if (j && j.code === 1) continue;
+          } catch (_) { /* ignore */ }
+        }
+        if (r.ok && base !== apiBase) {
+          apiBase = base;
+          try { localStorage.setItem(API_BASE_KEY, apiBase); } catch (_) {}
+        }
         return { r, buf, target };
       } catch (e) {
         const code = (e && e.cause && e.cause.code) || (e && e.name) || '';
@@ -148,8 +166,7 @@
   }
 
   async function api(url, req) {
-    if (!navigator.onLine) return json({ code: -1, error: NO_NET }, 502); // сразу ошибка с «Повторить», а не ожидание таймаутов
-    await apiReady;
+    if (!navigator.onLine) return json({ code: -1, error: NO_NET }, 502);
     const relPath = url.pathname.replace(/^\/api\//, '') + url.search;
     const ct = req.headers.get('content-type');
     const apiVer = req.headers.get('x-api-version');
@@ -160,17 +177,30 @@
       return headers;
     };
     const opts = { method: req.method };
-    // Мобильный клиент всегда шлёт тело POST, даже пустое
-    if (req.method !== 'GET' && req.method !== 'HEAD') opts.body = await req.arrayBuffer();
-    const cacheKey = req.method === 'GET' ? `${relPath}|${apiVer || ''}` : null;
+    let bodyText = '';
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      const ab = await req.arrayBuffer();
+      opts.body = ab;
+      if (CACHEABLE_READ_POST.test(url.pathname)) bodyText = new TextDecoder().decode(ab);
+    }
+    const cacheable = (req.method === 'GET' && !MUTATING_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
+    const cacheKey = cacheable ? `${req.method}|${relPath}|${apiVer || ''}|${bodyText}` : null;
+    if (!cacheable && !url.pathname.includes('/auth/qr/')) apiRespCache.clear();
+    if (cacheKey) {
+      const hit = apiRespCache.get(cacheKey);
+      if (hit && Date.now() - hit.at < hit.ttl) {
+        return new Response(NULL_BODY.has(hit.status) ? null : hit.buf.slice(0), { status: hit.status, headers: { 'Content-Type': hit.ct } });
+      }
+      if (hit) apiRespCache.delete(cacheKey);
+    }
     let resObj;
     try {
-      let promise = cacheKey ? inflightApiGet.get(cacheKey) : null;
+      let promise = cacheKey ? inflightApi.get(cacheKey) : null;
       if (!promise) {
         promise = fetchUpstream(relPath, opts, makeHeaders);
         if (cacheKey) {
-          inflightApiGet.set(cacheKey, promise);
-          promise.finally(() => { if (inflightApiGet.get(cacheKey) === promise) inflightApiGet.delete(cacheKey); });
+          inflightApi.set(cacheKey, promise);
+          promise.finally(() => { if (inflightApi.get(cacheKey) === promise) inflightApi.delete(cacheKey); });
         }
       }
       resObj = await promise;
@@ -179,8 +209,14 @@
     if (target.pathname.endsWith('/config/toggles')) {
       try { setCodecProfile(JSON.parse(new TextDecoder().decode(buf)).codecProfile); } catch (_) { /* ignore */ }
     }
+    const outCt = r.headers.get('content-type') || 'application/json; charset=utf-8';
+    if (cacheKey && r.ok && buf.byteLength < 512 * 1024) {
+      apiRespCache.delete(cacheKey);
+      apiRespCache.set(cacheKey, { at: Date.now(), ttl: apiCacheTtl(url.pathname), status: r.status, ct: outCt, buf });
+      if (apiRespCache.size > API_CACHE_MAX) apiRespCache.delete(apiRespCache.keys().next().value);
+    }
     return new Response(NULL_BODY.has(r.status) ? null : buf.slice(0), {
-      status: r.status, headers: { 'Content-Type': r.headers.get('content-type') || 'application/json; charset=utf-8' },
+      status: r.status, headers: { 'Content-Type': outCt },
     });
   }
 
@@ -686,6 +722,14 @@
     },
     isTvDevice: () => !!(bridge.isTvDevice && bridge.isTvDevice()),
     hasHardwareKeyboard: () => !!(bridge.hasHardwareKeyboard && bridge.hasHardwareKeyboard()),
+    systemGlass: () => {
+      try {
+        const v = bridge.systemGlass && bridge.systemGlass();
+        if (v === 1 || v === true) return true;
+        if (v === 0 || v === false) return false;
+      } catch (_) {}
+      return null;
+    },
     // уведомления на телефоне (push.js, NotifyJob.kt)
     notify: {
       permission: () => bridge.notifyPermission(),
@@ -694,6 +738,10 @@
       openSettings: () => bridge.openNotifySettings(),
     },
   };
+  try {
+    const sg = window.anixartNative.systemGlass();
+    if (typeof sg === 'boolean') window.__ANIX_SYSTEM_GLASS__ = sg;
+  } catch (_) {}
   let notifyWait = null; let voiceWait = null; let savedWait = null;
   window.__anixSaved = (ok) => { const f = savedWait; savedWait = null; if (f) f(!!ok); };
   window.__anixHwKbChanged = (on) => { window.dispatchEvent(new CustomEvent('hw-keyboard-changed', { detail: { hasKb: !!on } })); };

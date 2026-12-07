@@ -2,7 +2,7 @@
 // режим «Жидкое стекло» (пресеты + точные ползунки), масштаб интерфейса, размер карточек и панели,
 // анимации и режим Android TV.
 import { prefs } from './store.js';
-import { ANDROID, MOBILE, APPLE, has, allowedNavLayouts, defaultNavLayout, resolveTvMode, systemPrefersLiquidGlass } from './platform.js';
+import { ANDROID, MOBILE, APPLE, PLATFORM_ID, has, allowedNavLayouts, defaultNavLayout, resolveTvMode, systemPrefersLiquidGlass, getSystemGlassInfo } from './platform.js';
 
 export const NAV_LABELS = {
   side: 'Боковая панель',
@@ -93,43 +93,156 @@ export function setTvMode(mode) {
   applyLayout();
 }
 
-// ---------- Размер панели навигации и карточек ----------
+// ---------- Гибкий размер панели навигации (70%–140%) и карточек аниме (65%–145%) ----------
+export const NAV_SCALE_MIN = 70;
+export const NAV_SCALE_MAX = 140;
+export const NAV_SCALE_STEP = 5;
+export const NAV_SCALE_PRESETS = [
+  [80, 'Компактная'],
+  [100, 'Обычная'],
+  [115, 'Крупная'],
+  [135, 'Макси'],
+];
+
+export function clampNavScale(v) {
+  const n = Math.round(Number(v) / NAV_SCALE_STEP) * NAV_SCALE_STEP;
+  if (!Number.isFinite(n)) return 100;
+  return Math.max(NAV_SCALE_MIN, Math.min(NAV_SCALE_MAX, n));
+}
+
+export function getNavScale() {
+  try {
+    const raw = localStorage.getItem('anixart.pref.NAV_SCALE');
+    if (raw != null) return clampNavScale(JSON.parse(raw));
+  } catch { /* ignore */ }
+  const legacy = prefs.get('NAV_SIZE');
+  if (legacy === 'compact') return 85;
+  if (legacy === 'large') return 118;
+  return clampNavScale(prefs.get('NAV_SCALE') ?? 100);
+}
+
+export function navSizeBucket(pct = getNavScale()) {
+  if (pct <= 90) return 'compact';
+  if (pct >= 112) return 'large';
+  return 'normal';
+}
+
 export function getNavSize() {
-  const v = prefs.get('NAV_SIZE');
-  return v === 'compact' || v === 'large' ? v : 'normal';
+  return navSizeBucket(getNavScale());
+}
+
+export function applyNavScale(pct = getNavScale()) {
+  const s = clampNavScale(pct);
+  const bucket = navSizeBucket(s);
+  const root = document.documentElement;
+  root.style.setProperty('--nav-scale', (s / 100).toFixed(2));
+  root.dataset.navSize = bucket;
+  try {
+    localStorage.setItem('anixart.navscale.resolved', String(s));
+    localStorage.setItem('anixart.navsize.resolved', bucket);
+  } catch { /* ignore */ }
+  requestAnimationFrame(() => {
+    measureBars();
+    syncDockIndicator(false);
+    setTimeout(() => { measureBars(); syncDockIndicator(false); }, 60);
+  });
+  window.dispatchEvent(new CustomEvent('nav-scale-changed', { detail: { scale: s, size: bucket } }));
+  return s;
+}
+
+export function setNavScale(pct) {
+  const s = clampNavScale(pct);
+  prefs.set('NAV_SCALE', s);
+  prefs.set('NAV_SIZE', navSizeBucket(s));
+  return applyNavScale(s);
 }
 
 export function applyNavSize(size = getNavSize()) {
-  const s = size === 'compact' || size === 'large' ? size : 'normal';
-  document.documentElement.dataset.navSize = s;
-  try { localStorage.setItem('anixart.navsize.resolved', s); } catch { /* ignore */ }
-  requestAnimationFrame(() => { measureBars(); syncDockIndicator(false); });
-  return s;
+  if (arguments.length && (size === 'compact' || size === 'normal' || size === 'large')) {
+    const mapped = size === 'compact' ? 85 : size === 'large' ? 115 : 100;
+    return applyNavScale(mapped);
+  }
+  return applyNavScale(getNavScale());
 }
 
 export function setNavSize(size) {
   const s = size === 'compact' || size === 'large' ? size : 'normal';
-  prefs.set('NAV_SIZE', s);
-  return applyNavSize(s);
+  const mapped = s === 'compact' ? 85 : s === 'large' ? 115 : 100;
+  setNavScale(mapped);
+  return s;
+}
+
+export const CARD_SCALE_MIN = 65;
+export const CARD_SCALE_MAX = 145;
+export const CARD_SCALE_STEP = 5;
+export const CARD_SCALE_PRESETS = [
+  [75, 'Компактные'],
+  [100, 'Обычные'],
+  [120, 'Крупные'],
+  [140, 'Макси'],
+];
+
+export function clampCardScale(v) {
+  const n = Math.round(Number(v) / CARD_SCALE_STEP) * CARD_SCALE_STEP;
+  if (!Number.isFinite(n)) return 100;
+  return Math.max(CARD_SCALE_MIN, Math.min(CARD_SCALE_MAX, n));
+}
+
+export function getCardScale() {
+  try {
+    const raw = localStorage.getItem('anixart.pref.CARD_SCALE');
+    if (raw != null) return clampCardScale(JSON.parse(raw));
+  } catch { /* ignore */ }
+  const legacy = prefs.get('CARD_SIZE');
+  if (legacy === 'compact') return 80;
+  if (legacy === 'large') return 125;
+  return clampCardScale(prefs.get('CARD_SCALE') ?? 100);
+}
+
+export function cardSizeBucket(pct = getCardScale()) {
+  if (pct <= 88) return 'compact';
+  if (pct >= 115) return 'large';
+  return 'normal';
 }
 
 export function getCardSize() {
-  const v = prefs.get('CARD_SIZE');
-  return v === 'compact' || v === 'large' ? v : 'normal';
+  return cardSizeBucket(getCardScale());
+}
+
+export function applyCardScale(pct = getCardScale()) {
+  const s = clampCardScale(pct);
+  const bucket = cardSizeBucket(s);
+  const root = document.documentElement;
+  root.style.setProperty('--card-scale', (s / 100).toFixed(2));
+  root.dataset.cardSize = bucket;
+  try {
+    localStorage.setItem('anixart.cardscale.resolved', String(s));
+    localStorage.setItem('anixart.cardsize.resolved', bucket);
+  } catch { /* ignore */ }
+  window.dispatchEvent(new CustomEvent('cardsize-changed', { detail: { scale: s, size: bucket } }));
+  return s;
+}
+
+export function setCardScale(pct) {
+  const s = clampCardScale(pct);
+  prefs.set('CARD_SCALE', s);
+  prefs.set('CARD_SIZE', cardSizeBucket(s));
+  return applyCardScale(s);
 }
 
 export function applyCardSize(size = getCardSize()) {
-  const s = size === 'compact' || size === 'large' ? size : 'normal';
-  document.documentElement.dataset.cardSize = s;
-  try { localStorage.setItem('anixart.cardsize.resolved', s); } catch { /* ignore */ }
-  window.dispatchEvent(new CustomEvent('cardsize-changed', { detail: { size: s } }));
-  return s;
+  if (arguments.length && (size === 'compact' || size === 'normal' || size === 'large')) {
+    const mapped = size === 'compact' ? 80 : size === 'large' ? 125 : 100;
+    return applyCardScale(mapped);
+  }
+  return applyCardScale(getCardScale());
 }
 
 export function setCardSize(size) {
   const s = size === 'compact' || size === 'large' ? size : 'normal';
-  prefs.set('CARD_SIZE', s);
-  return applyCardSize(s);
+  const mapped = s === 'compact' ? 80 : s === 'large' ? 125 : 100;
+  setCardScale(mapped);
+  return s;
 }
 
 // ---------- Редактор кнопок панели навигации (порядок + видимость) ----------
@@ -201,7 +314,8 @@ const normalizeTint = (v) => {
 export function getGlassSettings() {
   const rawPreset = prefs.get('GLASS_PRESET') || 'auto';
   const preset = ['auto', 'off', 'soft', 'liquid', 'custom'].includes(rawPreset) ? rawPreset : 'auto';
-  const resolved = preset === 'auto' ? (systemPrefersLiquidGlass() ? 'liquid' : 'off') : preset;
+  const sysInfo = getSystemGlassInfo();
+  const resolved = preset === 'auto' ? (sysInfo.enabled ? 'liquid' : 'off') : preset;
   const active = resolved !== 'off';
   const base = GLASS_PRESETS[resolved] || GLASS_PRESETS.liquid;
   const tint = normalizeTint(prefs.get('GLASS_TINT'));
@@ -211,6 +325,9 @@ export function getGlassSettings() {
     resolved,
     active,
     apple: APPLE,
+    platform: PLATFORM_ID,
+    systemEnabled: sysInfo.enabled,
+    systemReason: sysInfo.reason,
     blur: clamp(prefs.get('GLASS_BLUR'), 0, 40, base.blur),
     alpha: clamp(prefs.get('GLASS_ALPHA'), 10, 90, base.alpha),
     refract: clamp(prefs.get('GLASS_REFRACT'), 0, 100, base.refract),
@@ -299,6 +416,8 @@ export function getUiScale() {
   return clampUiScale(prefs.get('UI_SCALE') ?? 100);
 }
 
+let lastVw = -1;
+let lastVh = -1;
 export function syncViewportMetrics(ratio = getUiScale() / 100) {
   const root = document.documentElement;
   const scale = ratio > 0 ? ratio : 1;
@@ -310,19 +429,28 @@ export function syncViewportMetrics(ratio = getUiScale() / 100) {
   const scaledH = Math.floor(rawH / scale);
   const effW = Math.max(240, cw > 0 ? Math.min(cw, scaledW) : scaledW);
   const effH = Math.max(300, ch > 0 ? Math.min(ch, scaledH) : scaledH);
-  root.style.setProperty('--vw', `${effW}px`);
-  root.style.setProperty('--vh', `${effH}px`);
-  if (effW <= 680) root.dataset.narrow = '1'; else delete root.dataset.narrow;
-  if (effW <= 460) root.dataset.compactW = '1'; else delete root.dataset.compactW;
-  if (effW <= 355) root.dataset.tinyW = '1'; else delete root.dataset.tinyW;
+  if (effW !== lastVw) {
+    lastVw = effW;
+    root.style.setProperty('--vw', `${effW}px`);
+    if (effW <= 680) root.dataset.narrow = '1'; else delete root.dataset.narrow;
+    if (effW <= 460) root.dataset.compactW = '1'; else delete root.dataset.compactW;
+    if (effW <= 355) root.dataset.tinyW = '1'; else delete root.dataset.tinyW;
+  }
+  if (effH !== lastVh) {
+    lastVh = effH;
+    root.style.setProperty('--vh', `${effH}px`);
+  }
   return { effW, effH };
 }
 
 export function applyUiScale(pct = getUiScale()) {
   const s = clampUiScale(pct);
   const ratio = s / 100;
+  // Частичная обратная компенсация zoom для панели навигации и карточек (~78% независимости от общего масштаба)
+  const scaleComp = Math.pow(ratio, -0.78);
   const root = document.documentElement;
   root.style.setProperty('--ui-scale', String(ratio));
+  root.style.setProperty('--scale-comp', scaleComp.toFixed(4));
   if (s === 100) {
     root.style.zoom = '';
     delete root.dataset.scaled;
@@ -337,7 +465,7 @@ export function applyUiScale(pct = getUiScale()) {
     measureBars();
     syncDockIndicator(false);
   });
-  window.dispatchEvent(new CustomEvent('uiscale-changed', { detail: { scale: s, ratio } }));
+  window.dispatchEvent(new CustomEvent('uiscale-changed', { detail: { scale: s, ratio, scaleComp } }));
   return s;
 }
 
@@ -392,6 +520,8 @@ export function syncDockIndicator(animate = true) {
   ind.dataset.ready = '1';
 }
 
+let lastBnH = -1;
+let lastTnH = -1;
 function measureBars() {
   const root = document.documentElement;
   const nav = root.dataset.nav || 'side';
@@ -404,9 +534,16 @@ function measureBars() {
     const bot = parseFloat(cs.bottom) || 14;
     dockExtra = Math.ceil(bot + 10);
   }
-  root.style.setProperty('--bottomnav-h', `${bnH + dockExtra}px`);
+  const totalBn = bnH + dockExtra;
+  if (totalBn !== lastBnH) {
+    lastBnH = totalBn;
+    root.style.setProperty('--bottomnav-h', `${totalBn}px`);
+  }
   const tnH = tn && tn.offsetHeight ? tn.offsetHeight : 0;
-  root.style.setProperty('--topnav-h', `${tnH}px`);
+  if (tnH !== lastTnH) {
+    lastTnH = tnH;
+    root.style.setProperty('--topnav-h', `${tnH}px`);
+  }
   syncDockIndicator(false);
 }
 
@@ -436,11 +573,24 @@ export function applyLayout() {
 export function initLayout() {
   const bn = document.getElementById('bottomnav');
   const tn = document.getElementById('topnav');
+  let resizeRaf = 0;
+  let barRaf = 0;
   const onResize = () => {
-    syncViewportMetrics();
-    measureBars();
+    if (resizeRaf) return;
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = 0;
+      syncViewportMetrics();
+      measureBars();
+    });
   };
-  const ro = new ResizeObserver(measureBars);
+  const onBarResize = () => {
+    if (barRaf) return;
+    barRaf = requestAnimationFrame(() => {
+      barRaf = 0;
+      measureBars();
+    });
+  };
+  const ro = new ResizeObserver(onBarResize);
   if (bn) {
     ro.observe(bn);
     bn.addEventListener('transitionend', (e) => {
@@ -450,18 +600,21 @@ export function initLayout() {
     });
   }
   if (tn) ro.observe(tn);
-  window.addEventListener('resize', onResize);
-  window.visualViewport?.addEventListener('resize', onResize);
-  // Живая синхронизация с системным «Понижением прозрачности» (Apple iOS/iPadOS/macOS)
+  window.addEventListener('resize', onResize, { passive: true });
+  window.visualViewport?.addEventListener('resize', onResize, { passive: true });
+  // Живая синхронизация с системным режимом прозрачности/размытия на всех платформах (Android/Pixel, iOS, macOS, Windows, Linux)
   const syncAutoGlass = () => {
     if ((prefs.get('GLASS_PRESET') || 'auto') === 'auto') applyGlass();
   };
-  try {
-    const mq = matchMedia('(prefers-reduced-transparency: reduce)');
-    if (mq.addEventListener) mq.addEventListener('change', syncAutoGlass);
-    else if (mq.addListener) mq.addListener(syncAutoGlass);
-  } catch { /* ignore */ }
+  for (const query of ['(prefers-reduced-transparency: reduce)', '(prefers-contrast: more)']) {
+    try {
+      const mq = matchMedia(query);
+      if (mq.addEventListener) mq.addEventListener('change', syncAutoGlass);
+      else if (mq.addListener) mq.addListener(syncAutoGlass);
+    } catch { /* ignore */ }
+  }
   window.__anixSystemGlassChanged = syncAutoGlass;
+  try { window.anixartNative?.onSystemGlass?.((on) => { window.__ANIX_SYSTEM_GLASS__ = !!on; syncAutoGlass(); }); } catch { /* ignore */ }
   applyAnimations();
   applyGlass();
   applyNavSize();

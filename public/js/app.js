@@ -77,6 +77,7 @@ function rebuildAllNavs() {
   } else {
     syncDockIndicator(false);
   }
+  window.dispatchEvent(new CustomEvent('nav-rebuilt'));
 }
 
 function onTabChange(tab) {
@@ -186,22 +187,45 @@ async function main() {
   initPush(); // телефон: уведомления Anixart системными (push.js)
   try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
   refreshNotifBadge();
-  preloadLottie(); // анимации интерфейса — заранее, в простое
-  preloadIcons(); // иконки страницы аниме и шапок — заранее
-  setTimeout(startupUpdateCheck, 2000); // вышла ли новая версия — когда первый экран загрузился (update.js)
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 180));
+  idle(() => {
+    preloadLottie(); // анимации интерфейса — заранее, в простое
+    preloadIcons(); // иконки страницы аниме и шапок — заранее
+  });
+  setTimeout(startupUpdateCheck, 2500); // вышла ли новая версия — когда первый экран загрузился (update.js)
   setInterval(refreshNotifBadge, 120000);
 }
+
+// Защита от необработанных промисов: сетевые сбои и отмены (AbortError) не превращаются в системные ошибки
+window.addEventListener('unhandledrejection', (e) => {
+  const err = e.reason;
+  if (!err) return;
+  if (err.name === 'AbortError' || err.status === 502 || err.status === 503 || err.status === 504) {
+    e.preventDefault();
+  }
+});
 
 function preloadIcons() {
   const names = [
     'logo', 'ic_home', 'ic_home_filled', 'ic_discover', 'ic_discover_filled', 'ic_bookmarks', 'ic_bookmarks_filled',
-    'ic_feed', 'ic_feed_filled', 'ic_profile', 'ic_profile_filled', 'ic_ai', 'ic_ai_filled', 'ic_arrow_back',
-    'ic_more', 'ic_search', 'ic_notifications', 'ic_settings', 'ic_person_add', 'ic_heart_outline', 'ic_heart_filled',
-    'ic_comment', 'ic_play_arrow', 'ic_episodes', 'ic_schedule', 'ic_studio', 'ic_source', 'ic_tune_variant',
-    'ic_voice', 'ic_calendar', 'ic_star_filled', 'ic_info_outline', 'ic_chevron_end', 'ic_group', 'ic_collections',
-    'ic_collection_add', 'ic_share', 'ic_sort', 'ic_filter', 'ic_close',
+    'ic_feed', 'ic_feed_filled', 'ic_profile', 'ic_profile_filled', 'ic_ai', 'ic_ai_filled', 'ic_back',
+    'ic_more', 'ic_search', 'ic_bell', 'ic_settings', 'ic_person_add', 'ic_favorite_border', 'ic_favorite',
+    'ic_comment_outline', 'ic_play', 'ic_episodes', 'ic_schedule', 'ic_studio', 'ic_source', 'ic_tune_variant',
+    'ic_voice', 'ic_calendar', 'ic_star_rate', 'ic_info_outline', 'ic_chevron_end', 'ic_group', 'ic_collection',
+    'ic_collection_add', 'ic_export_variant', 'ic_sort', 'ic_close',
   ];
-  for (const n of names) { const i = new Image(); i.src = `/icons/${n}.svg`; }
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 48));
+  let idx = 0;
+  const pump = () => {
+    const end = Math.min(idx + 8, names.length);
+    for (; idx < end; idx++) {
+      const i = new Image();
+      i.decoding = 'async';
+      i.src = `/icons/${names[idx]}.svg`;
+    }
+    if (idx < names.length) idle(pump, { timeout: 900 });
+  };
+  pump();
 }
 
 window.addEventListener('auth-changed', () => { resetAllTabs(); refreshNotifBadge(); });

@@ -14,6 +14,7 @@ import { A, api, auth } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, navigate, replace, switchTab } from '../router.js';
 import { backToolbar } from './common.js';
+import { renderQrSvg } from '../qr.js';
 
 const SOCIAL = [
   ['yandex', 'Яндекс', 'ic_yandex'],
@@ -44,7 +45,23 @@ const TEXT = {
   codeStillActual: 'Новый код можно будет запросить чуть позже',
   codeResent: 'Новый код отправлен',
   profileNotFound: 'Профиль с таким никнеймом или Email не найден',
+  serverRestricted: 'Сервер Anixart временно ограничил этот способ входа в сторонних клиентах. Войдите по QR-коду через приложение Anixart или по токену.',
 };
+
+function friendlyAuthError(e) {
+  if (!e) return 'Не удалось связаться с сервером Anixart. Проверьте интернет и попробуйте снова.';
+  if (e.status === 429) return 'Слишком много попыток входа — подождите минуту и попробуйте снова.';
+  if (e.status === 502 || e.status === 503 || e.status === 504) return 'Нет связи с сервером Anixart — проверьте интернет и попробуйте ещё раз.';
+  return String(e.message || e);
+}
+
+function deviceLabel() {
+  const cls = document.documentElement.classList;
+  if (cls.contains('android')) return 'NavixOne Android';
+  if (cls.contains('ios')) return 'NavixOne iOS';
+  if (window.anixartNative) return 'NavixOne Desktop';
+  return 'NavixOne Web';
+}
 
 function tooManyRegistrations() {
   dialog({ title: 'Ошибка', content: h('p', { style: { whiteSpace: 'pre-line' } }, t('error_too_many_registrations')), actions: [{ label: 'OK', primary: true }] });
@@ -105,7 +122,7 @@ function checkPassword(pass, pass2) {
 
 function finishLogin(r) {
   auth.save(r.profileToken.token, r.profile);
-  toast(`Добро пожаловать, ${r.profile.login}!`);
+  toast(`Добро пожаловать, ${r.profile.login}!`, { ok: true });
   setTimeout(() => switchTab('profile', { reset: true }), 0);
 }
 
@@ -151,9 +168,9 @@ const whenVisible = () => (document.visibilityState === 'visible' ? Promise.reso
 const netError = (e) => e && e.status === 502 && e.body && e.body.code === -1;
 // Вход по токену соцсети: сразу после возврата из браузера сеть у приложения бывает ещё не поднята — повторяем
 // сетевой сбой до ~10 с (вход по токену ничего не записывает, повтор безопасен)
-async function socialAuthRequest(provider, field, token) {
+async function socialAuthRequest(provider, fieldName, token) {
   for (let i = 0; ; i++) {
-    try { return await api.form(`auth/${provider}`, { [field]: token }, {}, { withToken: false }); }
+    try { return await api.form(`auth/${provider}`, { [fieldName]: token }, {}, { withToken: false }); }
     catch (e) { if (i >= 6 || !netError(e)) throw e; await new Promise((ok) => setTimeout(ok, 1500)); }
   }
 }
@@ -195,8 +212,53 @@ async function socialLogin(provider, label) {
     // 3 — аккаунта ещё нет: регистрация. Почту подставляем: Яндекс отдаёт её в ответе, Google — Firebase
     if (r.code === 3) return navigate('social-register', { provider, label, field: ex.field, token: ex.token, email: provider === 'yandex' ? (r.email || '') : (ex.email || '') });
     if (r.code === 2) return toast(`${label} не подтвердил вход. Попробуйте ещё раз.`);
+    if (r.code === 1) return toast(TEXT.serverRestricted, { ms: 4500 });
     toast(`Не удалось войти через ${label} (код ${r.code ?? '—'})`);
-  } catch (e) { toast(netError(e) ? 'Нет связи с сервером Anixart — проверьте интернет и попробуйте ещё раз' : String(e.message || e)); }
+  } catch (e) { toast(friendlyAuthError(e)); }
+}
+
+// ---------- Вход по токену (для опытных пользователей) ----------
+function openTokenLoginDialog() {
+  const tokField = field('Токен сессии Anixart', 'password', { placeholder: 'Вставьте токен профиля', autocomplete: 'off' });
+  const hint = h('p', { class: 'muted', style: { fontSize: '13px', margin: '0 0 12px', lineHeight: '1.45' } },
+    'Токен подходит, если он уже сохранён у вас из другого клиента или браузера (localStorage → anixart.token). Если токена нет — проще войти по QR-коду через мобильное приложение Anixart.');
+  dialog({
+    title: 'Вход по токену',
+    content: h('div', null, hint, tokField),
+    actions: [
+      { label: 'Отмена' },
+      {
+        label: 'Войти',
+        primary: true,
+        onClick: async () => {
+          tokField.setError('');
+          const raw = tokField.input.value.trim();
+          if (!raw || raw.length < 8) {
+            tokField.setError('Введите корректный токен сессии');
+            return true;
+          }
+          try {
+            let r = await A.signInByToken(raw);
+            let prof = r && r.profile ? r.profile : null;
+            if (!prof) {
+              const info = await api.get('profile/info', { token: raw }, { withToken: false, noCache: true }).catch(() => null);
+              if (info && info.code === 0 && (info.profile || info.id)) prof = info.profile || info;
+            }
+            if (!prof || !prof.id) {
+              tokField.setError('Токен недействителен или срок его действия истёк');
+              return true;
+            }
+            finishLogin({ profileToken: { token: raw }, profile: prof });
+            return false;
+          } catch (e) {
+            tokField.setError(friendlyAuthError(e));
+            return true;
+          }
+        },
+      },
+    ],
+  });
+  setTimeout(() => tokField.input.focus(), 40);
 }
 
 // Регистрация через соцсеть: никнейм + email → auth/<соцсеть> → код на почту → auth/verify с токеном.
@@ -222,6 +284,7 @@ registerScreen('social-register', ({ provider, label, field: tokenField, token, 
         if (r.code === already) toast(TEXT.codeAlreadySent);
         return replace('verify', { login: l, email: e, social: { field: tokenField, token }, hash: r.hash, expires: r.codeTimestampExpires });
       }
+      if (r.code === 1) return toast(TEXT.serverRestricted, { ms: 4500 });
       if (r.code === 2) return toast(`${label} не подтвердил вход. Начните заново.`);
       if (r.code === 4) return login.setError(TEXT.loginInvalid);
       if (r.code === 5) return email.setError(TEXT.emailInvalid);
@@ -230,19 +293,194 @@ registerScreen('social-register', ({ provider, label, field: tokenField, token, 
       if (r.code === (google ? 10 : 9)) return email.setError(TEXT.emailDisallowed);
       if (r.code === (google ? 11 : 10)) return tooManyRegistrations();
       toast(`Не удалось создать профиль (код ${r.code ?? '—'})`);
-    } catch (err) { toast(String(err.message || err)); } finally { btn.disabled = false; }
+    } catch (err) { toast(friendlyAuthError(err)); } finally { btn.disabled = false; }
   };
   return wrap('Почти готово', `Осталось придумать никнейм — вход через ${label}`, login, login.suggestions, email, btn);
 });
 
-// ---------- Вход ----------
+// ---------- Вход (QR-код Anixart + пароль + соцсети + токен) ----------
 
-registerScreen('auth', () => {
+registerScreen('auth', (_p, ctx) => {
+  let mode = 'qr'; // QR работает стабильно на всех серверах Anixart, а пароль доступен в один клик
+  let disposed = false;
+  let qrPollTimer = 0;
+  let qrTickTimer = 0;
+  let qrGen = 0;
+
+  const stopQr = () => {
+    qrGen += 1;
+    clearTimeout(qrPollTimer); qrPollTimer = 0;
+    clearInterval(qrTickTimer); qrTickTimer = 0;
+  };
+  ctx.setDispose(() => { disposed = true; stopQr(); });
+
+  // Переключатель режима: QR-код | Логин и пароль
+  const tabQr = h('button', { class: 'auth-mode-btn active', type: 'button', onclick: () => setMode('qr') }, 'По QR-коду');
+  const tabPass = h('button', { class: 'auth-mode-btn', type: 'button', onclick: () => setMode('pass') }, 'Логин и пароль');
+  const modeBar = h('div', { class: 'auth-mode-bar', role: 'tablist' }, tabQr, tabPass);
+
+  // --- Панель QR-входа ---
+  const qrFrame = h('div', { class: 'auth-qr-frame' });
+  const qrPinEl = h('div', { class: 'auth-qr-pin' });
+  const qrStatusEl = h('div', { class: 'auth-qr-status' }, 'Создаём QR-код…');
+  const qrTimerEl = h('div', { class: 'auth-qr-timer muted' });
+  const qrOpenAppBtn = h('a', { class: 'btn btn-tonal', style: { display: 'none', marginTop: '6px', textDecoration: 'none' } }, 'Открыть в приложении Anixart');
+  const qrRefreshBtn = h('button', { class: 'btn btn-tonal', type: 'button', style: { display: 'none', marginTop: '8px' }, onclick: () => startQr() }, 'Обновить QR-код');
+  const qrHint = h('div', { class: 'auth-qr-steps muted' },
+    h('div', null, '1. Откройте камеру телефона или приложение Anixart'),
+    h('div', null, '2. Отсканируйте QR-код (или нажмите «Открыть в приложении Anixart» на том же телефоне)'),
+    h('div', null, '3. Введите 4-значный код подтверждения и подтвердите вход'));
+  const qrPane = h('div', { class: 'auth-qr-pane' }, qrFrame, qrPinEl, qrStatusEl, qrTimerEl, qrOpenAppBtn, qrRefreshBtn, qrHint);
+
+  const fmtLeft = (sec) => {
+    const s = Math.max(0, Math.ceil(sec));
+    const m = Math.floor(s / 60);
+    return `${m}:${String(s % 60).padStart(2, '0')}`;
+  };
+
+  async function startQr() {
+    stopQr();
+    const my = qrGen;
+    qrRefreshBtn.style.display = 'none';
+    qrOpenAppBtn.style.display = 'none';
+    qrOpenAppBtn.removeAttribute('href');
+    qrPinEl.replaceChildren();
+    qrTimerEl.textContent = '';
+    qrStatusEl.className = 'auth-qr-status';
+    qrStatusEl.textContent = 'Генерируем QR-код…';
+    qrFrame.replaceChildren(h('div', { class: 'spinner' }));
+    try {
+      const r = await A.qrCreate(deviceLabel());
+      if (disposed || my !== qrGen) return;
+      if (!r || r.code !== 0 || !r.key || !r.secret) {
+        qrFrame.replaceChildren(icon('ic_info_outline', 'big muted'));
+        qrStatusEl.textContent = r && r.code === 6
+          ? 'Слишком частые запросы QR-кода — подождите минуту'
+          : 'Сервер Anixart не выдал QR-код — попробуйте ещё раз';
+        qrRefreshBtn.style.display = '';
+        return;
+      }
+      const payload = `anixart://sign-in/qr?key=${encodeURIComponent(r.key)}`;
+      qrFrame.replaceChildren(renderQrSvg(payload, { quiet: 4, px: 224 }));
+      qrOpenAppBtn.setAttribute('href', payload);
+      qrOpenAppBtn.style.display = '';
+      if (r.pin) {
+        qrPinEl.replaceChildren(
+          h('span', { class: 'muted', style: { fontSize: '12px' } }, 'Код подтверждения: '),
+          h('strong', { class: 'auth-qr-pin-code' }, String(r.pin)),
+        );
+      }
+      qrStatusEl.textContent = 'Ожидаем сканирование в приложении Anixart…';
+      const expiresAt = Date.now() + (Number(r.expires_in) || 600) * 1000;
+      const pollMs = Math.max(2000, (Number(r.poll_interval) || 3) * 1000);
+
+      const paintClock = () => {
+        const left = (expiresAt - Date.now()) / 1000;
+        if (left <= 0) {
+          stopQr();
+          qrStatusEl.className = 'auth-qr-status';
+          qrStatusEl.textContent = 'Срок действия QR-кода истёк';
+          qrTimerEl.textContent = '';
+          qrOpenAppBtn.style.display = 'none';
+          qrRefreshBtn.style.display = '';
+          return;
+        }
+        qrTimerEl.textContent = `Действует ещё ${fmtLeft(left)}`;
+      };
+      paintClock();
+      qrTickTimer = setInterval(paintClock, 1000);
+
+      const poll = async () => {
+        if (disposed || my !== qrGen) return;
+        if (document.visibilityState !== 'visible') {
+          qrPollTimer = setTimeout(poll, pollMs);
+          return;
+        }
+        try {
+          const st = await A.qrStatus(r.key, r.secret);
+          if (disposed || my !== qrGen) return;
+          if (st && st.code === 0) {
+            const tokObj = st.profileToken || (st.token ? { token: st.token } : null);
+            if (st.status === 2 && st.profile && tokObj && tokObj.token) {
+              stopQr();
+              qrStatusEl.className = 'auth-qr-status ok';
+              qrStatusEl.textContent = 'Вход подтверждён!';
+              finishLogin({ profile: st.profile, profileToken: tokObj });
+              return;
+            }
+            if (st.status === 1) {
+              qrStatusEl.className = 'auth-qr-status ok';
+              qrStatusEl.textContent = st.device
+                ? `Отсканировано (${st.device}) — введите код ${r.pin || ''} на телефоне`
+                : `QR-код отсканирован — введите код ${r.pin || ''} на телефоне`;
+            }
+            if (st.status === 3 || st.status === 4) {
+              stopQr();
+              qrStatusEl.className = 'auth-qr-status';
+              qrStatusEl.textContent = st.status === 4 ? 'Вход отклонён на телефоне' : 'Срок действия QR-кода истёк';
+              qrTimerEl.textContent = '';
+              qrOpenAppBtn.style.display = 'none';
+              qrRefreshBtn.style.display = '';
+              return;
+            }
+            qrPollTimer = setTimeout(poll, pollMs);
+            return;
+          }
+          if (st && st.code === 2) {
+            stopQr();
+            qrStatusEl.className = 'auth-qr-status';
+            qrStatusEl.textContent = 'Срок действия QR-кода истёк';
+            qrTimerEl.textContent = '';
+            qrOpenAppBtn.style.display = 'none';
+            qrRefreshBtn.style.display = '';
+            return;
+          }
+          if (st && st.code === 3) {
+            stopQr();
+            qrStatusEl.className = 'auth-qr-status';
+            qrStatusEl.textContent = 'Вход отклонён на телефоне';
+            qrTimerEl.textContent = '';
+            qrOpenAppBtn.style.display = 'none';
+            qrRefreshBtn.style.display = '';
+            return;
+          }
+          if (st && (st.code === 4 || st.code === 6)) {
+            stopQr();
+            qrStatusEl.className = 'auth-qr-status';
+            qrStatusEl.textContent = 'Слишком много попыток — обновите QR-код чуть позже';
+            qrOpenAppBtn.style.display = 'none';
+            qrRefreshBtn.style.display = '';
+            return;
+          }
+        } catch {
+          // Кратковременный сбой сети — продолжаем опрос без всплывающей ошибки
+        }
+        qrPollTimer = setTimeout(poll, pollMs);
+      };
+      qrPollTimer = setTimeout(poll, pollMs);
+    } catch (e) {
+      if (disposed || my !== qrGen) return;
+      qrFrame.replaceChildren(icon('ic_info_outline', 'big muted'));
+      qrStatusEl.textContent = friendlyAuthError(e);
+      qrRefreshBtn.style.display = '';
+    }
+  }
+
+  // --- Панель входа по логину и паролю ---
   const login = field('Почта или никнейм', 'text', { autocomplete: 'username' });
   const pass = field('Пароль', 'password', { autocomplete: 'current-password' });
-  const btn = h('button', { class: 'btn btn-primary lg block' }, 'Войти');
+  const btn = h('button', { class: 'btn btn-primary lg block', type: 'button' }, 'Войти');
+  const restrictBox = h('div', { class: 'auth-restrict-box', style: { display: 'none' } },
+    h('div', { class: 'auth-restrict-title' }, 'Вход по паролю ограничен сервером Anixart'),
+    h('div', { class: 'muted', style: { fontSize: '13px', lineHeight: '1.45' } },
+      'Anixart временно отклоняет вход по логину и паролю из сторонних клиентов. Войдите мгновенно через QR-код или по токену — это работает без ограничений.'),
+    h('div', { class: 'row', style: { gap: '8px', marginTop: '10px', flexWrap: 'wrap' } },
+      h('button', { class: 'btn btn-primary', type: 'button', onclick: () => setMode('qr') }, 'Войти по QR-коду'),
+      h('button', { class: 'btn btn-tonal', type: 'button', onclick: openTokenLoginDialog }, 'Войти по токену')));
+
   async function submit() {
     login.setError(''); pass.setError('');
+    restrictBox.style.display = 'none';
     const l = login.input.value.trim(); const p = pass.input.value;
     if (!l) return login.setError('Никнейм или Email не указан');
     if (!p) return pass.setError('Пароль не указан');
@@ -252,30 +490,51 @@ registerScreen('auth', () => {
       if (r.code === 0 && r.profile && r.profileToken) return finishLogin(r);
       if (r.code === 2) login.setError(TEXT.profileNotFound);
       else if (r.code === 3) pass.setError('Неверный пароль');
+      else if (r.code === 1) restrictBox.style.display = '';
       else toast(`Не удалось войти (код ${r.code ?? '—'})`);
-    } catch (e) { toast(String(e.message || e)); } finally { btn.disabled = false; }
+    } catch (e) { toast(friendlyAuthError(e)); } finally { btn.disabled = false; }
   }
   btn.onclick = submit;
   pass.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
+
+  const passPane = h('div', { class: 'auth-pass-pane', style: { display: 'none' } },
+    login, pass, btn, restrictBox,
+    h('div', { class: 'row', style: { justifyContent: 'space-between', marginTop: '14px' } },
+      h('button', { class: 'btn btn-text', type: 'button', onclick: () => navigate('restore') }, 'Забыли пароль?'),
+      h('button', { class: 'btn btn-text', type: 'button', onclick: () => navigate('signup') }, 'Регистрация')));
+
+  function setMode(next) {
+    mode = next;
+    const isQr = mode === 'qr';
+    tabQr.classList.toggle('active', isQr);
+    tabPass.classList.toggle('active', !isQr);
+    qrPane.style.display = isQr ? '' : 'none';
+    passPane.style.display = isQr ? 'none' : '';
+    if (isQr) startQr();
+    else { stopQr(); setTimeout(() => login.input.focus(), 20); }
+  }
+
+  const tokenBtn = h('button', {
+    class: 'btn btn-text', type: 'button',
+    style: { alignSelf: 'center', marginTop: '8px', fontSize: '13px' },
+    onclick: openTokenLoginDialog,
+  }, 'Войти по токену');
+
   const inApp = !!(window.anixartNative && window.anixartNative.socialAuth);
   const socialButtons = SOCIAL.map(([provider, label2, ic]) => h('button', {
     class: 'icon-btn', title: `Войти через ${label2}`, style: { width: '52px', height: '52px', border: '1px solid var(--sep)' },
     onclick: () => socialLogin(provider, label2),
   }, h('img', { src: `/icons/${ic}.svg`, style: { width: '24px', height: '24px' }, alt: label2 })));
   const socialTitle = h('div', { class: 'muted', style: { textAlign: 'center', marginTop: '14px', fontSize: '13px' } }, 'Войти с помощью');
-  const socialRow = h('div', { class: 'row', style: { justifyContent: 'center', gap: '12px', margin: '18px 0 4px' } }, socialButtons);
+  const socialRow = h('div', { class: 'row', style: { justifyContent: 'center', gap: '12px', margin: '14px 0 4px' } }, socialButtons);
   const socialNote = inApp ? null : h('div', { class: 'muted3', style: { fontSize: '12px', textAlign: 'center', marginTop: '6px' } }, 'Яндекс, ВКонтакте и Telegram — в приложении NavixOne');
-  // Без ключей провайдера (config.local.json) его кнопка скрыта; без всех — весь блок.
-  // В браузере работает только Google (через системный браузер), остальным нужно окно Electron.
   fetch('/__features').then((r) => r.json()).then((f) => {
     SOCIAL.forEach(([provider], i) => { if (!f.social[provider] || (!inApp && provider !== 'google')) socialButtons[i].remove(); });
     if (!socialRow.children.length) [socialTitle, socialRow, socialNote].forEach((el) => el && el.remove());
   }).catch(() => {});
-  return wrap('С возвращением', 'Войдите в аккаунт Anixart', login, pass, btn,
-    h('div', { class: 'row', style: { justifyContent: 'space-between', marginTop: '16px' } },
-      h('button', { class: 'btn btn-text', onclick: () => navigate('restore') }, 'Забыли пароль? Восстановить'),
-      h('button', { class: 'btn btn-text', onclick: () => navigate('signup') }, 'Регистрация')),
-    socialTitle, socialRow, socialNote);
+
+  startQr();
+  return wrap('С возвращением', 'Войдите в аккаунт Anixart', modeBar, qrPane, passPane, tokenBtn, socialTitle, socialRow, socialNote);
 });
 
 // ---------- Регистрация ----------
@@ -296,6 +555,7 @@ registerScreen('signup', () => {
         if (r.code === 7) toast(TEXT.codeAlreadySent);
         return navigate('verify', { login: l, email: e, password: p, hash: r.hash, expires: r.codeTimestampExpires });
       }
+      if (r.code === 1) return toast('Регистрация временно доступна только в официальном приложении Anixart — после создания войдите здесь по QR-коду.', { ms: 4800 });
       if (r.code === 2) return login.setError(TEXT.loginInvalid);
       if (r.code === 3) return email.setError(TEXT.emailInvalid);
       if (r.code === 4) return pass.setError(TEXT.passwordInvalid);
@@ -305,7 +565,7 @@ registerScreen('signup', () => {
       if (r.code === 9) return email.setError(TEXT.emailDisallowed);
       if (r.code === 10) return tooManyRegistrations();
       toast(`Не удалось создать профиль (код ${r.code ?? '—'})`);
-    } catch (er) { toast(String(er.message || er)); } finally { btn.disabled = false; }
+    } catch (er) { toast(friendlyAuthError(er)); } finally { btn.disabled = false; }
   };
   return wrap('Создать профиль', 'Аккаунт Anixart — займёт меньше минуты', login, login.suggestions, email, pass, pass2,
     h('label', { class: 'row', style: { margin: '4px 0 16px', alignItems: 'flex-start' } }, terms, h('span', { class: 'muted', style: { fontSize: '13px' } }, 'Я принимаю пользовательское соглашение и политику конфиденциальности Anixart')),
@@ -314,16 +574,20 @@ registerScreen('signup', () => {
 
 // ---------- Ввод кода из письма ----------
 
-function codeScreen(title, text, onVerify, onResend, expires) {
+function codeScreen(title, text, onVerify, onResend, expires, ctx) {
   const code = field('Код из письма', 'text', { inputmode: 'numeric', maxlength: 4, style: { letterSpacing: '10px', fontSize: '22px', textAlign: 'center' } });
   const btn = h('button', { class: 'btn btn-primary lg block' }, 'Подтвердить');
   const resend = h('button', { class: 'btn btn-text', style: { marginTop: '12px' } }, 'Не получили код? Отправить ещё раз');
   let until = expires || 0;
+  let tickTimer = 0;
+  let dead = false;
+  ctx?.setDispose(() => { dead = true; clearTimeout(tickTimer); });
   const tick = () => {
+    if (dead) return;
     const left = Math.ceil(until - Date.now() / 1000);
     resend.disabled = left > 0;
     resend.textContent = left > 0 ? `Отправить ещё раз через ${left} c` : 'Не получили код? Отправить ещё раз';
-    if (left > 0) setTimeout(tick, 1000);
+    if (left > 0) tickTimer = setTimeout(tick, 1000);
   };
   tick();
   const submit = async () => {
@@ -331,26 +595,27 @@ function codeScreen(title, text, onVerify, onResend, expires) {
     const v = code.input.value.trim();
     if (!v) return code.setError(TEXT.codeInvalid);
     btn.disabled = true;
-    try { await onVerify(v, code); } catch (e) { toast(String(e.message || e)); } finally { btn.disabled = false; }
+    try { await onVerify(v, code); } catch (e) { toast(friendlyAuthError(e)); } finally { btn.disabled = false; }
   };
   btn.onclick = submit;
   code.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });
   resend.onclick = async () => {
     resend.disabled = true;
-    try { const exp = await onResend(); if (exp) until = exp; } catch (e) { toast(String(e.message || e)); }
+    try { const exp = await onResend(); if (exp) until = exp; } catch (e) { toast(friendlyAuthError(e)); }
     tick();
   };
   return wrap(title, text, code, btn, resend, h('div', { class: 'muted', style: { fontSize: '12px', textAlign: 'center', marginTop: '10px' } }, 'Код всё ещё не приходит? Проверьте папку «Спам»'));
 }
 
 // Подтверждение почты при регистрации: обычной (password) или через соцсеть (social: { field, token })
-registerScreen('verify', ({ login, email, password, social, hash, expires }) => {
+registerScreen('verify', ({ login, email, password, social, hash, expires }, ctx) => {
   const base = { login, email, password: social ? null : password, ...(social ? { [social.field]: social.token } : {}), hash };
   return codeScreen('Подтвердите почту', `Anixart отправил код на ${email}`,
     async (code, f) => {
       const r = await A.verify({ ...base, code });
       if (r.code === 0 && r.profile && r.profileToken) return finishLogin(r);
       const msg = {
+        1: TEXT.serverRestricted,
         2: TEXT.loginInvalid, 3: TEXT.emailInvalid, 4: TEXT.passwordInvalid, 5: TEXT.loginTaken, 6: TEXT.emailTaken,
         7: TEXT.codeInvalid, 8: TEXT.codeExpired, 9: TEXT.hashInvalid, 10: TEXT.emailDisallowed,
       }[r.code];
@@ -360,9 +625,9 @@ registerScreen('verify', ({ login, email, password, social, hash, expires }) => 
     async () => {
       const r = await A.resend(base);
       if (r.code === 0) { toast(TEXT.codeResent); return r.timestampExpires; }
-      toast(r.code === 6 ? TEXT.codeStillActual : `Не удалось отправить код (код ${r.code ?? '—'})`);
+      toast(r.code === 6 ? TEXT.codeStillActual : r.code === 1 ? TEXT.serverRestricted : `Не удалось отправить код (код ${r.code ?? '—'})`);
       return null;
-    }, expires);
+    }, expires, ctx);
 });
 
 // ---------- Восстановление пароля ----------
@@ -383,24 +648,25 @@ registerScreen('restore', () => {
         if (r.code === 3) toast(TEXT.codeAlreadySent);
         return replace('restore-verify', { data: d, password: p, hash: r.hash, expires: r.codeTimestampExpires });
       }
+      if (r.code === 1) return toast('Восстановление пароля временно доступно только в официальном приложении Anixart.', { ms: 4500 });
       if (r.code === 2) return data.setError(TEXT.profileNotFound);
       if (r.code === 4) return dialog({ title: 'Ошибка', content: h('p', null, TEXT.codeCannotSend), actions: [{ label: 'OK', primary: true }] });
       toast(`Не удалось восстановить пароль (код ${r.code ?? '—'})`);
-    } catch (e) { toast(String(e.message || e)); } finally { btn.disabled = false; }
+    } catch (e) { toast(friendlyAuthError(e)); } finally { btn.disabled = false; }
   };
   return wrap('Забыли пароль?', 'Укажите никнейм или почту профиля Anixart и придумайте новый пароль', data, p1, p2, btn);
 });
 
-registerScreen('restore-verify', ({ data, password, hash, expires }) => codeScreen('Подтвердите почту', `Anixart отправил код на почту профиля ${data}`,
+registerScreen('restore-verify', ({ data, password, hash, expires }, ctx) => codeScreen('Подтвердите почту', `Anixart отправил код на почту профиля ${data}`,
   async (code, f) => {
     const r = await A.restoreVerify({ data, password, hash, code });
     if (r.code === 0 && r.profile && r.profileToken) return finishLogin(r);
-    const msg = { 2: TEXT.profileNotFound, 3: TEXT.passwordInvalid, 4: TEXT.codeInvalid, 5: TEXT.codeExpired, 6: TEXT.hashInvalid }[r.code];
+    const msg = { 1: TEXT.serverRestricted, 2: TEXT.profileNotFound, 3: TEXT.passwordInvalid, 4: TEXT.codeInvalid, 5: TEXT.codeExpired, 6: TEXT.hashInvalid }[r.code];
     f.setError(msg || `Не удалось подтвердить (код ${r.code ?? '—'})`);
   },
   async () => {
     const r = await A.restoreResend({ data, password, hash });
     if (r.code === 0) { toast(TEXT.codeResent); return r.timestampExpires; }
-    toast(r.code === 4 ? TEXT.codeStillActual : `Не удалось отправить код (код ${r.code ?? '—'})`);
+    toast(r.code === 4 ? TEXT.codeStillActual : r.code === 1 ? TEXT.serverRestricted : `Не удалось отправить код (код ${r.code ?? '—'})`);
     return null;
-  }, expires));
+  }, expires, ctx));

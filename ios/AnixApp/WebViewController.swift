@@ -89,6 +89,7 @@ final class WebViewController: UIViewController,
     let bootstrapJS = """
       window.__ANIX_IOS_KEY__ = '\(keyLiteral)';
       window.__ANIX_REDUCE_TRANSPARENCY__ = \(reduceTrans);
+      window.__ANIX_SYSTEM_GLASS__ = !\(reduceTrans);
       window.anixIOS = {
         relayKey: function() { return window.__ANIX_IOS_KEY__; },
         reduceTransparency: function() { return !!window.__ANIX_REDUCE_TRANSPARENCY__; },
@@ -146,7 +147,8 @@ final class WebViewController: UIViewController,
 
   @objc private func onReduceTransparencyChanged() {
     let reduced = UIAccessibility.isReduceTransparencyEnabled ? "true" : "false"
-    evalJS("window.__ANIX_REDUCE_TRANSPARENCY__ = \(reduced); window.__anixSystemGlassChanged && window.__anixSystemGlassChanged(\(reduced));")
+    let glass = UIAccessibility.isReduceTransparencyEnabled ? "false" : "true"
+    evalJS("window.__ANIX_REDUCE_TRANSPARENCY__ = \(reduced); window.__ANIX_SYSTEM_GLASS__ = \(glass); window.__anixSystemGlassChanged && window.__anixSystemGlassChanged(\(glass));")
   }
 
   @objc private func onKeyboardShow() {

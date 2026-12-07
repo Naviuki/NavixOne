@@ -11,6 +11,7 @@ const path = require('path');
 const net = require('net');
 const os = require('os');
 const crypto = require('crypto');
+const zlib = require('zlib');
 const { URL } = require('url');
 const { apiHeaders, setCodecProfile, VERSION_CODE } = require('./sign');
 const { parse } = require('./parsers');
@@ -20,11 +21,11 @@ const config = require('./config');
 const ai = require('./ai');
 const discord = require('./discord');
 
-const PUBLIC_DIR = path.join(__dirname, '..', 'public');
+const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 const DEFAULT_API = 'https://api-s.anixsekai.com/'; // адрес бекенда по умолчанию
 const URLS_JSON = 'https://anixhelper.github.io/pages/urls.json'; // актуальные адреса бекенда
 
-let apiBase = DEFAULT_API;
+let apiBase = process.env.ANIXART_API_BASE || DEFAULT_API;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -34,12 +35,11 @@ const MIME = {
 };
 
 async function resolveApiBase() {
-  // Адрес бекенда: config/urls или GitHub Pages urls.json. Мобильный источник адресов на ПК недоступен,
-  // поэтому берём urls.json (ключ страны "default" — у ПК нет SIM) и проверяем доступность.
+  // Адрес бекенда: проверяется в фоне, не задерживая старт локального сервера.
   if (process.env.ANIXART_API_BASE) return (apiBase = process.env.ANIXART_API_BASE); // для тестов
   const candidates = [];
   try {
-    const r = await fetch(URLS_JSON, { signal: AbortSignal.timeout(8000) });
+    const r = await fetch(URLS_JSON, { signal: AbortSignal.timeout(4500) });
     const j = await r.json();
     const entry = j.default || Object.values(j)[0];
     if (entry && entry.api_url) candidates.push(entry.api_url);
@@ -48,7 +48,7 @@ async function resolveApiBase() {
   for (const c of candidates) {
     try {
       const u = new URL(`config/urls?version_code=${VERSION_CODE}&is_beta=false`, c);
-      const r = await fetch(u, { headers: apiHeaders(), signal: AbortSignal.timeout(8000) });
+      const r = await fetch(u, { headers: apiHeaders(), signal: AbortSignal.timeout(4500) });
       if (r.ok) {
         apiBase = c.endsWith('/') ? c : c + '/';
         try {
@@ -87,25 +87,34 @@ function logError(entry) {
   console.error('[proxy]', JSON.stringify(e));
 }
 
-// Запрос к бекенду с повторами при кратковременных сбоях и переключением зеркала при 429/502/503/504:
-// GET — при сетевой ошибке, таймауте, 429 или 502/503/504; POST (могут быть записи: голос, комментарий) —
-// только если соединение не установилось, т.е. запрос точно не дошёл до сервера (или это повторяемый auth POST).
-const RETRY_DELAYS = [300, 900, 1500];
+// Запрос к бекенду с повторами при кратковременных сбоях, переключением зеркала и коротким кэшем чтения.
+const RETRY_DELAYS = [200, 600, 1200];
 const API_MIRRORS = ['https://api-s.anixsekai.com/', 'https://api-s2.anixsekai.com/', 'https://api.anixsekai.com/'];
 const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
-// Вход через соцсеть (токен → профиль) повторять можно: ничего не записывает, повтор вернёт тот же профиль. Бекенд
-// временами отвечает на него 502 — вход через Google проходил «через раз»
-const REPEATABLE_POST = /\/auth\/(google|vk|telegram|yandex)$/;
-const inflightApiGet = new Map();
+const REPEATABLE_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/(google|vk|telegram|yandex|signIn|qr\/(create|status)))/;
+const CACHEABLE_READ_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/)/;
+const MUTATING_GET = /\/(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|subscribe|unsubscribe)(\/|$)/;
+const LONG_TTL_API = /\/(config\/toggles|schedule|type\/all|episode\/\d+)/;
+
+const inflightApi = new Map();
+const apiRespCache = new Map(); // key → { at, ttl, status, ct, buf, gz }
+const API_CACHE_MAX = 240;
 
 function mirrorList() {
   const list = [apiBase, ...API_MIRRORS].map((b) => (b.endsWith('/') ? b : b + '/'));
   return [...new Set(list)];
 }
 
+function apiCacheTtl(pathname) {
+  if (LONG_TTL_API.test(pathname)) return 60000;
+  if (/\/(discover\/|filter\/|release\/\d+|related\/|collection\/|channel\/)/.test(pathname)) return 25000;
+  return 12000;
+}
+
 async function fetchUpstream(relPath, opts, headerFactory) {
   const bases = mirrorList();
   const firstTarget = new URL(relPath, bases[0]);
+  const isSignIn = /\/auth\/signIn$/.test(firstTarget.pathname);
   const idempotent = opts.method === 'GET' || opts.method === 'HEAD' || REPEATABLE_POST.test(firstTarget.pathname);
   for (let attempt = 0; ; attempt++) {
     const last = attempt >= RETRY_DELAYS.length;
@@ -113,14 +122,21 @@ async function fetchUpstream(relPath, opts, headerFactory) {
     const target = new URL(relPath, base);
     const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
     try {
-      const r = await fetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 15000 : 30000) });
+      const r = await fetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 12000 : 25000) });
       const buf = Buffer.from(await r.arrayBuffer());
       if (idempotent && !last && [429, 502, 503, 504].includes(r.status)) {
         logError({ path: target.pathname, host: target.host, status: r.status, retry: attempt + 1 });
         const ra = Number(r.headers.get('retry-after'));
-        const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1200) : RETRY_DELAYS[attempt];
+        const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1000) : RETRY_DELAYS[attempt];
         await new Promise((ok) => setTimeout(ok, delay));
         continue;
+      }
+      // На auth/signIn при ответе {"code":1} пробуем запасное зеркало один раз
+      if (isSignIn && r.ok && attempt === 0 && bases.length > 1) {
+        try {
+          const j = JSON.parse(buf.toString('utf8'));
+          if (j && j.code === 1) continue;
+        } catch (_) { /* не JSON */ }
       }
       if (r.ok && base !== apiBase && !process.env.ANIXART_API_BASE) apiBase = base;
       return { r, buf, target };
@@ -131,6 +147,17 @@ async function fetchUpstream(relPath, opts, headerFactory) {
     }
     await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[attempt]));
   }
+}
+
+function sendMaybeGzip(req, res, status, buf, headers, cachedEntry = null) {
+  const ae = String(req.headers['accept-encoding'] || '');
+  if (buf.length >= 1024 && ae.includes('gzip')) {
+    const gz = cachedEntry
+      ? (cachedEntry.gz || (cachedEntry.gz = zlib.gzipSync(buf, { level: 5 })))
+      : zlib.gzipSync(buf, { level: 5 });
+    return send(res, status, gz, { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+  }
+  return send(res, status, buf, headers);
 }
 
 async function handleApi(req, res, url) {
@@ -149,25 +176,52 @@ async function handleApi(req, res, url) {
     return headers;
   };
   const opts = { method: req.method, redirect: 'follow' };
+  let bodyBuf = null;
   if (req.method !== 'GET' && req.method !== 'HEAD') {
-    const body = await readBody(req);
+    bodyBuf = await readBody(req);
     // Мобильный клиент всегда шлёт тело POST, даже пустое
-    opts.body = body;
+    opts.body = bodyBuf;
   }
-  const cacheKey = req.method === 'GET' ? `${relPath}|${apiVer || ''}` : null;
-  let promise = cacheKey ? inflightApiGet.get(cacheKey) : null;
+
+  const isCacheableGet = req.method === 'GET' && !MUTATING_GET.test(url.pathname);
+  const isCacheablePost = req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname);
+  const cacheable = isCacheableGet || isCacheablePost;
+  const bodyKey = isCacheablePost && bodyBuf ? bodyBuf.toString('utf8') : '';
+  const cacheKey = cacheable ? `${req.method}|${relPath}|${apiVer || ''}|${bodyKey}` : null;
+
+  if (!cacheable && !url.pathname.includes('/auth/qr/')) {
+    apiRespCache.clear();
+  }
+
+  if (cacheKey) {
+    const hit = apiRespCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < hit.ttl) {
+      return sendMaybeGzip(req, res, hit.status, hit.buf, { 'Content-Type': hit.ct }, hit);
+    }
+    if (hit) apiRespCache.delete(cacheKey);
+  }
+
+  let promise = cacheKey ? inflightApi.get(cacheKey) : null;
   if (!promise) {
     promise = fetchUpstream(relPath, opts, makeHeaders);
     if (cacheKey) {
-      inflightApiGet.set(cacheKey, promise);
-      promise.finally(() => { if (inflightApiGet.get(cacheKey) === promise) inflightApiGet.delete(cacheKey); });
+      inflightApi.set(cacheKey, promise);
+      promise.finally(() => { if (inflightApi.get(cacheKey) === promise) inflightApi.delete(cacheKey); });
     }
   }
   const { r, buf, target } = await promise;
   if (target.pathname.endsWith('/config/toggles')) {
     try { setCodecProfile(JSON.parse(buf.toString('utf8')).codecProfile); } catch (_) { /* ignore */ }
   }
-  send(res, r.status, buf, { 'Content-Type': r.headers.get('content-type') || 'application/json; charset=utf-8' });
+  const outCt = r.headers.get('content-type') || 'application/json; charset=utf-8';
+  let entry = null;
+  if (cacheKey && r.ok && buf.length < 512 * 1024) {
+    entry = { at: Date.now(), ttl: apiCacheTtl(url.pathname), status: r.status, ct: outCt, buf, gz: null };
+    apiRespCache.delete(cacheKey);
+    apiRespCache.set(cacheKey, entry);
+    if (apiRespCache.size > API_CACHE_MAX) apiRespCache.delete(apiRespCache.keys().next().value);
+  }
+  sendMaybeGzip(req, res, r.status, buf, { 'Content-Type': outCt }, entry);
 }
 
 // Открывается ли страница видео (веб-плеер, видео аниме): статус ответа сайта. Sibnet, например, целиком закрыт для
@@ -464,14 +518,65 @@ async function handleSocial(req, res, url) {
   }
 }
 
+const staticCache = new Map();
+const GZIPPABLE_EXT = new Set(['.html', '.js', '.css', '.json', '.svg']);
+const IMMUTABLE_PREFIXES = ['/fonts/', '/icons/', '/vendor/', '/lottie/'];
+
+function cacheControlFor(p) {
+  if (IMMUTABLE_PREFIXES.some((pre) => p.startsWith(pre)) || p === '/icon.png') return 'public, max-age=86400';
+  return 'no-cache';
+}
+
+function sendStaticEntry(req, res, p, entry) {
+  const cc = cacheControlFor(p);
+  if (req.headers['if-none-match'] === entry.etag) {
+    res.writeHead(304, { ETag: entry.etag, 'Cache-Control': cc, Vary: 'Accept-Encoding' });
+    res.end();
+    return;
+  }
+  const acceptGzip = entry.gz && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
+  const body = acceptGzip ? entry.gz : entry.raw;
+  const headers = {
+    'Content-Type': entry.mime,
+    'Content-Length': body.length,
+    ETag: entry.etag,
+    'Cache-Control': cc,
+    Vary: 'Accept-Encoding',
+  };
+  if (acceptGzip) headers['Content-Encoding'] = 'gzip';
+  res.writeHead(200, headers);
+  res.end(body);
+}
+
 function handleStatic(req, res, url) {
-  let p = decodeURIComponent(url.pathname);
+  let p;
+  try { p = decodeURIComponent(url.pathname); } catch { return send(res, 400, 'bad request'); }
   if (p === '/' || !path.extname(p)) p = '/index.html'; // SPA history fallback
-  const file = path.normalize(path.join(PUBLIC_DIR, p));
-  if (!file.startsWith(PUBLIC_DIR)) return send(res, 403, 'forbidden');
-  fs.readFile(file, (err, data) => {
-    if (err) return send(res, 404, 'not found');
-    send(res, 200, data, { 'Content-Type': MIME[path.extname(file).toLowerCase()] || 'application/octet-stream' });
+  const file = path.resolve(PUBLIC_DIR, '.' + p);
+  if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, 'forbidden');
+  fs.stat(file, (statErr, st) => {
+    if (statErr || !st.isFile()) return send(res, 404, 'not found');
+    const cached = staticCache.get(file);
+    if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      return sendStaticEntry(req, res, p, cached);
+    }
+    fs.readFile(file, (err, data) => {
+      if (err) return send(res, 404, 'not found');
+      const ext = path.extname(file).toLowerCase();
+      const mime = MIME[ext] || 'application/octet-stream';
+      const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+      let gz = null;
+      if (GZIPPABLE_EXT.has(ext) && data.length >= 512) {
+        try {
+          const comp = zlib.gzipSync(data, { level: 6 });
+          if (comp.length < data.length) gz = comp;
+        } catch { /* fallback to uncompressed */ }
+      }
+      const entry = { mtimeMs: st.mtimeMs, size: st.size, etag, mime, raw: data, gz };
+      if (staticCache.size > 500) staticCache.delete(staticCache.keys().next().value);
+      staticCache.set(file, entry);
+      sendStaticEntry(req, res, p, entry);
+    });
   });
 }
 
@@ -594,7 +699,8 @@ function createServer() {
 }
 
 async function start(port = Number(process.env.PORT) || 8371, host = '127.0.0.1') {
-  await resolveApiBase();
+  // Выбор быстрого зеркала в фоне: сервер поднимается за миллисекунды, не ожидая сетевого зонда
+  resolveApiBase().catch(() => {});
   const server = createServer();
   await new Promise((ok, fail) => {
     server.once('error', fail);

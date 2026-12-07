@@ -6,16 +6,18 @@ import { touch } from './platform.js';
 export function h(tag, attrs, ...children) {
   const el = document.createElement(tag);
   if (attrs) {
-    for (const [k, v] of Object.entries(attrs)) {
+    for (const k in attrs) {
+      const v = attrs[k];
       if (v == null || v === false) continue;
       if (k === 'class') el.className = v;
       else if (k === 'style' && typeof v === 'object') {
-        for (const [sk, sv] of Object.entries(v)) {
-          if (sk.startsWith('--')) el.style.setProperty(sk, sv); else el.style[sk] = sv;
+        const st = el.style;
+        for (const sk in v) {
+          if (sk.charCodeAt(0) === 45 && sk.charCodeAt(1) === 45) st.setProperty(sk, v[sk]); else st[sk] = v[sk];
         }
       }
       else if (k === 'onclick' && typeof v === 'function') el.addEventListener('click', guardClick(el, v));
-      else if (k.startsWith('on') && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
+      else if (k.charCodeAt(0) === 111 && k.charCodeAt(1) === 110 && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
       else if (k === 'html') el.innerHTML = v;
       else if (k === 'dataset') Object.assign(el.dataset, v);
       else if (v === true) el.setAttribute(k, '');
@@ -41,9 +43,11 @@ export function guardClick(el, fn) {
 }
 
 function append(el, children) {
-  for (const c of children.flat(Infinity)) {
+  for (let i = 0; i < children.length; i++) {
+    const c = children[i];
     if (c == null || c === false) continue;
-    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+    if (Array.isArray(c)) { append(el, c); continue; }
+    el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
   }
 }
 
@@ -75,6 +79,7 @@ export function nudge(el, frames, duration = 320) {
 export function growBars(el, sel = ':scope > *', step = 0) {
   if (animationsOff()) return el;
   const io = new IntersectionObserver((es) => {
+    if (!el.isConnected) { io.disconnect(); return; }
     if (!es.some((e) => e.isIntersecting)) return;
     io.disconnect();
     el.querySelectorAll(sel).forEach((b, i) => {
@@ -354,7 +359,7 @@ const times = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 // (анимация sk-reveal в app.css), а показавшись, держатся не меньше SK_MIN — иначе мелькают на кадр.
 // Если за видимым скелетоном сразу идёт следующий (экран загрузил шапку и грузит список, автопереход
 // между экранами), новый продолжает отсчёт предыдущего: уже показанный не прячется заново.
-const SK_DELAY = 250; const SK_MIN = 400; const SK_CHAIN = 300;
+const SK_DELAY = 160; const SK_MIN = 140; const SK_CHAIN = 260;
 const SK_SEL = '.sk-root, .sk, .spinner-wrap, .load-reveal';
 let skHandoff = { at: -Infinity, revealAt: 0 }; // когда сменили скелетон и когда тот начал (или начнёт) проявляться
 const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -445,8 +450,10 @@ export function centerEmpties(viewport) {
   let raf = 0;
   const fit = () => {
     raf = 0;
+    const empties = viewport.querySelectorAll('.empty:not(.inline)');
+    if (!empties.length) return;
     const lift = Math.max(16, Math.min(40, viewport.clientHeight * 0.04));
-    for (const e of viewport.querySelectorAll('.empty:not(.inline)')) {
+    for (const e of empties) {
       const scr = e.closest('.screen');
       if (!scr || !e.offsetParent) continue;
       const kids = [...e.children].map((k) => k.getBoundingClientRect()).filter((b) => b.height);
@@ -459,7 +466,26 @@ export function centerEmpties(viewport) {
     }
   };
   const later = () => { raf ||= requestAnimationFrame(fit); };
-  new MutationObserver(later).observe(viewport, { childList: true, subtree: true });
+  const hasEmpty = (nodes) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.nodeType !== 1) continue;
+      const cl = n.classList;
+      if (cl.contains('empty')) return true;
+      // Быстрый пропуск обычных карточек/строк — внутри них .empty никогда не бывает
+      if (cl.contains('release-card') || cl.contains('release-row') || cl.contains('ep-row') || cl.contains('comment') || cl.contains('article')) continue;
+      if (n.querySelector('.empty:not(.inline)')) return true;
+    }
+    return false;
+  };
+  new MutationObserver((list) => {
+    for (const m of list) {
+      if ((m.addedNodes.length && hasEmpty(m.addedNodes)) || (m.removedNodes.length && hasEmpty(m.removedNodes))) {
+        later();
+        break;
+      }
+    }
+  }).observe(viewport, { childList: true, subtree: true });
   new ResizeObserver(later).observe(viewport);
   later();
 }
@@ -570,7 +596,7 @@ export function morph(a, b) {
   const keyDiff = a.nodeType === 1 && b.nodeType === 1 && (a.dataset.key || b.dataset.key) && a.dataset.key !== b.dataset.key;
   if (keyDiff || a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b); if (b.nodeType === 1) swapIn(b); return; }
   if (a.nodeType === 3) { if (a.nodeValue !== b.nodeValue) { const was = a.nodeValue; a.nodeValue = b.nodeValue; smoothText(a.parentElement, was, b.nodeValue); } return; }
-  if (a.nodeType !== 1 || a.matches('.lt, .paged, [data-keep]')) return;
+  if (a.nodeType !== 1 || a.matches('.lt, .paged, [data-keep]') || b.matches('[data-keep]')) return;
   const oldW = a.style.width;
   for (const { name, value } of [...b.attributes]) {
     const v = name === 'class' && a.classList.contains('appeared') && !b.classList.contains('appeared') ? `${value} appeared` : value;
@@ -593,8 +619,13 @@ export function morph(a, b) {
 // Подменённый тихим обновлением контент показываем сразу, без анимации появления (.appeared в app.css)
 const APPEAR_SEL = '.release-row, .release-card, .comment, .article, .ep-row, .type-row';
 export function markAppeared(node) {
-  if (node.matches?.(APPEAR_SEL)) node.classList.add('appeared');
-  node.querySelectorAll?.(APPEAR_SEL).forEach((el) => el.classList.add('appeared'));
+  if (!node || node.nodeType !== 1) return node;
+  if (node.matches(APPEAR_SEL)) {
+    node.classList.add('appeared');
+    return node;
+  }
+  const list = node.querySelectorAll(APPEAR_SEL);
+  for (let i = 0; i < list.length; i++) list[i].classList.add('appeared');
   return node;
 }
 
@@ -632,7 +663,10 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
       // список ещё не на экране (соседняя вкладка, построенная заранее, tabs) — строки без своего проявления: иначе
       // все разом начинали его в момент свайпа к вкладке, и кадры подвисали
       const offscreen = !host.isConnected;
-      for (const it of items) { const node = keyed(render(it, count++), it); if (node) list.append(instant || joined || offscreen ? markAppeared(node) : node); }
+      const skipAnim = instant || joined || offscreen;
+      const frag = document.createDocumentFragment();
+      for (const it of items) { const node = keyed(render(it, count++), it); if (node) frag.append(skipAnim ? markAppeared(node) : node); }
+      list.append(frag);
       page += 1;
       // Следующая страница есть, только если пришло >= 25 элементов
       if (isEnd(r, items)) ended = true;
@@ -646,9 +680,9 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
       return;
     }
     loading = false;
-    if (!ended && isVisible(sentinel)) next();
+    if (!ended) requestAnimationFrame(() => { if (!ended && !loading && my === gen && isVisible(sentinel)) next(); });
   }
-  const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) next(); }, { rootMargin: '600px' });
+  const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) next(); }, { rootMargin: '1000px' });
   io.observe(sentinel);
   // первую страницу грузим сразу, не дожидаясь появления списка на странице: экран может дождаться
   // данных до показа (router.js) и появиться уже с контентом. Микрозадача — после кода, создавшего список.
@@ -681,7 +715,7 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
       if (my !== gen) return;
     }
     loading = false;
-    if (!ended && isVisible(sentinel)) next();
+    if (!ended) requestAnimationFrame(() => { if (!ended && !loading && my === gen && isVisible(sentinel)) next(); });
   };
   host.dispose = () => io.disconnect();
   return host;
@@ -689,7 +723,7 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
 
 function isVisible(el) {
   const r = el.getBoundingClientRect();
-  return r.top < window.innerHeight + 600 && r.bottom > -600 && el.isConnected;
+  return r.top < window.innerHeight + 1000 && r.bottom > -1000 && el.isConnected;
 }
 
 // --- Вкладки ---
@@ -709,7 +743,7 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
     if (!t || !t.offsetWidth) return;
     ink.classList.toggle('ready', !!animate && ink.dataset.placed === '1');
     ink.style.width = `${t.offsetWidth}px`;
-    ink.style.transform = `translateX(${t.offsetLeft}px)`;
+    ink.style.transform = `translate3d(${t.offsetLeft}px, 0, 0)`;
     ink.dataset.placed = '1';
   };
   // Выбранная вкладка — по центру полосы: соседние видны с обеих сторон, и понятно, что вкладок больше (у края
@@ -719,7 +753,19 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
     if (!t || !bar.clientWidth || bar.scrollWidth <= bar.clientWidth) return;
     bar.scrollTo({ left: t.offsetLeft - (bar.clientWidth - t.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'instant' });
   };
-  new ResizeObserver(() => { placeInk(false); centerTab(false); }).observe(bar);
+  if (scrollable) {
+    bar.addEventListener('wheel', (e) => {
+      if (Math.abs(e.deltaY) > Math.abs(e.deltaX) && bar.scrollWidth > bar.clientWidth + 1) {
+        bar.scrollLeft += e.deltaY;
+        e.preventDefault();
+      }
+    }, { passive: false });
+  }
+  const ro = new ResizeObserver(() => {
+    if (!bar.isConnected) { ro.disconnect(); return; }
+    placeInk(false); centerTab(false);
+  });
+  ro.observe(bar);
   // Прокрутка экрана — своя у каждой вкладки (как списки во вкладках Anixart): ушли со списка «Аниме» с середины —
   // вернулись туда же, сразу, без анимации прокрутки (и шапка не возвращается: hidebar.js пропускает прыжок, __jump).
   // Пока шапка экрана видна (прокрутили не дальше начала вкладок) — прокрутка общая, как была; новая вкладка —
@@ -760,9 +806,8 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
     if (!first && !swiped) nudge(cache.get(i), [{ opacity: 0, transform: 'translate3d(0, 6px, 0)' }, { opacity: 1, transform: 'none' }], 220);
     centerTab(!first);
     onChange && onChange(i);
-    // палец: соседние вкладки строятся заранее, в свободное время (как ViewPager в Anixart) — свайп к ещё не открытой
-    // вкладке иначе строил её и рисовал пришедший список посреди жеста: подвисание кадров на 100–150 мс
-    if (touch && useCache) (window.requestIdleCallback || setTimeout)(() => { for (const j of [i + 1, i - 1]) if (current === i && j >= 0 && j < defs.length) build(j); });
+    // Соседние вкладки строятся заранее в свободное время (как ViewPager) — переключение и свайп мгновенны
+    if (useCache) (window.requestIdleCallback || setTimeout)(() => { for (const j of [i + 1, i - 1]) if (current === i && j >= 0 && j < defs.length) build(j); }, { timeout: 1200 });
   }
   defs.forEach((d, i) => bar.append(h('button', { class: 'tab', role: 'tab', onclick: () => select(i) }, d.title)));
   bar.append(ink);
@@ -837,14 +882,14 @@ export function swipePages(body, { count, current, page, peek, select, offset = 
   const aside = (el) => Object.assign(el.style, { position: 'absolute', inset: '0 auto auto 0', width: '100%', pointerEvents: 'none' });
   const reset = (el) => { if (el) Object.assign(el.style, { transform: '', position: '', inset: '', width: '', pointerEvents: '' }); };
   const shift = (el, x) => { if (el) el.style.transform = `translateX(${x}px)`; };
-  const inkAt = (i) => { const t = tabEls()[i]; if (t && ink) { ink.style.width = `${t.offsetWidth}px`; ink.style.transform = `translateX(${t.offsetLeft}px)`; } };
+  const inkAt = (i) => { const t = tabEls()[i]; if (t && ink) { ink.style.width = `${t.offsetWidth}px`; ink.style.transform = `translate3d(${t.offsetLeft}px, 0, 0)`; } };
   // полоска между вкладкой i и соседней j: p — доля пути (0…1)
   const inkBetween = (i, j, p) => {
     const a = tabEls()[i]; const b = tabEls()[j];
     if (!a || !b || !ink) return;
     ink.classList.remove('ready');
     ink.style.width = `${a.offsetWidth + (b.offsetWidth - a.offsetWidth) * p}px`;
-    ink.style.transform = `translateX(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * p}px)`;
+    ink.style.transform = `translate3d(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * p}px, 0, 0)`;
   };
   // соседняя вкладка i рядом с текущей (null — убрать: палец повернул в другую сторону или к краю)
   const showPeek = (s, i) => {
@@ -960,13 +1005,19 @@ export function num(n) {
 }
 
 const seenImages = new Set(); // уже показанные адреса: при перерисовке экрана не проявляем их заново
+const SEEN_IMG_MAX = 1200;
+function rememberSeenImage(src) {
+  if (!src || seenImages.has(src)) return;
+  if (seenImages.size >= SEEN_IMG_MAX) seenImages.delete(seenImages.values().next().value);
+  seenImages.add(src);
+}
 export function img(src, cls = '', alt = '') {
   const el = h('img', { class: `${cls} fade`.trim(), alt, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
-  // плавное появление после загрузки (из кэша — сразу)
-  el.addEventListener('load', () => { el.classList.add('loaded'); if (src) seenImages.add(src); }, { once: true });
+  const known = !!(src && seenImages.has(src));
+  if (known) el.classList.add('loaded');
+  else el.addEventListener('load', () => { el.classList.add('loaded'); rememberSeenImage(src); }, { once: true });
   if (src) el.src = src; else el.classList.add('noimg', 'loaded');
-  if (src && seenImages.has(src)) el.classList.add('loaded');
-  if (el.complete && el.naturalWidth) el.classList.add('loaded');
+  if (el.complete && el.naturalWidth) { el.classList.add('loaded'); rememberSeenImage(src); }
   el.addEventListener('error', () => { el.classList.add('noimg'); el.classList.add('loaded'); el.removeAttribute('src'); }, { once: true });
   return el;
 }

@@ -7,53 +7,106 @@ import { prefs } from './store.js';
 const TOKEN_KEY = 'anixart.token';
 const PROFILE_KEY = 'anixart.profile';
 
+let authProfileRaw = undefined;
+let authProfileParsed = null;
+
+function readAuthProfile() {
+  try {
+    const raw = localStorage.getItem(PROFILE_KEY);
+    if (raw === authProfileRaw) return authProfileParsed;
+    authProfileRaw = raw;
+    authProfileParsed = raw ? JSON.parse(raw) : null;
+    return authProfileParsed;
+  } catch { return null; }
+}
+
 export const auth = {
   get token() { try { return localStorage.getItem(TOKEN_KEY) || ''; } catch { return ''; } },
-  get profileId() { try { return Number(JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null')?.id || 0); } catch { return 0; } },
-  get profile() { try { return JSON.parse(localStorage.getItem(PROFILE_KEY) || 'null'); } catch { return null; } },
+  get profileId() { return Number(readAuthProfile()?.id || 0); },
+  get profile() { return readAuthProfile(); },
   get loggedIn() { return !!this.token; },
   save(token, profile) {
+    const compact = profile ? { id: profile.id, login: profile.login, avatar: profile.avatar } : null;
     try {
+      const raw = JSON.stringify(compact);
       localStorage.setItem(TOKEN_KEY, token);
-      localStorage.setItem(PROFILE_KEY, JSON.stringify(profile ? { id: profile.id, login: profile.login, avatar: profile.avatar } : null));
+      localStorage.setItem(PROFILE_KEY, raw);
+      authProfileRaw = raw;
+      authProfileParsed = compact;
     } catch { /* storage недоступен */ }
     window.dispatchEvent(new CustomEvent('auth-changed'));
   },
   clear() {
+    authProfileRaw = null;
+    authProfileParsed = null;
     try { localStorage.removeItem(TOKEN_KEY); localStorage.removeItem(PROFILE_KEY); } catch { /* ignore */ }
     window.dispatchEvent(new CustomEvent('auth-changed'));
   },
 };
 
 // Ссылки @id: повторно встречающийся объект бекенд присылает числом (@id).
-// Восстанавливаем ссылки: число заменяется объектом, только если по этому ключу где-то в ответе
-// уже лежал объект с тем же набором полей (иначе это обычное число).
-export function resolveRefs(root) {
+// Быстрый путь: если в тексте ответа нет "@id", граф не обходится вовсе (экономит миллисекунды CPU на каждом ответе).
+export function resolveRefs(root, rawText = null) {
+  if (!root || typeof root !== 'object') return root;
+  if (typeof rawText === 'string' && rawText.indexOf('"@id"') === -1) return root;
   const byId = new Map();
   const shapes = new Map(); // key -> Set(signature)
-  const sig = (o) => Object.keys(o).filter((k) => k !== '@id').sort().join(',');
+  const sigCache = new WeakMap();
+  const sig = (o) => {
+    let s = sigCache.get(o);
+    if (s !== undefined) return s;
+    const keys = Object.keys(o);
+    if (keys.length > 1) keys.sort();
+    s = '';
+    for (let i = 0; i < keys.length; i++) {
+      if (keys[i] !== '@id') s += (s ? ',' : '') + keys[i];
+    }
+    sigCache.set(o, s);
+    return s;
+  };
   (function collect(v, key) {
-    if (Array.isArray(v)) { v.forEach((x) => collect(x, key)); return; }
+    if (Array.isArray(v)) {
+      for (let i = 0; i < v.length; i++) collect(v[i], key);
+      return;
+    }
     if (v && typeof v === 'object') {
       if (typeof v['@id'] === 'number') byId.set(v['@id'], v);
       if (key != null) {
-        if (!shapes.has(key)) shapes.set(key, new Set());
-        shapes.get(key).add(sig(v));
+        let set = shapes.get(key);
+        if (!set) { set = new Set(); shapes.set(key, set); }
+        set.add(sig(v));
       }
-      for (const k of Object.keys(v)) collect(v[k], k);
+      const keys = Object.keys(v);
+      for (let i = 0; i < keys.length; i++) collect(v[keys[i]], keys[i]);
     }
   })(root, null);
   if (!byId.size) return root;
-  const seen = new Set();
+  const seen = new WeakSet();
   (function fix(v) {
     if (!v || typeof v !== 'object' || seen.has(v)) return;
     seen.add(v);
-    const entries = Array.isArray(v) ? v.map((x, i) => [i, x]) : Object.entries(v);
-    for (const [k, x] of entries) {
-      const key = Array.isArray(v) ? v.__key : k;
-      if (typeof x === 'number' && key && key !== '@id' && shapes.has(key) && byId.has(x)) {
+    if (Array.isArray(v)) {
+      const key = v.__key;
+      const shapeSet = key ? shapes.get(key) : null;
+      for (let i = 0; i < v.length; i++) {
+        const x = v[i];
+        if (typeof x === 'number' && shapeSet && byId.has(x)) {
+          const target = byId.get(x);
+          if (shapeSet.has(sig(target))) v[i] = target;
+        } else if (x && typeof x === 'object') {
+          if (Array.isArray(x)) Object.defineProperty(x, '__key', { value: key, enumerable: false, configurable: true });
+          fix(x);
+        }
+      }
+      return;
+    }
+    const keys = Object.keys(v);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      const x = v[k];
+      if (typeof x === 'number' && k !== '@id' && shapes.has(k) && byId.has(x)) {
         const target = byId.get(x);
-        if (shapes.get(key).has(sig(target))) v[k] = target;
+        if (shapes.get(k).has(sig(target))) v[k] = target;
       } else if (Array.isArray(x)) {
         Object.defineProperty(x, '__key', { value: k, enumerable: false, configurable: true });
         fix(x);
@@ -64,8 +117,10 @@ export function resolveRefs(root) {
 }
 
 function buildQuery(params) {
+  if (!params) return '';
   const q = new URLSearchParams();
-  for (const [k, v] of Object.entries(params || {})) {
+  for (const k in params) {
+    const v = params[k];
     if (v === undefined || v === null) continue;
     q.append(k, String(v));
   }
@@ -115,14 +170,43 @@ export function safeJson(val) {
   } catch { return ''; }
 }
 
-const inflightGet = new Map();
+// Безопасные read-only POST-эндпоинты (поддерживают дедупликацию, повтор и короткий кэш)
+const READ_POST_RE = /^(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|(?:release|collection|article)\/comment\/replies\/)/;
+const RETRY_POST_RE = /^(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/qr\/)/;
+// Мутирующие GET-эндпоинты бекенда Anixart (никогда не кэшируются и сбрасывают короткий кэш)
+const MUTATING_GET_RE = /(?:^|\/)(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|blocklist\/(add|remove)|subscribe|unsubscribe)(?:\/|$)/;
+const LONG_TTL_RE = /^(config\/toggles|schedule|type\/all|episode\/\d+)/;
+
+const inflightReq = new Map();
+const respCache = new Map(); // cacheKey → { at, ttl, data }
+const RESP_CACHE_MAX = 240;
 let rateLimitUntil = 0;
 
-async function request(method, path, { query = {}, body, form, json, apiVersion, withToken = true } = {}) {
+const STATIC_KEEP_RE = /\/api\/(config\/toggles|schedule|type\/all)(?:\?|$)/;
+function invalidateRespCache() {
+  for (const k of respCache.keys()) {
+    if (!STATIC_KEEP_RE.test(k)) respCache.delete(k);
+  }
+}
+
+function isCacheableRead(method, cleanPath) {
+  if (method === 'GET') return !MUTATING_GET_RE.test(cleanPath);
+  if (method === 'POST') return READ_POST_RE.test(cleanPath);
+  return false;
+}
+
+function cacheTtlFor(cleanPath) {
+  if (LONG_TTL_RE.test(cleanPath)) return 120000;
+  if (/^(discover\/|filter\/|release\/\d+|related\/|collection\/|channel\/)/.test(cleanPath)) return 45000;
+  return 18000;
+}
+
+async function request(method, path, { query = {}, body, form, json, apiVersion, withToken = true, noCache = false } = {}) {
+  const cleanPath = path.replace(/^\//, '');
   const params = { ...query };
   if (withToken && auth.token && params.token === undefined) params.token = auth.token;
   const qs = buildQuery(params);
-  const url = `/api/${path.replace(/^\//, '')}${qs ? `?${qs}` : ''}`;
+  const url = `/api/${cleanPath}${qs ? `?${qs}` : ''}`;
   const headers = {};
   let payload;
   if (form) {
@@ -138,31 +222,59 @@ async function request(method, path, { query = {}, body, form, json, apiVersion,
   }
   if (apiVersion) headers['X-Api-Version'] = apiVersion;
 
+  const cacheable = !noCache && isCacheableRead(method, cleanPath);
+  const retryable = method === 'GET' || RETRY_POST_RE.test(cleanPath);
+  const cacheKey = cacheable ? `${method}|${url}|${apiVersion || ''}|${typeof payload === 'string' ? payload : ''}` : null;
+
+  if (!cacheable && !cleanPath.startsWith('auth/qr/')) invalidateRespCache();
+
+  if (cacheKey) {
+    const hit = respCache.get(cacheKey);
+    if (hit && Date.now() - hit.at < hit.ttl) {
+      return hit.data;
+    }
+    if (hit) respCache.delete(cacheKey);
+  }
+
   const exec = async () => {
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const r = await fetch(url, { method, headers, body: payload });
-      const text = await r.text();
-      let data;
-      try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
-      if (r.status === 429) {
-        rateLimitUntil = Date.now() + 30000;
-        if (attempt === 0 && method === 'GET') {
-          await new Promise((ok) => setTimeout(ok, 850));
+    const maxAttempts = retryable ? 3 : 1;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      try {
+        const r = await fetch(url, { method, headers, body: payload });
+        const text = await r.text();
+        let data;
+        try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
+        if (r.status === 429) rateLimitUntil = Date.now() + 30000;
+        if (!r.ok) {
+          if (retryable && attempt + 1 < maxAttempts && [429, 502, 503, 504].includes(r.status)) {
+            await new Promise((ok) => setTimeout(ok, attempt === 0 ? 300 : 750));
+            continue;
+          }
+          throw new ApiError(`HTTP ${r.status}`, r.status, data);
+        }
+        const resolved = resolveRefs(data, text);
+        const out = mirrorEnabled() ? mirrorDeep(resolved) : resolved;
+        if (cacheKey) {
+          respCache.delete(cacheKey);
+          respCache.set(cacheKey, { at: Date.now(), ttl: cacheTtlFor(cleanPath), data: out });
+          if (respCache.size > RESP_CACHE_MAX) respCache.delete(respCache.keys().next().value);
+        }
+        return out;
+      } catch (e) {
+        if (retryable && attempt + 1 < maxAttempts && !(e instanceof ApiError)) {
+          await new Promise((ok) => setTimeout(ok, attempt === 0 ? 250 : 650));
           continue;
         }
+        throw e;
       }
-      if (!r.ok) throw new ApiError(`HTTP ${r.status}`, r.status, data);
-      const out = resolveRefs(data);
-      return mirrorEnabled() ? mirrorDeep(out) : out;
     }
   };
 
-  if (method === 'GET') {
-    const key = `${url}|${apiVersion || ''}`;
-    const existing = inflightGet.get(key);
+  if (cacheKey) {
+    const existing = inflightReq.get(cacheKey);
     if (existing) return existing;
-    const p = exec().finally(() => { if (inflightGet.get(key) === p) inflightGet.delete(key); });
-    inflightGet.set(key, p);
+    const p = exec().finally(() => { if (inflightReq.get(cacheKey) === p) inflightReq.delete(cacheKey); });
+    inflightReq.set(cacheKey, p);
     return p;
   }
   return exec();
@@ -187,6 +299,9 @@ export const A = {
   }),
   // auth
   signIn: (login, password) => api.form('auth/signIn', { login, password }, {}, { withToken: false }),
+  qrCreate: (device = 'NavixOne') => api.form('auth/qr/create', { device }, {}, { withToken: false }),
+  qrStatus: (key, secret) => api.form('auth/qr/status', { key, secret }, {}, { withToken: false }),
+  signInByToken: (token) => api.get('profile/0', { token }, { withToken: false, noCache: true }),
   signUp: (login, email, password) => api.form('auth/signUp', { login, email, password }, {}, { withToken: false }),
   verify: (f) => api.form('auth/verify', f, {}, { withToken: false }),
   resend: (f) => api.form('auth/resend', f, {}, { withToken: false }),
@@ -365,7 +480,7 @@ export function dropPrefetchedRelease(id) { relPrefetch.delete(id); }
 // данные приходят фоном к следующему разу. Раньше скелетон появлялся «через раз»: успеют ли данные за ожидание
 // перехода, зависело от предзагрузки при наведении и скорости сети
 const recent = new Map();
-const RECENT_MS = 5 * 60000;
+const RECENT_MS = 8 * 60000;
 let cacheGen = 0;
 export const releaseGen = () => cacheGen;
 export function recentRelease(id) {
@@ -378,7 +493,7 @@ export function rememberRelease(r, gen = cacheGen) {
   const id = r?.release?.id;
   if (!id || r.code !== 0 || gen !== cacheGen) return;
   recent.delete(id); recent.set(id, { r, at: Date.now() });
-  if (recent.size > 30) recent.delete(recent.keys().next().value);
+  if (recent.size > 60) recent.delete(recent.keys().next().value);
 }
 // статус, избранное и т. п. сменились (common.js releaseChanged) — и в памяти тоже
 export function patchCachedRelease(id, fields) { const e = recent.get(id); if (e) Object.assign(e.r.release, fields); }
@@ -398,22 +513,103 @@ export function prefetchRead(key, load) {
   inflight.set(key, { p, at: Date.now(), gen: cacheGen });
   return p;
 }
+// Постоянный SWR-кэш в localStorage (ускоряет повторные открытия и холодный старт до 0 мс)
+const SWR_PREFIX = 'anixart.swr.v1.';
+const SWR_TTL_MS = 30 * 60000;
+const SWR_MAX_ENTRY = 90000;
+const SWR_MAX_KEYS = 24;
+const swrSlot = (key) => `${SWR_PREFIX}${auth.profileId || 0}.${key}`;
+
+function swrRead(key) {
+  try {
+    const raw = localStorage.getItem(swrSlot(key));
+    if (!raw) return null;
+    const obj = JSON.parse(raw);
+    if (!obj || typeof obj.at !== 'number' || Date.now() - obj.at > SWR_TTL_MS) {
+      localStorage.removeItem(swrSlot(key));
+      return null;
+    }
+    return { d: obj.d, at: obj.at, json: '' };
+  } catch { return null; }
+}
+
+function swrWrite(key, data, jsonStr) {
+  try {
+    if (!jsonStr || jsonStr.length > SWR_MAX_ENTRY || jsonStr.includes('"[Circular]"')) return;
+    const slot = swrSlot(key);
+    const payload = JSON.stringify({ at: Date.now(), d: data });
+    if (payload.length > SWR_MAX_ENTRY) return;
+    // Ограничиваем число записей SWR в localStorage
+    const own = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SWR_PREFIX)) own.push(k);
+    }
+    if (own.length >= SWR_MAX_KEYS && !own.includes(slot)) {
+      localStorage.removeItem(own[0]);
+    }
+    localStorage.setItem(slot, payload);
+  } catch { /* квота или приватный режим */ }
+}
+
+function swrClearAll() {
+  try {
+    const toDrop = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SWR_PREFIX)) toDrop.push(k);
+    }
+    for (const k of toDrop) localStorage.removeItem(k);
+  } catch { /* ignore */ }
+}
+
+const deferIdle = (fn) => {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(fn, { timeout: 600 });
+  else setTimeout(fn, 16);
+};
+
 export function remembered(key, load, onFresh) {
-  const gen = cacheGen; const e = reads.get(key);
+  const gen = cacheGen;
+  let e = reads.get(key);
+  if (!e) {
+    const disk = swrRead(key);
+    if (disk) { reads.set(key, disk); e = disk; }
+  }
   const pre = inflight.get(key); inflight.delete(key);
   const p = (pre && pre.gen === cacheGen && Date.now() - pre.at < INFLIGHT_MS ? pre.p : load()).then((d) => {
-    if (gen === cacheGen) { reads.delete(key); reads.set(key, { d, at: Date.now(), json: safeJson(d) }); if (reads.size > 40) reads.delete(reads.keys().next().value); }
+    if (gen === cacheGen) {
+      const entry = { d, at: Date.now(), json: '' };
+      reads.delete(key); reads.set(key, entry);
+      if (reads.size > 80) reads.delete(reads.keys().next().value);
+      deferIdle(() => {
+        if (gen !== cacheGen) return;
+        const js = safeJson(d);
+        entry.json = js;
+        swrWrite(key, d, js);
+      });
+    }
     return d;
   });
-  if (!e || Date.now() - e.at > RECENT_MS) return p;
-  p.then((d) => { if (gen === cacheGen && onFresh && safeJson(d) !== e.json) onFresh(d); }, () => {});
+  if (!e || Date.now() - e.at > SWR_TTL_MS) return p;
+  p.then((d) => {
+    if (gen !== cacheGen || !onFresh) return;
+    const prevJson = e.json || (e.json = safeJson(e.d));
+    const nextJson = safeJson(d);
+    if (nextJson && nextJson !== prevJson) onFresh(d);
+  }, () => {});
   return Promise.resolve(e.d);
 }
 
 // в памяти — и личные поля (статус, избранное, оценка): другой аккаунт их видеть не должен
-window.addEventListener('auth-changed', () => { cacheGen += 1; recent.clear(); relPrefetch.clear(); reads.clear(); inflight.clear(); });
+window.addEventListener('auth-changed', () => {
+  cacheGen += 1; recent.clear(); relPrefetch.clear(); reads.clear(); inflight.clear();
+  respCache.clear(); inflightReq.clear(); swrClearAll();
+});
 // Обновить экран свайпом вниз (router.js reloadCurrent): следующие загрузки — с сервера, а не из памяти
-export function forgetRecent() { recent.clear(); relPrefetch.clear(); reads.clear(); inflight.clear(); }
+export function forgetRecent() {
+  recent.clear(); relPrefetch.clear(); reads.clear(); inflight.clear();
+  respCache.clear(); swrClearAll();
+}
 
 export default api;
 

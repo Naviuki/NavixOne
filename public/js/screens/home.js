@@ -65,6 +65,7 @@ function customTab() {
   }
   const body = formToRequest(f);
   return releaseList((page) => A.filter(page, body, true), {
+    remember: 'home:custom',
     empty: () => h('div', { class: 'empty' },
       h('div', { class: 'empty-title' }, t('empty')),
       h('div', { class: 'empty-sub', style: { whiteSpace: 'pre-line' } }, t('desc_custom_filter_empty')),
@@ -72,9 +73,9 @@ function customTab() {
   });
 }
 
-function filterTab(patch) {
+function filterTab(patch, key) {
   const body = { ...emptyFilter(), ...patch };
-  return () => releaseList((page) => A.filter(page, body, true));
+  return () => releaseList((page) => A.filter(page, body, true), { remember: key ? `home:${key}` : null });
 }
 
 // Названия вкладок Главной по порядку — и для «Вкладки Главной по умолчанию» в настройках
@@ -88,14 +89,14 @@ registerScreen('tab:home', () => {
   const customName = titles[0];
   const defs = [
     { render: customTab },
-    { render: filterTab({ country: t('country_japan') !== 'country_japan' ? t('country_japan') : 'Япония' }) },
-    { render: filterTab({ country: t('country_china') !== 'country_china' ? t('country_china') : 'Китай' }) },
-    { render: filterTab({}) },
-    { render: filterTab({ status_id: 2 }) },
-    { render: filterTab({ status_id: 3 }) },
-    { render: filterTab({ status_id: 1 }) },
-    { render: filterTab({ category_id: 2 }) },
-    { render: filterTab({ category_id: 3 }) },
+    { render: filterTab({ country: t('country_japan') !== 'country_japan' ? t('country_japan') : 'Япония' }, 'japan') },
+    { render: filterTab({ country: t('country_china') !== 'country_china' ? t('country_china') : 'Китай' }, 'china') },
+    { render: filterTab({}, 'actual') },
+    { render: filterTab({ status_id: 2 }, 'ongoing') },
+    { render: filterTab({ status_id: 3 }, 'upcoming') },
+    { render: filterTab({ status_id: 1 }, 'finished') },
+    { render: filterTab({ category_id: 2 }, 'movies') },
+    { render: filterTab({ category_id: 3 }, 'ova') },
   ].map((d, i) => ({ ...d, title: titles[i] }));
   const tb = tabs(defs, { initial: prefs.get('HOME_DEFAULT_PAGE') ?? 1 });
   window.addEventListener('custom-filter-changed', () => tb.refresh(0));
@@ -117,9 +118,10 @@ registerScreen('tab:home', () => {
   const root = h('div', null, mainToolbar());
   const tg = window.__toggles;
   if (tg && tg.impMessageEnabled && tg.impMessageText) {
+    const safeLink = typeof tg.impMessageLink === 'string' && /^https?:\/\//i.test(tg.impMessageLink) ? tg.impMessageLink : '';
     root.append(h('div', {
-      class: 'rel-note', style: { margin: '6px var(--card-inset)', background: tg.impMessageBackgroundColor || '', color: tg.impMessageTextColor || '', cursor: tg.impMessageLink ? 'pointer' : 'default' },
-      onclick: () => tg.impMessageLink && window.open(tg.impMessageLink, '_blank'),
+      class: 'rel-note', style: { margin: '6px var(--card-inset)', background: tg.impMessageBackgroundColor || '', color: tg.impMessageTextColor || '', cursor: safeLink ? 'pointer' : 'default' },
+      onclick: () => safeLink && window.open(safeLink, '_blank', 'noopener,noreferrer'),
     }, tg.impMessageText));
   }
   root.append(tb);

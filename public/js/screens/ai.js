@@ -29,14 +29,69 @@ export const AI_EFFORTS = [
   ['max', 'Максимальная'],
 ];
 
-// Пресеты для быстрого добавления кастомного провайдера
+// Бесплатные модели OpenRouter (доступны сразу после входа через Google / GitHub)
+const OPENROUTER_FREE_MODELS = [
+  ['openrouter/free', 'Авто (лучшая бесплатная)'],
+  ['google/gemini-2.0-flash-exp:free', 'Gemini 2.0 Flash'],
+  ['meta-llama/llama-3.3-70b-instruct:free', 'Llama 3.3 70B'],
+  ['deepseek/deepseek-r1-0528:free', 'DeepSeek R1'],
+  ['qwen/qwen3-235b-a22b:free', 'Qwen3 235B'],
+];
+
+// Бесплатные облачные провайдеры для быстрого подключения в 2 шага (вход через Google/GitHub)
+const FREE_CLOUD_PROVIDERS = [
+  {
+    id: 'groq',
+    name: 'Groq',
+    badge: 'Бесплатно · мгновенно',
+    desc: 'Llama 3.3 70B с огромной скоростью ответа. Вход через Google или GitHub.',
+    baseUrl: 'https://api.groq.com/openai/v1',
+    model: 'llama-3.3-70b-versatile',
+    authUrl: 'https://console.groq.com/keys',
+    keyHint: 'gsk_…',
+  },
+  {
+    id: 'cerebras',
+    name: 'Cerebras',
+    badge: 'Бесплатно · ультрабыстро',
+    desc: 'Моментальные ответы Llama 3.3 70B. Вход через Google или GitHub.',
+    baseUrl: 'https://api.cerebras.ai/v1',
+    model: 'llama-3.3-70b',
+    authUrl: 'https://cloud.cerebras.ai/',
+    keyHint: 'csk-…',
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral AI',
+    badge: 'Бесплатный тариф',
+    desc: 'Mistral Small — бесплатный план Experiment. Вход через Google.',
+    baseUrl: 'https://api.mistral.ai/v1',
+    model: 'mistral-small-latest',
+    authUrl: 'https://console.mistral.ai/api-keys/',
+    keyHint: 'ключ Mistral…',
+  },
+  {
+    id: 'github-models',
+    name: 'GitHub Models',
+    badge: 'Бесплатно с GitHub',
+    desc: 'GPT-4o Mini и другие модели бесплатно по токену вашего GitHub-аккаунта.',
+    baseUrl: 'https://models.inference.ai.azure.com',
+    model: 'gpt-4o-mini',
+    authUrl: 'https://github.com/settings/tokens',
+    keyHint: 'ghp_… / github_pat_…',
+  },
+];
+
+// Пресеты для ручного добавления OpenAI-совместимого API
 export const AI_PROVIDER_PRESETS = [
-  { id: 'openrouter', name: 'OpenRouter', type: 'openai', baseUrl: 'https://openrouter.ai/api/v1', model: 'google/gemini-2.5-flash', keyHint: 'sk-or-v1-…' },
+  { id: 'openrouter', name: 'OpenRouter (Free)', type: 'openai', baseUrl: 'https://openrouter.ai/api/v1', model: 'openrouter/free', keyHint: 'sk-or-v1-…' },
   { id: 'groq', name: 'Groq', type: 'openai', baseUrl: 'https://api.groq.com/openai/v1', model: 'llama-3.3-70b-versatile', keyHint: 'gsk_…' },
+  { id: 'cerebras', name: 'Cerebras', type: 'openai', baseUrl: 'https://api.cerebras.ai/v1', model: 'llama-3.3-70b', keyHint: 'csk-…' },
+  { id: 'mistral', name: 'Mistral AI', type: 'openai', baseUrl: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', keyHint: 'ключ…' },
+  { id: 'github-models', name: 'GitHub Models', type: 'openai', baseUrl: 'https://models.inference.ai.azure.com', model: 'gpt-4o-mini', keyHint: 'ghp_…' },
   { id: 'deepseek', name: 'DeepSeek', type: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', keyHint: 'sk-…' },
   { id: 'ollama', name: 'Ollama (локально)', type: 'openai', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen2.5:7b', keyHint: 'не нужен' },
   { id: 'lmstudio', name: 'LM Studio (локально)', type: 'openai', baseUrl: 'http://127.0.0.1:1234/v1', model: 'local-model', keyHint: 'не нужен' },
-  { id: 'gemini-custom', name: 'Свой Gemini API', type: 'gemini-custom', baseUrl: '', model: 'gemini-4-hydrogen', keyHint: 'AIza…' },
   { id: 'custom-openai', name: 'Свой OpenAI API', type: 'openai', baseUrl: 'https://api.openai.com/v1', model: 'gpt-4o-mini', keyHint: 'sk-…' },
 ];
 
@@ -156,30 +211,103 @@ const configLabel = () => {
   return [p.name, p.model].filter(Boolean).join(' · ');
 };
 
-// ---------- диалог управления кастомными провайдерами ----------
+// ---------- быстрые хелперы подключения и OpenRouter OAuth PKCE ----------
+const oauthListeners = new Map(); // state → fn(event)
+
+function upsertCustomProvider(prov, activate = true) {
+  const list = getCustomProviders();
+  const idx = list.findIndex((x) => x.id === prov.id);
+  if (idx >= 0) list[idx] = { ...list[idx], ...prov };
+  else list.push(prov);
+  saveCustomProviders(list);
+  if (activate) setActiveProvider(prov.id);
+  return prov;
+}
+
+function openExternalLink(url) {
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  a.style.display = 'none';
+  document.body.append(a);
+  a.click();
+  a.remove();
+}
+
+function waitOpenRouterAuth(oauthState, onResult) {
+  let done = false;
+  const finish = (res) => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    oauthListeners.delete(oauthState);
+    window.removeEventListener('message', onMsg);
+    onResult(res);
+  };
+  const onMsg = (ev) => {
+    if (ev.origin !== window.location.origin) return;
+    const d = ev.data;
+    if (!d || d.type !== 'anix-openrouter-auth' || d.state !== oauthState) return;
+    finish(d);
+  };
+  oauthListeners.set(oauthState, finish);
+  window.addEventListener('message', onMsg);
+  const timer = setTimeout(() => finish({ ok: false, error: 'Время ожидания входа истекло. Попробуйте ещё раз.' }), 5 * 60 * 1000);
+  return () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    oauthListeners.delete(oauthState);
+    window.removeEventListener('message', onMsg);
+  };
+}
+
+function saveOpenRouterFromKey(key) {
+  const existing = getCustomProviders().find((p) => p.id === 'openrouter-oauth' || /openrouter\.ai/i.test(p.baseUrl || ''));
+  return upsertCustomProvider({
+    id: existing ? existing.id : 'openrouter-oauth',
+    name: 'OpenRouter (аккаунт)',
+    type: 'openai',
+    baseUrl: 'https://openrouter.ai/api/v1',
+    apiKey: key,
+    model: (existing && existing.model) || 'openrouter/free',
+  }, true);
+}
+
+async function pickModelForProvider(p, onPicked) {
+  try {
+    const r = await post('/ai/models', { provider: providerPayload(p) });
+    const list = r.models || [];
+    const freeSet = new Set(r.freeModels || []);
+    if (!list.length) { toast('Список моделей пуст'); return; }
+    sheet(`Модель · ${p.name}`, list.slice(0, 60).map((m) => ({
+      label: m,
+      sub: freeSet.has(m) ? 'Бесплатно' : undefined,
+      checked: m === p.model,
+      onClick: () => {
+        upsertCustomProvider({ ...p, model: m }, getActiveProvider().id === p.id);
+        toast(`Выбрана модель ${m}`, { ok: true });
+        onPicked?.(m);
+      },
+    })));
+  } catch (e) {
+    toast(`Не удалось загрузить модели: ${e.message}`);
+  }
+}
+
+// ---------- диалог ручного добавления / редактирования OpenAI-совместимого провайдера ----------
 function providerEditorDialog(existing, onSaved) {
   const isEdit = !!existing;
   const draft = existing
     ? { ...existing }
-    : { id: `cp-${Date.now().toString(36)}`, name: '', type: 'openai', baseUrl: 'https://openrouter.ai/api/v1', apiKey: '', model: '' };
+    : { id: `cp-${Date.now().toString(36)}`, name: '', type: 'openai', baseUrl: 'https://openrouter.ai/api/v1', apiKey: '', model: 'openrouter/free' };
 
-  const nameIn = h('input', { class: 'input', type: 'text', placeholder: 'Например: OpenRouter или мой Ollama', value: draft.name });
-  const typeSel = h('select', { class: 'input' },
-    h('option', { value: 'openai', selected: draft.type !== 'gemini-custom' }, 'OpenAI-совместимый API (OpenRouter, Groq, DeepSeek, Ollama, LM Studio…)'),
-    h('option', { value: 'gemini-custom', selected: draft.type === 'gemini-custom' }, 'Google Gemini API (со своим ключом / прокси)'));
-  const urlIn = h('input', { class: 'input', type: 'url', placeholder: 'https://api.openai.com/v1', value: draft.baseUrl || '' });
+  const nameIn = h('input', { class: 'input', type: 'text', placeholder: 'Например: OpenRouter, Groq или мой Ollama', value: draft.name });
+  const urlIn = h('input', { class: 'input', type: 'url', placeholder: 'https://openrouter.ai/api/v1', value: draft.baseUrl || '' });
   const keyIn = h('input', { class: 'input', type: 'password', placeholder: 'API-ключ (для локального Ollama можно оставить пустым)', value: draft.apiKey || '', autocomplete: 'off' });
-  const modelIn = h('input', { class: 'input', type: 'text', placeholder: 'Название модели (например: gpt-4o-mini, deepseek-chat)', value: draft.model || '' });
+  const modelIn = h('input', { class: 'input', type: 'text', placeholder: 'Название модели (например: openrouter/free, llama-3.3-70b-versatile)', value: draft.model || '' });
   const statusEl = h('div', { class: 'muted', style: { fontSize: '12px', minHeight: '16px' } });
-  const urlWrap = h('div', { class: 'ai-prov-field' }, h('label', null, 'Адрес API (Base URL)'), urlIn);
-
-  const syncTypeUi = () => {
-    const isGem = typeSel.value === 'gemini-custom';
-    urlIn.placeholder = isGem ? 'Оставьте пустым для стандартного Gemini API или укажите прокси URL' : 'https://openrouter.ai/api/v1';
-    modelIn.placeholder = isGem ? 'gemini-4-hydrogen или gemini-3.1-flash-lite' : 'Название модели (например: deepseek-chat)';
-  };
-  typeSel.onchange = syncTypeUi;
-  syncTypeUi();
 
   const presetsRow = !isEdit ? h('div', { class: 'ai-prov-presets' },
     ...AI_PROVIDER_PRESETS.map((pr) => h('button', {
@@ -187,18 +315,16 @@ function providerEditorDialog(existing, onSaved) {
       class: 'chip',
       onclick: () => {
         nameIn.value = pr.name;
-        typeSel.value = pr.type;
         urlIn.value = pr.baseUrl;
         modelIn.value = pr.model;
         keyIn.placeholder = pr.keyHint ? `API-ключ (${pr.keyHint})` : 'API-ключ';
-        syncTypeUi();
       },
     }, pr.name))) : null;
 
   const currentPayload = () => ({
     id: draft.id,
     name: nameIn.value.trim(),
-    type: typeSel.value === 'gemini-custom' ? 'gemini-custom' : 'openai',
+    type: 'openai',
     baseUrl: urlIn.value.trim(),
     apiKey: keyIn.value.trim(),
     model: modelIn.value.trim(),
@@ -213,10 +339,12 @@ function providerEditorDialog(existing, onSaved) {
       try {
         const r = await post('/ai/models', { provider: p });
         const list = r.models || [];
+        const freeSet = new Set(r.freeModels || []);
         if (!list.length) { statusEl.textContent = 'Список моделей пуст — введите модель вручную.'; return; }
-        statusEl.textContent = `Найдено моделей: ${list.length}`;
+        statusEl.textContent = `Найдено моделей: ${list.length}${freeSet.size ? ` (бесплатных: ${freeSet.size})` : ''}`;
         sheet('Выберите модель', list.slice(0, 60).map((m) => ({
           label: m,
+          sub: freeSet.has(m) ? 'Бесплатно' : undefined,
           checked: m === modelIn.value.trim(),
           onClick: () => { modelIn.value = m; },
         })));
@@ -231,7 +359,7 @@ function providerEditorDialog(existing, onSaved) {
     class: 'btn btn-tonal sm',
     onclick: async () => {
       const p = currentPayload();
-      if (p.type === 'openai' && !p.baseUrl) { statusEl.textContent = 'Укажите Base URL'; return; }
+      if (!p.baseUrl) { statusEl.textContent = 'Укажите Base URL'; return; }
       if (!p.model) { statusEl.textContent = 'Укажите модель'; return; }
       statusEl.textContent = 'Проверяем подключение…';
       try {
@@ -246,8 +374,7 @@ function providerEditorDialog(existing, onSaved) {
   const form = h('div', { class: 'ai-prov-form' },
     presetsRow ? h('div', { class: 'ai-prov-field' }, h('label', null, 'Быстрые пресеты'), presetsRow) : null,
     h('div', { class: 'ai-prov-field' }, h('label', null, 'Название'), nameIn),
-    h('div', { class: 'ai-prov-field' }, h('label', null, 'Формат API'), typeSel),
-    urlWrap,
+    h('div', { class: 'ai-prov-field' }, h('label', null, 'Адрес OpenAI-совместимого API (Base URL)'), urlIn),
     h('div', { class: 'ai-prov-field' }, h('label', null, 'API-ключ'), keyIn),
     h('div', { class: 'ai-prov-field' },
       h('div', { class: 'row', style: { alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px' } },
@@ -257,7 +384,7 @@ function providerEditorDialog(existing, onSaved) {
     h('div', { class: 'row', style: { alignItems: 'center', gap: '10px', marginTop: '4px' } }, testBtn, statusEl));
 
   dialog({
-    title: isEdit ? 'Редактировать провайдера' : 'Добавить AI-провайдера',
+    title: isEdit ? 'Редактировать провайдера' : 'Добавить свой OpenAI API',
     content: form,
     cls: 'wide',
     actions: [
@@ -268,14 +395,10 @@ function providerEditorDialog(existing, onSaved) {
         onClick: () => {
           const p = currentPayload();
           if (!p.name) { toast('Укажите название провайдера'); return true; }
-          if (p.type === 'openai' && !p.baseUrl) { toast('Укажите адрес API (Base URL)'); return true; }
-          if (p.baseUrl && !/^https?:\/\//i.test(p.baseUrl)) { toast('URL должен начинаться с http:// или https://'); return true; }
+          if (!p.baseUrl) { toast('Укажите адрес API (Base URL)'); return true; }
+          if (!/^https?:\/\//i.test(p.baseUrl)) { toast('URL должен начинаться с http:// или https://'); return true; }
           if (!p.model) { toast('Укажите название модели'); return true; }
-          const list = getCustomProviders();
-          const idx = list.findIndex((x) => x.id === p.id);
-          if (idx >= 0) list[idx] = p; else list.push(p);
-          saveCustomProviders(list);
-          setActiveProvider(p.id);
+          upsertCustomProvider(p, true);
           toast(`Провайдер «${p.name}» сохранён`, { ok: true });
           onSaved?.(p);
           return false;
@@ -285,15 +408,286 @@ function providerEditorDialog(existing, onSaved) {
   });
 }
 
+// ---------- Хаб быстрого подключения AI (аккаунт, бесплатные облачные, локальные) ----------
 export function providersDialog(onChanged) {
-  const box = h('div', { class: 'ai-prov-list' });
+  connect();
+  const box = h('div', { class: 'ai-hub' });
+  let stopOauth = null;
+  let openCloudId = null;
+  let localFound = null;
+  let localScanning = false;
+
+  const refreshStatus = async () => {
+    const st = await post('/ai/status').catch(() => null);
+    if (st && !st.error) {
+      state.serverStatus = st;
+      paint();
+    }
+  };
+  if (!state.serverStatus) refreshStatus();
+
+  const startOpenRouterFlow = async (statusEl, linkWrap) => {
+    stopOauth?.();
+    statusEl.textContent = 'Открываем вход через Google / GitHub…';
+    linkWrap.replaceChildren();
+    try {
+      const r = await post('/ai/oauth/openrouter/start', { origin: window.location.origin });
+      if (!r.url || !r.state) throw new Error('Сервер не вернул ссылку входа');
+      openExternalLink(r.url);
+      statusEl.textContent = 'Завершите вход в открывшейся вкладке — приложение подключится само.';
+      linkWrap.replaceChildren(
+        h('a', { class: 'btn btn-tonal sm', href: r.url, target: '_blank', rel: 'noopener noreferrer' },
+          icon('ic_open_in_new', 'xs'), 'Открыть страницу входа вручную'));
+      stopOauth = waitOpenRouterAuth(r.state, (ev) => {
+        linkWrap.replaceChildren();
+        if (ev && ev.ok && ev.key) {
+          const saved = saveOpenRouterFromKey(ev.key);
+          toast('OpenRouter подключён через аккаунт!', { ok: true });
+          paint();
+          onChanged?.(saved);
+        } else {
+          statusEl.textContent = (ev && ev.error) || 'Вход отменён или не завершён.';
+        }
+      });
+    } catch (e) {
+      statusEl.textContent = `Не удалось начать вход: ${e.message}`;
+    }
+  };
+
   const paint = () => {
-    const activeId = getActiveProvider().id;
-    const all = getProviders();
-    box.replaceChildren(
-      h('p', { class: 'muted', style: { margin: '0 0 10px', fontSize: '13px' } },
-        'Выберите активного провайдера для AI-помощника или добавьте любой OpenAI-совместимый / Gemini API (OpenRouter, Groq, DeepSeek, Ollama, LM Studio и др.).'),
-      ...all.map((p) => {
+    const st = state.serverStatus;
+    const active = getActiveProvider(st);
+    const activeId = active?.id || 'gemini';
+    const customList = getCustomProviders();
+    const openRouterProv = customList.find((p) => p.id === 'openrouter-oauth' || /openrouter\.ai/i.test(p.baseUrl || ''));
+    const geminiOk = st ? !!st.geminiAvailable : !MOBILE;
+    const curGemModel = prefs.get('AI_GEMINI_MODEL') || 'gemini-4-hydrogen';
+
+    // 1. Встроенный Google Gemini (бесплатно, без ключей)
+    const geminiCard = h('div', {
+      class: `ai-hub-card ${activeId === 'gemini' ? 'active' : ''}`,
+      onclick: () => {
+        if (!geminiOk) { toast('Встроенный Gemini недоступен на этом сервере — подключите OpenRouter или бесплатный провайдер ниже'); return; }
+        setActiveProvider('gemini');
+        paint();
+        onChanged?.(getActiveProvider());
+      },
+    },
+    h('div', { class: 'ai-hub-head' },
+      icon(activeId === 'gemini' ? 'ic_check' : 'ic_ai', 'sm'),
+      h('div', { class: 'grow' },
+        h('div', { class: 'ai-hub-title' }, 'Google Gemini',
+          h('span', { class: `ai-hub-badge ${geminiOk ? 'ok' : ''}` }, geminiOk ? 'Встроен · бесплатно' : 'Нужен другой провайдер')),
+        h('div', { class: 'muted ai-hub-desc' }, geminiOk
+          ? 'Работает мгновенно без ввода ключей и регистрации.'
+          : 'На этом устройстве не настроен встроенный серверный доступ — выберите вход в 1 клик ниже.')),
+      activeId === 'gemini' ? h('span', { class: 'ai-hub-active-lbl' }, 'Активен') : null),
+    geminiOk ? h('div', { class: 'ai-hub-chips', onclick: (e) => e.stopPropagation() },
+      ...AI_GEMINI_MODELS.map(([id, label]) => h('button', {
+        type: 'button',
+        class: `chip ${curGemModel === id ? 'on' : ''}`,
+        onclick: () => {
+          prefs.set('AI_GEMINI_MODEL', id);
+          setActiveProvider('gemini');
+          paint();
+          onChanged?.(getActiveProvider());
+        },
+      }, label))) : null);
+
+    // 2. Вход через аккаунт в 1 клик (OpenRouter Google / GitHub + Claude на ПК)
+    const orStatus = h('div', { class: 'muted ai-hub-status' });
+    const orLinkWrap = h('div', { class: 'ai-hub-linkwrap' });
+    const orActive = openRouterProv && activeId === openRouterProv.id;
+    const openRouterCard = h('div', {
+      class: `ai-hub-card ${orActive ? 'active' : ''}`,
+      onclick: () => {
+        if (openRouterProv) {
+          setActiveProvider(openRouterProv.id);
+          paint();
+          onChanged?.(openRouterProv);
+        }
+      },
+    },
+    h('div', { class: 'ai-hub-head' },
+      icon(orActive ? 'ic_check' : 'ic_profile', 'sm'),
+      h('div', { class: 'grow' },
+        h('div', { class: 'ai-hub-title' }, 'OpenRouter',
+          h('span', { class: `ai-hub-badge ${openRouterProv ? 'ok' : ''}` }, openRouterProv ? 'Подключён' : 'Вход через Google / GitHub')),
+        h('div', { class: 'muted ai-hub-desc' }, openRouterProv
+          ? `Бесплатные Gemini, Llama 3.3, DeepSeek R1, Qwen3 · текущая: ${openRouterProv.model}`
+          : 'Один клик через Google или GitHub — без копирования ключей. Сразу доступны бесплатные модели Gemini, Llama, DeepSeek и Qwen.')),
+      h('button', {
+        type: 'button',
+        class: `btn ${openRouterProv ? 'btn-tonal' : 'btn-primary'} sm`,
+        onclick: (e) => { e.stopPropagation(); startOpenRouterFlow(orStatus, orLinkWrap); },
+      }, openRouterProv ? 'Переподключить' : 'Войти')),
+    openRouterProv ? h('div', { class: 'ai-hub-chips', onclick: (e) => e.stopPropagation() },
+      ...OPENROUTER_FREE_MODELS.map(([id, label]) => h('button', {
+        type: 'button',
+        class: `chip ${openRouterProv.model === id ? 'on' : ''}`,
+        onclick: () => {
+          upsertCustomProvider({ ...openRouterProv, model: id }, true);
+          paint();
+          onChanged?.(getActiveProvider());
+        },
+      }, label)),
+      h('button', {
+        type: 'button',
+        class: 'chip',
+        onclick: () => pickModelForProvider(openRouterProv, () => { paint(); onChanged?.(); }),
+      }, 'Все модели…')) : null,
+    orStatus,
+    orLinkWrap);
+
+    const claudeCard = (!MOBILE && (!st || st.claudeAvailable !== false)) ? h('div', {
+      class: `ai-hub-card ${activeId === 'claude' ? 'active' : ''}`,
+      onclick: () => { setActiveProvider('claude'); paint(); onChanged?.(getActiveProvider()); },
+    },
+    h('div', { class: 'ai-hub-head' },
+      icon(activeId === 'claude' ? 'ic_check' : 'ic_ai', 'sm'),
+      h('div', { class: 'grow' },
+        h('div', { class: 'ai-hub-title' }, 'Claude (Anthropic)',
+          h('span', { class: `ai-hub-badge ${st?.claude?.loggedIn ? 'ok' : ''}` }, st?.claude?.loggedIn ? 'Аккаунт подключён' : 'Аккаунт Claude')),
+        h('div', { class: 'muted ai-hub-desc' }, 'Вход по подписке Claude Pro/Max с поиском в интернете.')),
+      activeId === 'claude'
+        ? h('span', { class: 'ai-hub-active-lbl' }, 'Активен')
+        : h('button', {
+          type: 'button',
+          class: 'btn btn-tonal sm',
+          onclick: (e) => { e.stopPropagation(); setActiveProvider('claude'); paint(); onChanged?.(getActiveProvider()); },
+        }, 'Выбрать'))) : null;
+
+    // 3. Бесплатные облачные провайдеры (быстрое подключение за 2 клика)
+    const cloudCards = FREE_CLOUD_PROVIDERS.map((cp) => {
+      const saved = customList.find((x) => x.id === `free-${cp.id}` || (x.baseUrl && x.baseUrl.startsWith(cp.baseUrl)));
+      const isAct = saved && activeId === saved.id;
+      const expanded = openCloudId === cp.id;
+      const keyIn = h('input', {
+        class: 'input',
+        type: 'password',
+        placeholder: `Вставьте ключ (${cp.keyHint})`,
+        value: saved?.apiKey || '',
+        autocomplete: 'off',
+      });
+      const msgEl = h('div', { class: 'muted ai-hub-status' });
+      const connectBtn = h('button', {
+        type: 'button',
+        class: 'btn btn-primary sm',
+        onclick: async () => {
+          const apiKey = keyIn.value.trim();
+          if (!apiKey) { msgEl.textContent = 'Вставьте ключ из открывшейся страницы'; return; }
+          connectBtn.disabled = true;
+          msgEl.textContent = 'Проверяем и подключаем…';
+          const prov = {
+            id: saved ? saved.id : `free-${cp.id}`,
+            name: cp.name,
+            type: 'openai',
+            baseUrl: cp.baseUrl,
+            apiKey,
+            model: (saved && saved.model) || cp.model,
+          };
+          try {
+            await post('/ai/test-provider', { provider: prov });
+            upsertCustomProvider(prov, true);
+            openCloudId = null;
+            toast(`${cp.name} подключён!`, { ok: true });
+            paint();
+            onChanged?.(prov);
+          } catch (e) {
+            msgEl.textContent = `Ошибка проверки: ${e.message}`;
+            connectBtn.disabled = false;
+          }
+        },
+      }, 'Проверить и подключить');
+
+      return h('div', { class: `ai-hub-card compact ${isAct ? 'active' : ''}` },
+        h('div', {
+          class: 'ai-hub-head',
+          onclick: () => {
+            if (saved && !expanded) { setActiveProvider(saved.id); paint(); onChanged?.(saved); }
+            else { openCloudId = expanded ? null : cp.id; paint(); }
+          },
+        },
+        icon(isAct ? 'ic_check' : 'ic_ai', 'sm'),
+        h('div', { class: 'grow' },
+          h('div', { class: 'ai-hub-title' }, cp.name,
+            h('span', { class: `ai-hub-badge ${saved ? 'ok' : ''}` }, saved ? 'Подключён' : cp.badge)),
+          h('div', { class: 'muted ai-hub-desc' }, cp.desc)),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-tonal sm',
+          onclick: (e) => { e.stopPropagation(); openCloudId = expanded ? null : cp.id; paint(); },
+        }, expanded ? 'Свернуть' : saved ? 'Настроить' : 'Подключить')),
+        expanded ? h('div', { class: 'ai-quick-connect', onclick: (e) => e.stopPropagation() },
+          h('div', { class: 'ai-qc-step' },
+            h('span', { class: 'ai-qc-num' }, '1'),
+            h('a', { class: 'btn btn-tonal sm', href: cp.authUrl, target: '_blank', rel: 'noopener noreferrer' },
+              icon('ic_open_in_new', 'xs'), `Войти в ${cp.name} и скопировать ключ`)),
+          h('div', { class: 'ai-qc-step' },
+            h('span', { class: 'ai-qc-num' }, '2'),
+            keyIn,
+            connectBtn),
+          msgEl) : null);
+    });
+
+    // 4. Локальный AI на ПК (Ollama / LM Studio — бесплатно и офлайн)
+    const localSec = !MOBILE ? h('div', { class: 'ai-hub-sec' },
+      h('div', { class: 'ai-hub-sec-row' },
+        h('div', { class: 'ai-hub-sec-title' }, 'Локальный AI на ПК (бесплатно, офлайн)'),
+        h('button', {
+          type: 'button',
+          class: 'btn btn-tonal sm',
+          disabled: localScanning,
+          onclick: async () => {
+            localScanning = true;
+            paint();
+            try {
+              const r = await post('/ai/detect-local');
+              localFound = r.found || [];
+              if (!localFound.length) toast('Ollama и LM Studio не запущены на этом ПК');
+            } catch {
+              localFound = [];
+            } finally {
+              localScanning = false;
+              paint();
+            }
+          },
+        }, localScanning ? 'Ищем…' : 'Найти Ollama / LM Studio')),
+      localFound === null
+        ? h('div', { class: 'muted ai-hub-hint' }, 'Если на компьютере запущен Ollama или LM Studio, нажмите «Найти» — модели подключатся в 1 клик без ключей.')
+        : !localFound.length
+          ? h('div', { class: 'muted ai-hub-hint' }, 'Локальные серверы не найдены (проверяются порты 11434 и 1234). Запустите Ollama или LM Studio и нажмите ещё раз.')
+          : h('div', { class: 'ai-local-res' }, ...localFound.map((srv) => {
+            const firstModel = srv.models[0] || (srv.kind === 'ollama' ? 'qwen2.5:7b' : 'local-model');
+            return h('div', { class: 'ai-hub-card compact' },
+              h('div', { class: 'ai-hub-head' },
+                icon('ic_check', 'sm'),
+                h('div', { class: 'grow' },
+                  h('div', { class: 'ai-hub-title' }, srv.name, h('span', { class: 'ai-hub-badge ok' }, `Моделей: ${srv.models.length}`)),
+                  h('div', { class: 'muted ai-hub-desc' }, srv.models.length ? srv.models.slice(0, 4).join(', ') : srv.baseUrl)),
+                h('button', {
+                  type: 'button',
+                  class: 'btn btn-primary sm',
+                  onclick: () => {
+                    const prov = upsertCustomProvider({
+                      id: `local-${srv.kind}`,
+                      name: srv.name,
+                      type: 'openai',
+                      baseUrl: srv.baseUrl,
+                      apiKey: '',
+                      model: firstModel,
+                    }, true);
+                    toast(`Подключено: ${srv.name} (${firstModel})`, { ok: true });
+                    paint();
+                    onChanged?.(prov);
+                  },
+                }, 'Подключить')));
+          }))) : null;
+
+    // 5. Подключённые пользовательские провайдеры (с быстрым выбором модели, редактированием и удалением)
+    const connectedSec = customList.length ? h('div', { class: 'ai-hub-sec' },
+      h('div', { class: 'ai-hub-sec-title' }, 'Ваши подключённые провайдеры'),
+      h('div', { class: 'ai-prov-list' }, ...customList.map((p) => {
         const isAct = p.id === activeId;
         return h('div', {
           class: `ai-prov-row ${isAct ? 'active' : ''}`,
@@ -301,9 +695,10 @@ export function providersDialog(onChanged) {
         },
         icon(isAct ? 'ic_check' : 'ic_ai', 'sm'),
         h('div', { class: 'grow' },
-          h('div', { class: 'ai-prov-name' }, p.name, !p.builtin ? h('span', { class: 'ai-prov-tag' }, p.type === 'gemini-custom' ? 'Gemini' : 'OpenAI') : null),
-          h('div', { class: 'muted', style: { fontSize: '12px' } }, p.sub)),
-        !p.builtin ? h('div', { class: 'row', style: { gap: '2px' } },
+          h('div', { class: 'ai-prov-name' }, p.name, h('span', { class: 'ai-prov-tag' }, hostOf(p.baseUrl) || 'API')),
+          h('div', { class: 'muted', style: { fontSize: '12px' } }, p.model || 'модель не задана')),
+        h('div', { class: 'row', style: { gap: '2px' } },
+          iconButton('ic_tune', 'Сменить модель', (e) => { e.stopPropagation(); pickModelForProvider(p, () => { paint(); onChanged?.(); }); }, 'sm'),
           iconButton('ic_edit_outline', 'Редактировать', (e) => { e.stopPropagation(); providerEditorDialog(p, () => { paint(); onChanged?.(); }); }, 'sm'),
           iconButton('ic_trash_outline', 'Удалить', async (e) => {
             e.stopPropagation();
@@ -313,18 +708,32 @@ export function providersDialog(onChanged) {
             if (prefs.get('AI_PROVIDER_ID') === p.id) setActiveProvider('gemini');
             paint();
             onChanged?.();
-          }, 'sm')) : null);
-      }));
+          }, 'sm')));
+      }))) : null;
+
+    box.replaceChildren(
+      h('div', { class: 'ai-hub-sec' },
+        h('div', { class: 'ai-hub-sec-title' }, 'Встроенный и вход через аккаунт'),
+        geminiCard,
+        openRouterCard,
+        claudeCard),
+      h('div', { class: 'ai-hub-sec' },
+        h('div', { class: 'ai-hub-sec-title' }, 'Бесплатные облачные провайдеры'),
+        ...cloudCards),
+      localSec,
+      connectedSec);
   };
+
   paint();
   return dialog({
-    title: 'Провайдеры AI',
+    title: 'Подключение AI',
     content: box,
     cls: 'wide',
     actions: [
-      { label: 'Добавить провайдера', onClick: () => { providerEditorDialog(null, () => { paint(); onChanged?.(); }); return true; } },
+      { label: 'Свой OpenAI API', onClick: () => { providerEditorDialog(null, () => { paint(); onChanged?.(); }); return true; } },
       { label: 'Готово', primary: true },
     ],
+    onClose: () => { stopOauth?.(); },
   });
 }
 
@@ -339,8 +748,8 @@ function quickProviderMenu(onSwitched) {
       onClick: () => { setActiveProvider(p.id); onSwitched?.(p); },
     })),
     {
-      label: 'Управление провайдерами…',
-      sub: 'Добавить OpenRouter, Groq, Ollama, свой Gemini API и др.',
+      label: 'Подключить AI через аккаунт / бесплатно…',
+      sub: 'Google Gemini, OpenRouter (Google/GitHub), Groq, Mistral, Ollama…',
       onClick: () => providersDialog(() => onSwitched?.()),
     },
   ]);
@@ -461,6 +870,11 @@ function connect() {
     let e; try { e = JSON.parse(ev.data); } catch { return; }
     if (e.type === 'tool') return execTool(e);
     if (e.type === 'permission') return askPermission(e);
+    if (e.type === 'openrouter_auth') {
+      const fn = e.state && oauthListeners.get(e.state);
+      if (fn) fn(e);
+      return;
+    }
     if (e.type === 'auth' && e.authStatus) { state.authLabel = e.authStatus.label || ''; notify('auth'); return; }
     if (e.type === 'agent_exit') { state.loadedHere = false; if (state.running) { state.running = false; pushError('Помощник неожиданно остановился. Попробуйте ещё раз.'); } return; }
     if (e.sessionId && e.sessionId !== state.sessionId) return;
@@ -698,20 +1112,50 @@ function claudeGate(onReady, info) {
 }
 
 function setupProviderGate(st, onReady) {
+  connect();
   const custom = getCustomProviders();
+  const statusEl = h('div', { class: 'muted', style: { fontSize: '13px', minHeight: '18px' } });
+  const linkWrap = h('div', { class: 'ai-hub-linkwrap' });
+  const startOr = async () => {
+    statusEl.textContent = 'Открываем вход через Google / GitHub…';
+    linkWrap.replaceChildren();
+    try {
+      const r = await post('/ai/oauth/openrouter/start', { origin: window.location.origin });
+      if (!r.url || !r.state) throw new Error('Не удалось получить ссылку входа');
+      openExternalLink(r.url);
+      statusEl.textContent = 'Подтвердите вход в браузере — AI-помощник включится сам.';
+      linkWrap.replaceChildren(
+        h('a', { class: 'btn btn-tonal sm', href: r.url, target: '_blank', rel: 'noopener noreferrer' },
+          icon('ic_open_in_new', 'xs'), 'Открыть страницу входа'));
+      waitOpenRouterAuth(r.state, (ev) => {
+        linkWrap.replaceChildren();
+        if (ev && ev.ok && ev.key) {
+          saveOpenRouterFromKey(ev.key);
+          toast('OpenRouter подключён!', { ok: true });
+          onReady();
+        } else {
+          statusEl.textContent = (ev && ev.error) || 'Вход не завершён.';
+        }
+      });
+    } catch (e) {
+      statusEl.textContent = `Ошибка: ${e.message}`;
+    }
+  };
   const btns = [
-    h('button', { class: 'btn btn-primary lg', onclick: () => providerEditorDialog(null, () => onReady()) }, 'Добавить AI-провайдера'),
+    h('button', { class: 'btn btn-primary lg', onclick: startOr }, 'Войти через Google / GitHub (бесплатно)'),
+    h('button', { class: 'btn btn-tonal', onclick: () => providersDialog(() => onReady()) }, 'Выбрать другой бесплатный провайдер'),
   ];
   if (custom.length) {
-    btns.push(h('button', { class: 'btn btn-tonal', onclick: () => { setActiveProvider(custom[0].id); onReady(); } }, `Использовать «${custom[0].name}»`));
+    btns.push(h('button', { class: 'btn btn-text', onclick: () => { setActiveProvider(custom[0].id); onReady(); } }, `Использовать «${custom[0].name}»`));
   }
   if (st && st.claudeAvailable) {
-    btns.push(h('button', { class: 'btn btn-text', onclick: () => { setActiveProvider('claude'); onReady(); } }, 'Использовать Claude'));
+    btns.push(h('button', { class: 'btn btn-text', onclick: () => { setActiveProvider('claude'); onReady(); } }, 'Войти в Claude'));
   }
+  btns.push(statusEl, linkWrap);
   const msg = MOBILE
-    ? 'В автономном мобильном приложении подключите своего провайдера — например бесплатный ключ Google Gemini API, OpenRouter, Groq, DeepSeek или локальный сервер.'
-    : 'На сервере не задан встроенный ключ Google Gemini.\nДобавьте любого своего провайдера (OpenRouter, Groq, DeepSeek, Ollama, LM Studio или свой Gemini API) — или переключитесь на Claude.';
-  return h('div', null, gate('ic_ai', 'Настройте AI-помощника', msg, btns));
+    ? 'Войдите через Google или GitHub в один клик (OpenRouter с бесплатными моделями Gemini, Llama, DeepSeek) — или выберите Groq, Mistral, GitHub Models.'
+    : 'Войдите в 1 клик через Google / GitHub (OpenRouter — бесплатные Gemini, Llama 3.3, DeepSeek R1), подключите Groq / Mistral / GitHub Models или найдите локальный Ollama / LM Studio.';
+  return h('div', null, gate('ic_ai', 'Быстрое подключение AI', msg, btns));
 }
 
 const SUGGESTIONS = [

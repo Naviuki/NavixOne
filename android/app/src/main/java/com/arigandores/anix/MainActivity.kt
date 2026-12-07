@@ -76,9 +76,21 @@ class MainActivity : Activity() {
     private var lastPauseAt = 0L
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
     private var aliveWatchdog: Runnable? = null
+    private var blurListener: java.util.function.Consumer<Boolean>? = null
     // Кнопки окна «картинка в картинке» → страница (__anixMedia в shim.js)
     private val mediaReceiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) { i.getStringExtra("cmd")?.let { media(it) } }
+    }
+
+    // Android 12+ (Pixel / Material 3 Expressive, One UI, HyperOS и др.): включено ли системное размытие окон.
+    // Возвращает 1 (вкл), 0 (выкл — отключено в настройках дисплея/разработчика или экономия заряда), -1 (Android <12).
+    private fun readSystemGlass(): Int {
+        if (Build.VERSION.SDK_INT < 31) return -1
+        return try {
+            val disabled = Settings.Global.getInt(contentResolver, "disable_window_blurs", 0) != 0
+            if (disabled) return 0
+            if (windowManager.isCrossWindowBlurEnabled) 1 else 0
+        } catch (_: Exception) { -1 }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -182,6 +194,16 @@ class MainActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { back() }
         }
+        if (Build.VERSION.SDK_INT >= 31) {
+            try {
+                val listener = java.util.function.Consumer<Boolean> { enabled ->
+                    val on = enabled && Settings.Global.getInt(contentResolver, "disable_window_blurs", 0) == 0
+                    js("window.__ANIX_SYSTEM_GLASS__ = $on; window.__anixSystemGlassChanged && window.__anixSystemGlassChanged($on);")
+                }
+                blurListener = listener
+                windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener)
+            } catch (_: Exception) {}
+        }
         val port = server.ensureRunning()
         web.loadUrl("http://127.0.0.1:$port/")
     }
@@ -267,7 +289,7 @@ class MainActivity : Activity() {
     }
 
     private fun applyBars() {
-        val bg = if (darkTheme) Color.parseColor("#121212") else Color.WHITE
+        val bg = if (darkTheme) Color.parseColor("#0f1014") else Color.parseColor("#f7f8fb")
         root.setBackgroundColor(bg)
         @Suppress("DEPRECATION")
         window.statusBarColor = bg
@@ -686,6 +708,9 @@ class MainActivity : Activity() {
             startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
         }
 
+        @JavascriptInterface
+        fun systemGlass(): Int = readSystemGlass()
+
         // Для тестов (android/test): что сейчас с окном — полосы, «экран не гаснет», ориентация, «картинка в картинке»
         @JavascriptInterface
         fun state(): String {
@@ -729,6 +754,10 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         aliveWatchdog?.let { mainHandler.removeCallbacks(it) }
+        if (Build.VERSION.SDK_INT >= 31) {
+            blurListener?.let { try { windowManager.removeCrossWindowBlurEnabledListener(it) } catch (_: Exception) {} }
+            blurListener = null
+        }
         social?.cancel()
         session?.release()
         try { unregisterReceiver(mediaReceiver) } catch (_: Exception) {}

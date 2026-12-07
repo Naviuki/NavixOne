@@ -4,10 +4,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { optimizeWebDir } from '../../tools/minify-web.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = path.resolve(process.argv[2] || path.join(root, 'android', 'app', 'build', 'web', 'www'));
-const SKIP = new Set(['models']);
+const SKIP = new Set(['models', 'assets']);
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
@@ -205,4 +206,5 @@ for (const f of ['background.html', 'background.js']) fs.copyFileSync(path.join(
 fs.writeFileSync(indexFile, html
   .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <script src="/android/server.js"></script>')
   .replace('<link rel="stylesheet" href="/css/app.css">', '<link rel="stylesheet" href="/css/app.css">\n  <link rel="stylesheet" href="/android/android.css">'));
-console.log(`sync-web: ${out}`);
+const stats = optimizeWebDir(out);
+console.log(`sync-web: ${out} (${(stats.after / 1024).toFixed(0)} KB, -${(stats.saved / 1024).toFixed(0)} KB)`);

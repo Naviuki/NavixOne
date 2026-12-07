@@ -5,7 +5,6 @@ import { h, icon, img, toast } from './ui.js';
 import { A, auth } from './api.js';
 import { prefs, db } from './store.js';
 import { navigate } from './router.js';
-import { openRelease } from './screens/common.js';
 import { startEpisode, fmtTime, typesOf } from './screens/episodes.js';
 
 const META_KEY = 'anixart.qc.meta';
@@ -16,6 +15,7 @@ let barEl = null;
 let currentScreen = '';
 let currentItem = null;
 let busy = false;
+let lastRenderKey = '';
 let historyCache = { uid: null, at: 0, item: null, inflight: null };
 const metaInflight = new Set();
 
@@ -223,13 +223,40 @@ async function resumeItem(item) {
   }
 }
 
+async function openEpisodesAtLast(item) {
+  if (!item || !item.releaseId) return;
+  let release = item.releaseObj;
+  if (!release || (!release.title_ru && !release.title_original)) {
+    release = {
+      id: item.releaseId,
+      title_ru: item.title || '',
+      image: item.image || '',
+    };
+  }
+  const ch = db.choice(item.releaseId);
+  const typeId = item.typeId || ch?.typeId || null;
+  const sourceId = item.sourceId || ch?.sourceId || null;
+  const typeName = item.typeName || ch?.typeName || '';
+  const typeIcon = item.typeIcon || ch?.typeIcon || '';
+  const navParams = {
+    release,
+    focusPos: Number.isFinite(Number(item.position)) ? Number(item.position) : null,
+  };
+  if (typeId) navParams.type = { id: typeId, name: typeName, icon: typeIcon };
+  if (sourceId) navParams.sourceId = sourceId;
+  navigate('episodes', navParams);
+}
+
 function render() {
   if (!barEl) return;
   const item = currentItem;
   if (!shouldShow(item)) {
-    barEl.classList.remove('show');
-    barEl.setAttribute('aria-hidden', 'true');
-    document.documentElement.classList.remove('has-qc');
+    if (lastRenderKey !== 'hidden') {
+      lastRenderKey = 'hidden';
+      barEl.classList.remove('show');
+      barEl.setAttribute('aria-hidden', 'true');
+      document.documentElement.classList.remove('has-qc');
+    }
     return;
   }
 
@@ -244,32 +271,39 @@ function render() {
     timeText = prog.dur > 0 ? `${fmtTime(prog.pos)} / ${fmtTime(prog.dur)}` : fmtTime(prog.pos);
     if (prog.dur > 0) pct = Math.max(2, Math.min(100, (prog.pos / prog.dur) * 100));
   }
-  const subParts = [epText, item.typeName, timeText].filter(Boolean);
+  const subParts = [epText, item.typeName, item.sourceName, timeText].filter(Boolean);
+  const subStr = subParts.join(' · ');
+  const renderKey = `${item.releaseId}|${item.targetPos}|${item.position}|${item.sourceId || 0}|${title}|${item.image || ''}|${subStr}|${pct.toFixed(1)}|${busy ? 1 : 0}`;
+  if (renderKey === lastRenderKey) return;
+  lastRenderKey = renderKey;
 
-  const posterBtn = h('button', {
-    class: 'qc-poster-btn',
-    type: 'button',
-    title: `Открыть «${title}»`,
-    'aria-label': `Открыть «${title}»`,
-    onclick: (e) => {
-      e.stopPropagation();
-      openRelease(item.releaseObj || { id: item.releaseId, title_ru: title, image: item.image });
-    },
-  }, item.image ? img(item.image, 'qc-poster', title) : h('span', { class: 'qc-poster ph' }, icon('ic_play_arrow', 'sm')));
+  const poster = h('span', { class: 'qc-poster-wrap' },
+    item.image ? img(item.image, 'qc-poster', title) : h('span', { class: 'qc-poster ph' }, icon('ic_play', 'sm')));
 
-  const mainBtn = h('button', {
-    class: 'qc-main',
+  const bodyBtn = h('button', {
+    class: 'qc-body',
     type: 'button',
-    disabled: busy,
-    title: `Продолжить: ${title} · ${epText}`,
-    onclick: () => resumeItem(item),
+    title: `Открыть список серий: ${title} (${item.position} серия)`,
+    'aria-label': `Открыть список серий: ${title}`,
+    onclick: () => openEpisodesAtLast(item),
   },
+  poster,
   h('span', { class: 'qc-meta' },
     h('span', { class: 'qc-kicker' }, item.finished ? 'Следующая серия' : 'Продолжить просмотр'),
     h('span', { class: 'qc-title' }, title),
-    h('span', { class: 'qc-sub' }, subParts.join(' · '))),
-  h('span', { class: 'qc-play', 'aria-hidden': 'true' },
-    busy ? h('span', { class: 'spinner sm' }) : icon('ic_play_arrow')));
+    h('span', { class: 'qc-sub' }, subStr)));
+
+  const playBtn = h('button', {
+    class: 'qc-play',
+    type: 'button',
+    disabled: busy,
+    title: `Смотреть: ${title} · ${epText}`,
+    'aria-label': `Воспроизвести ${epText}`,
+    onclick: (e) => {
+      e.stopPropagation();
+      resumeItem(item);
+    },
+  }, busy ? h('span', { class: 'spinner sm' }) : icon('ic_play'));
 
   const closeBtn = h('button', {
     class: 'qc-close',
@@ -287,7 +321,7 @@ function render() {
     ? h('span', { class: 'qc-progress', 'aria-hidden': 'true' }, h('span', { style: { width: `${pct.toFixed(1)}%` } }))
     : null;
 
-  barEl.replaceChildren(posterBtn, mainBtn, closeBtn, progBar);
+  barEl.replaceChildren(...[bodyBtn, playBtn, closeBtn, progBar].filter(Boolean));
   barEl.classList.add('show');
   barEl.removeAttribute('aria-hidden');
   document.documentElement.classList.add('has-qc');
@@ -319,6 +353,7 @@ export async function refreshQuickContinue() {
 
 export function initQuickContinue() {
   if (barEl) return;
+  currentScreen = document.body.dataset.screen || '';
   const host = document.getElementById('main') || document.body;
   barEl = h('aside', { id: 'quick-continue', class: 'quick-continue', 'aria-label': 'Продолжить просмотр', 'aria-hidden': 'true' });
   host.append(barEl);
@@ -332,13 +367,27 @@ export function initQuickContinue() {
     refreshQuickContinue();
   });
   window.addEventListener('screen-shown', (e) => {
-    currentScreen = e.detail?.name || '';
+    currentScreen = e.detail?.name || document.body.dataset.screen || '';
     render();
   });
   window.addEventListener('layout-changed', () => render());
 
-  // Следим за появлением и закрытием встроенного / мини-плеера
-  const mo = new MutationObserver(() => render());
+  // Следим строго за появлением/закрытием встроенного или мини-плеера (без перерисовки на тосты и поповеры)
+  const hasPlayer = (nodes) => {
+    for (let i = 0; i < nodes.length; i++) {
+      const n = nodes[i];
+      if (n.nodeType === 1 && n.classList?.contains('player-overlay')) return true;
+    }
+    return false;
+  };
+  const mo = new MutationObserver((records) => {
+    for (let i = 0; i < records.length; i++) {
+      if (hasPlayer(records[i].addedNodes) || hasPlayer(records[i].removedNodes)) {
+        render();
+        return;
+      }
+    }
+  });
   mo.observe(document.body, { childList: true });
 
   refreshQuickContinue();

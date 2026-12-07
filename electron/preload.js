@@ -16,8 +16,22 @@ try {
 } catch { /* старый Electron или нет sharedTexture — ускорения не будет */ }
 const releaseTextures = () => { for (const t of textures.values()) t.release(); textures.clear(); };
 
+const sysGlassArg = process.argv.find((a) => a.startsWith('--anix-sys-glass='));
+let sysGlassState = sysGlassArg ? sysGlassArg.endsWith('=1') : null;
+const sysGlassListeners = new Set();
+ipcRenderer.on('system-glass', (_e, on) => {
+  sysGlassState = !!on;
+  sysGlassListeners.forEach((cb) => { try { cb(sysGlassState); } catch { /* ignore */ } });
+});
+
 contextBridge.exposeInMainWorld('anixartNative', {
   platform: process.platform,
+  systemGlass: () => sysGlassState,
+  onSystemGlass: (cb) => {
+    if (typeof cb !== 'function') return () => {};
+    sysGlassListeners.add(cb);
+    return () => sysGlassListeners.delete(cb);
+  },
   socialAuth: (req) => ipcRenderer.invoke('social-auth', req),
   cancelSocialAuth: () => ipcRenderer.invoke('social-auth-cancel'),
   // Открыть ссылку в системном браузере (вход через Google)

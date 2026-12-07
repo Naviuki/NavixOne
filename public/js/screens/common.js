@@ -114,30 +114,72 @@ function announceChip(rel) {
 
 export function openRelease(rel) { navigate('release', { id: rel.id, preload: rel }); }
 
-// Предзагрузка при наведении: только когда курсор остановился на карточке (200 мс без движения)
-// и список в этот момент не прокручивается (колесо/перетаскивание). Проход курсором по списку запросов не шлёт.
+// Предзагрузка при наведении: один делегированный обработчик вместо 5 слушателей на каждую карточку
+// (убирает паразитную нагрузку при быстром скролле сетки из сотен тайтлов).
 let scrollingUntil = 0;
-addEventListener('wheel', () => { scrollingUntil = Date.now() + 350; }, { passive: true, capture: true });
-function hoverPrefetch(el, rel) {
-  let tm;
-  el.addEventListener('mousemove', () => {
-    clearTimeout(tm);
-    tm = setTimeout(() => {
-      if (Date.now() < scrollingUntil || document.querySelector('.dragging') || !el.matches(':hover')) return;
-      prefetchRelease(rel.id);
-    }, 200);
-  });
-  el.addEventListener('mouseleave', () => clearTimeout(tm));
-  // нажали кнопку мыши и держат на месте 40 мс — это клик, а не прокрутка перетаскиванием (dragscroll, порог 6 px):
-  // грузим, не дожидаясь отпускания (~60 мс выигрыша — чаще успевает к переходу). Сдвинули — это прокрутка, не грузим
-  let pressTm = 0; let px = 0; let py = 0;
-  el.addEventListener('pointerdown', (e) => {
+const markScrolling = () => { scrollingUntil = Date.now() + 320; };
+addEventListener('wheel', markScrolling, { passive: true, capture: true });
+addEventListener('scroll', markScrolling, { passive: true, capture: true });
+
+let hoverBound = false;
+let hoverTm = 0;
+let hoverEl = null;
+let pressTm = 0;
+let pressEl = null;
+let pressX = 0;
+let pressY = 0;
+
+function ensureHoverPrefetch() {
+  if (hoverBound) return;
+  hoverBound = true;
+  document.addEventListener('pointerover', (e) => {
+    if (e.pointerType === 'touch' || Date.now() < scrollingUntil) return;
+    const card = e.target?.closest?.('[data-prefetch-rel]');
+    if (!card || card === hoverEl) return;
+    hoverEl = card;
+    clearTimeout(hoverTm);
+    const id = Number(card.dataset.prefetchRel);
+    if (!id) return;
+    hoverTm = setTimeout(() => {
+      if (hoverEl !== card || Date.now() < scrollingUntil || document.querySelector('.dragging') || !card.matches(':hover')) return;
+      prefetchRelease(id);
+    }, 130);
+  }, { passive: true });
+  document.addEventListener('pointerout', (e) => {
+    if (!hoverEl) return;
+    const card = e.target?.closest?.('[data-prefetch-rel]');
+    if (card === hoverEl && (!e.relatedTarget || !hoverEl.contains(e.relatedTarget))) {
+      hoverEl = null;
+      clearTimeout(hoverTm);
+    }
+  }, { passive: true });
+  document.addEventListener('pointerdown', (e) => {
     if (e.button !== 0) return;
-    px = e.clientX; py = e.clientY; clearTimeout(pressTm);
-    pressTm = setTimeout(() => { if (!document.querySelector('.dragging')) prefetchRelease(rel.id, { now: true }); }, 40);
-  });
-  el.addEventListener('pointermove', (e) => { if (pressTm && (Math.abs(e.clientX - px) > 5 || Math.abs(e.clientY - py) > 5)) { clearTimeout(pressTm); pressTm = 0; } });
-  el.addEventListener('pointerup', () => { clearTimeout(pressTm); pressTm = 0; });
+    const card = e.target?.closest?.('[data-prefetch-rel]');
+    if (!card) return;
+    const id = Number(card.dataset.prefetchRel);
+    if (!id) return;
+    pressEl = card; pressX = e.clientX; pressY = e.clientY;
+    clearTimeout(pressTm);
+    pressTm = setTimeout(() => {
+      if (pressEl === card && !document.querySelector('.dragging')) prefetchRelease(id, { now: true });
+    }, 40);
+  }, { passive: true });
+  document.addEventListener('pointermove', (e) => {
+    if (pressTm && (Math.abs(e.clientX - pressX) > 5 || Math.abs(e.clientY - pressY) > 5)) {
+      clearTimeout(pressTm); pressTm = 0; pressEl = null;
+    }
+  }, { passive: true });
+  const clearPress = () => { clearTimeout(pressTm); pressTm = 0; pressEl = null; };
+  document.addEventListener('pointerup', clearPress, { passive: true });
+  document.addEventListener('pointercancel', clearPress, { passive: true });
+}
+
+function hoverPrefetch(el, rel) {
+  if (rel?.id) {
+    el.dataset.prefetchRel = String(rel.id);
+    ensureHoverPrefetch();
+  }
   return el;
 }
 

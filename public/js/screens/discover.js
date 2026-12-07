@@ -1,6 +1,6 @@
 // Обзор: популярное, смотрят сейчас, рекомендации, расписание
 import { h, icon, actionIcon, img, tabs, skeleton, skParts, errorView, dialog, emptyView, skeletonSettled, markAppeared } from '../ui.js';
-import { A, auth } from '../api.js';
+import { A, auth, remembered } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
 import { mainToolbar, releaseRow, releaseCard, sectionHead, commentItem, collectionCard, openRelease, episodesText, gradeText, backToolbar, emptyFilter } from './common.js';
@@ -27,44 +27,53 @@ function discussRow(rel) {
 
 let recPrev = -1; let colPrev = -1;
 
+async function fetchDiscoverBundle() {
+  const [rec, interesting, watching, discussing, cols, comments] = await Promise.allSettled([
+    auth.loggedIn ? A.recommendations(-1, recPrev) : Promise.resolve({ content: [] }),
+    A.interesting(),
+    A.watching(0),
+    A.discussing(),
+    A.collections(-1, colPrev, 2, 4),
+    A.commentsWeek(),
+  ]);
+  if ([rec, interesting, watching, discussing, cols, comments].every((r) => r.status === 'rejected')) {
+    throw rec.reason;
+  }
+  const v = (r) => (r.status === 'fulfilled' && r.value && Array.isArray(r.value.content) ? r.value : { content: [] });
+  return {
+    rec: v(rec),
+    interesting: v(interesting),
+    watching: v(watching),
+    discussing: v(discussing),
+    cols: v(cols),
+    comments: v(comments),
+  };
+}
+
 registerScreen('tab:discover', async (_p, ctx) => {
   const root = h('div', null, mainToolbar());
   const body = h('div', null, skeleton('discover', 0, { recs: auth.loggedIn }));
   root.append(body);
-  async function load() {
-    body.replaceChildren(skeleton('discover', 0, { recs: auth.loggedIn }));
-    const [rec, interesting, watching, discussing, cols, comments] = await Promise.allSettled([
-      auth.loggedIn ? A.recommendations(-1, recPrev) : Promise.resolve({ content: [] }),
-      A.interesting(),
-      A.watching(0),
-      A.discussing(),
-      A.collections(-1, colPrev, 2, 4),
-      A.commentsWeek(),
-    ]);
-    const instant = await skeletonSettled(body);
-    const v =(r) => (r.status === 'fulfilled' && r.value && Array.isArray(r.value.content) ? r.value : { content: [] });
-    if ([rec, interesting, watching, discussing, cols, comments].every((r) => r.status === 'rejected')) {
-      body.replaceChildren(errorView(rec.reason, load));
-      return;
-    }
-    if (v(rec).current_page != null) recPrev = v(rec).current_page;
-    if (v(cols).current_page != null) colPrev = v(cols).current_page;
-    body.replaceChildren();
+
+  function renderBundle(data, instant) {
+    if (data.rec?.current_page != null) recPrev = data.rec.current_page;
+    if (data.cols?.current_page != null) colPrev = data.cols.current_page;
+    const frag = document.createDocumentFragment();
 
     // 1. Интересное
-    const ints = v(interesting).content;
+    const ints = data.interesting?.content || [];
     if (ints.length) {
-      body.append(h('div', { class: 'banners' }, ints.map((it) => h('div', {
+      frag.append(h('div', { class: 'banners' }, ints.map((it) => h('div', {
         class: 'banner',
         onclick: () => {
           if (it.type === 1) navigate('release', { id: Number(it.action) });
-          else if (it.type === 2) window.open(it.action, '_blank');
+          else if (it.type === 2 && typeof it.action === 'string' && /^https?:\/\//i.test(it.action)) window.open(it.action, '_blank', 'noopener,noreferrer');
           else if (it.type === 3) navigate('collection', { id: Number(it.action) });
         },
       }, img(it.image), h('div', { class: 'cap' }, h('b', null, it.title), h('span', null, it.description))))));
     }
     // 2. Супер-меню
-    body.append(h('div', { class: 'tiles' },
+    frag.append(h('div', { class: 'tiles' },
       tile('popular', t('title_popular'), 'ic_popular', () => navigate('top')),
       tile('schedule', t('schedule'), 'ic_calendar', () => navigate('schedule')),
       tile('collections', t('collections'), 'ic_collection', () => navigate('collections')),
@@ -72,42 +81,59 @@ registerScreen('tab:discover', async (_p, ctx) => {
       tile('random', t('label_random'), 'ic_shuffle', () => navigate('release', { random: 1 }))));
     // 3. Рекомендации
     if (auth.loggedIn) {
-      const items = v(rec).content;
-      body.append(sectionHead(t('label_recommendations'), items.length >= 25 ? () => navigate('recommendations') : null, t('label_based_on_votes')));
-      if (items.length) body.append(h('div', { class: 'hscroll' }, items.map(releaseCard)));
+      const items = data.rec?.content || [];
+      frag.append(sectionHead(t('label_recommendations'), items.length >= 25 ? () => navigate('recommendations') : null, t('label_based_on_votes')));
+      if (items.length) frag.append(h('div', { class: 'hscroll' }, items.map(releaseCard)));
       else {
-        body.append(h('div', { class: 'card', style: { margin: '0 var(--card-inset)' } },
+        frag.append(h('div', { class: 'card', style: { margin: '0 var(--card-inset)' } },
           h('div', { class: 'muted' }, t('no_recommendations_hint')),
           h('button', { class: 'btn btn-text', style: { marginTop: '8px', paddingLeft: 0 }, onclick: () => dialog({ title: t('information'), content: h('p', { style: { whiteSpace: 'pre-line' } }, t('no_recommendation_info')), actions: [{ label: t('understand'), primary: true }] }) }, t('more_details'))));
       }
     }
     // 4. Обсуждаемое сегодня
-    const disc = v(discussing).content;
+    const disc = data.discussing?.content || [];
     if (disc.length) {
-      body.append(sectionHead(t('label_discussed_today')));
-      body.append(h('div', { class: 'list' }, disc.map(discussRow)));
+      frag.append(sectionHead(t('label_discussed_today')));
+      frag.append(h('div', { class: 'list' }, disc.map(discussRow)));
     }
-    // 5. (соцсети Anixart — «Anixart ВКонтакте», «Anixart в Telegram» — не показываем: это не наше приложение)
     // 6. Смотрят сейчас
-    const w = v(watching).content;
+    const w = data.watching?.content || [];
     if (w.length) {
-      body.append(sectionHead(t('label_watching_now'), w.length >= 25 ? () => navigate('watching') : null));
-      body.append(h('div', { class: 'hscroll' }, w.map(releaseCard)));
+      frag.append(sectionHead(t('label_watching_now'), w.length >= 25 ? () => navigate('watching') : null));
+      frag.append(h('div', { class: 'hscroll' }, w.map(releaseCard)));
     }
     // 7. Коллекции недели
-    const c = v(cols).content;
+    const c = data.cols?.content || [];
     if (c.length) {
-      body.append(sectionHead(t('collections_week'), () => navigate('collections', { sort: 4 })));
-      body.append(h('div', { class: 'hscroll' }, c.map((x) => h('div', { style: { width: '260px', flex: 'none' } }, collectionCard(x)))));
+      frag.append(sectionHead(t('collections_week'), () => navigate('collections', { sort: 4 })));
+      frag.append(h('div', { class: 'hscroll' }, c.map((x) => h('div', { style: { width: '260px', flex: 'none' } }, collectionCard(x)))));
     }
     // 8. Комментарии недели
-    const cm = v(comments).content;
+    const cm = data.comments?.content || [];
     if (cm.length) {
-      body.append(sectionHead(t('comments_week')));
-      body.append(h('div', { class: 'list' }, cm.map((x) => commentItem(x, { kind: 'release', showTarget: true }))));
+      frag.append(sectionHead(t('comments_week')));
+      frag.append(h('div', { class: 'list' }, cm.map((x) => commentItem(x, { kind: 'release', showTarget: true }))));
     }
-    body.append(h('div', { style: { height: '30px' } }));
+    frag.append(h('div', { style: { height: '30px' } }));
+    body.replaceChildren(frag);
     if (instant) markAppeared(body);
+  }
+
+  let disposed = false;
+  ctx.setDispose(() => { disposed = true; });
+  async function load() {
+    body.replaceChildren(skeleton('discover', 0, { recs: auth.loggedIn }));
+    try {
+      const data = await remembered('discover:bundle', fetchDiscoverBundle, (fresh) => {
+        if (!disposed) renderBundle(fresh, true);
+      });
+      if (disposed) return;
+      const instant = await skeletonSettled(body);
+      if (disposed) return;
+      renderBundle(data, instant);
+    } catch (e) {
+      if (!disposed) body.replaceChildren(errorView(e, load));
+    }
   }
   ctx.setOnShow(() => {});
   load();
@@ -126,7 +152,7 @@ registerScreen('top', () => {
     ]));
 });
 
-registerScreen('watching', () => h('div', null, backToolbar(t('label_watching_now')), releaseList((page) => A.watching(page))));
+registerScreen('watching', () => h('div', null, backToolbar(t('label_watching_now')), releaseList((page) => A.watching(page), { remember: 'watching:0' })));
 
 // Рекомендации (Pagination: случайный старт, previous_page)
 registerScreen('recommendations', () => {
@@ -148,31 +174,45 @@ registerScreen('recommendations', () => {
 const DAYS = [['monday', 'Понедельник'], ['tuesday', 'Вторник'], ['wednesday', 'Среда'], ['thursday', 'Четверг'], ['friday', 'Пятница'], ['saturday', 'Суббота'], ['sunday', 'Воскресенье']];
 function scheduleHintShown() { try { return localStorage.getItem('anixart.pref.SCHEDULE_EPISODE') !== 'false'; } catch { return true; } }
 
-registerScreen('schedule', async () => {
+registerScreen('schedule', async (_p, ctx) => {
   const root = h('div', null, backToolbar(t('schedule')));
-  const r = await A.schedule();
-  let hint = true;
-  try { hint = localStorage.getItem('anixart.pref.SCHEDULE_EPISODE') !== 'false'; } catch { /* ignore */ }
-  if (hint) {
-    const card = h('div', { class: 'card', style: { margin: '6px var(--card-inset) 10px', display: 'flex', gap: '10px', alignItems: 'flex-start' } },
-      icon('ic_info_outline'), h('div', { class: 'grow muted' }, 'В расписании указаны дни недели, в которые выходят новые серии представленных релизов в Японии и Китае. Уже переведенные серии в озвучке и субтитрах появляются позже.'),
-      h('button', { class: 'icon-btn sm', onclick: () => { card.remove(); try { localStorage.setItem('anixart.pref.SCHEDULE_EPISODE', 'false'); } catch { /* ignore */ } } }, icon('ic_close')));
-    root.append(card);
+  const content = h('div');
+  root.append(content);
+  let disposed = false;
+  ctx?.setDispose?.(() => { disposed = true; });
+
+  function renderSchedule(r, instant = false) {
+    const frag = document.createDocumentFragment();
+    let hint = true;
+    try { hint = localStorage.getItem('anixart.pref.SCHEDULE_EPISODE') !== 'false'; } catch { /* ignore */ }
+    if (hint) {
+      const card = h('div', { class: 'card', style: { margin: '6px var(--card-inset) 10px', display: 'flex', gap: '10px', alignItems: 'flex-start' } },
+        icon('ic_info_outline'), h('div', { class: 'grow muted' }, 'В расписании указаны дни недели, в которые выходят новые серии представленных релизов в Японии и Китае. Уже переведенные серии в озвучке и субтитрах появляются позже.'),
+        h('button', { class: 'icon-btn sm', onclick: () => { card.remove(); try { localStorage.setItem('anixart.pref.SCHEDULE_EPISODE', 'false'); } catch { /* ignore */ } } }, icon('ic_close')));
+      frag.append(card);
+    }
+    const today = (new Date().getDay() + 6) % 7;
+    let any = false;
+    DAYS.forEach(([key, label], i) => {
+      const list = r[key] || [];
+      if (!list.length) return;
+      any = true;
+      frag.append(h('div', { class: `day-title ${i === today ? 'today' : ''}` }, label, i === today ? h('span', { style: { marginLeft: '8px', display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%', background: 'var(--green)', boxShadow: '0 0 0 4px color-mix(in srgb, var(--green) 30%, transparent)' } }) : null));
+      frag.append(h('div', { class: 'hscroll' }, list.map((rel) => h('div', { class: 'release-card', style: { width: '120px', flex: 'none' }, onclick: () => openRelease(rel) },
+        h('div', { class: 'poster', style: { width: '100%' } }, img(rel.image)),
+        h('div', { class: 't clamp2', style: { fontSize: '13px' } }, rel.title_ru || t('unnamed')),
+        h('div', { class: 'meta' }, episodesText(rel))))));
+      frag.append(h('div', { class: 'sep', style: { marginTop: '10px' } }));
+    });
+    if (!any) frag.append(emptyView('Расписание пусто'));
+    content.replaceChildren(frag);
+    if (instant) markAppeared(content);
   }
-  const today = (new Date().getDay() + 6) % 7;
-  let any = false;
-  DAYS.forEach(([key, label], i) => {
-    const list = r[key] || [];
-    if (!list.length) return;
-    any = true;
-    root.append(h('div', { class: `day-title ${i === today ? 'today' : ''}` }, label, i === today ? h('span', { style: { marginLeft: '8px', display: 'inline-block', width: '10px', height: '10px', borderRadius: '50%', background: 'var(--green)', boxShadow: '0 0 0 4px color-mix(in srgb, var(--green) 30%, transparent)' } }) : null));
-    root.append(h('div', { class: 'hscroll' }, list.map((rel) => h('div', { class: 'release-card', style: { width: '120px', flex: 'none' }, onclick: () => openRelease(rel) },
-      h('div', { class: 'poster', style: { width: '100%' } }, img(rel.image)),
-      h('div', { class: 't clamp2', style: { fontSize: '13px' } }, rel.title_ru || t('unnamed')),
-      h('div', { class: 'meta' }, episodesText(rel))))));
-    root.append(h('div', { class: 'sep', style: { marginTop: '10px' } }));
+
+  const r = await remembered('schedule', () => A.schedule(), (fresh) => {
+    if (!disposed) renderSchedule(fresh, true);
   });
-  if (!any) root.append(emptyView('Расписание пусто'));
+  renderSchedule(r, false);
   void gradeText;
   return root;
 }, () => [backToolbar(t('schedule')),

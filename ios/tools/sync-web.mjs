@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { optimizeWebDir } from '../../tools/minify-web.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = path.resolve(process.argv[2] || path.join(root, 'ios', 'AnixApp', 'www'));
@@ -195,4 +196,5 @@ if (!html.includes('<link rel="stylesheet" href="/css/app.css">')) throw new Err
 fs.writeFileSync(indexFile, html
   .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <script src="/ios/server.js"></script>')
   .replace('<link rel="stylesheet" href="/css/app.css">', '<link rel="stylesheet" href="/css/app.css">\n  <link rel="stylesheet" href="/ios/ios.css">'));
-console.log(`ios/sync-web: ${out}`);
+const stats = optimizeWebDir(out);
+console.log(`ios/sync-web: ${out} (${(stats.after / 1024).toFixed(0)} KB, -${(stats.saved / 1024).toFixed(0)} KB)`);

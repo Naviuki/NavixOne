@@ -585,7 +585,8 @@ registerScreen('episodes', async (params, ctx) => {
     const w = rowsEls.map((x) => x.classList.contains('watched'));
     // по возрастанию — строка после последней просмотренной, по убыванию — перед первой
     const next = sort === 2 ? (w.includes(true) ? Math.max(0, w.indexOf(true) - 1) : -1) : (w.includes(true) ? Math.min(w.lastIndexOf(true) + 1, rowsEls.length - 1) : -1);
-    const toRow = listEl.querySelector('.ep-row.current') || rowsEls[next] || null;
+    const focusRow = params.focusPos != null ? listEl.querySelector(`.ep-row[data-pos="${params.focusPos}"]`) : null;
+    const toRow = focusRow || listEl.querySelector('.ep-row.current') || rowsEls[next] || null;
     if (!toRow) return;
     // строку ищем по номеру серии на каждом шаге: список могут перерисовать (отметки), пока ждём показа
     const pos = toRow.dataset.pos;
@@ -594,9 +595,14 @@ registerScreen('episodes', async (params, ctx) => {
     // сразу и кадром позже; прокручиваем, когда строка уже на странице, через пару кадров после этого
     const t0 = performance.now(); let frames = 0;
     const scroll = () => {
-      if (!row()?.isConnected) { frames = 0; if (performance.now() - t0 < 5000) requestAnimationFrame(scroll); return; }
+      const targetEl = row();
+      if (!targetEl?.isConnected) { frames = 0; if (performance.now() - t0 < 5000) requestAnimationFrame(scroll); return; }
       if (++frames < 3) { requestAnimationFrame(scroll); return; }
-      row().scrollIntoView({ block: 'center' });
+      targetEl.scrollIntoView({ block: 'center' });
+      if (focusRow) {
+        targetEl.classList.add('ep-focus-pulse');
+        setTimeout(() => targetEl.classList.remove('ep-focus-pulse'), 1400);
+      }
     };
     requestAnimationFrame(scroll);
   }

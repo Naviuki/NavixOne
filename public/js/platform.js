@@ -13,19 +13,71 @@ export const APPLE = IOS || MAC
   || (typeof navigator !== 'undefined' && navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 export const PLATFORM_ID = IOS ? 'ios' : ANDROID ? 'android' : MAC ? 'macos' : LINUX ? 'linux' : 'windows';
 
-// Системное «Понижение прозрачности» (iOS UIAccessibility + CSS prefers-reduced-transparency на iOS/macOS)
+// Системное «Понижение прозрачности» / «Высокая контрастность» (iOS, macOS, Windows, Android, Linux, Web)
 export function isSystemReduceTransparency() {
   try {
     if (typeof window !== 'undefined' && window.__ANIX_REDUCE_TRANSPARENCY__ === true) return true;
     if (typeof window !== 'undefined' && window.anixIOS?.reduceTransparency?.() === true) return true;
-    if (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-transparency: reduce)').matches) return true;
+    if (typeof matchMedia === 'function') {
+      if (matchMedia('(prefers-reduced-transparency: reduce)').matches) return true;
+      if (matchMedia('(prefers-contrast: more)').matches) return true;
+    }
   } catch { /* ignore */ }
   return false;
 }
 
-// На устройствах Apple (iOS/iPadOS/macOS) «Авто» включает Жидкое стекло, если в системе не включено понижение прозрачности
+function supportsBackdropBlur() {
+  try {
+    if (typeof CSS === 'undefined' || typeof CSS.supports !== 'function') return true;
+    return CSS.supports('backdrop-filter', 'blur(2px)') || CSS.supports('-webkit-backdrop-filter', 'blur(2px)');
+  } catch { return true; }
+}
+
+// Явный сигнал ОС (Android 12+ / Pixel WindowManager.isCrossWindowBlurEnabled, Windows EnableTransparency,
+// iOS UIAccessibility.isReduceTransparencyEnabled, macOS AXReduceTransparency).
+// Возвращает true | false | null (если ОС не сообщила явно).
+export function readNativeSystemGlass() {
+  try {
+    if (typeof window !== 'undefined') {
+      if (typeof window.__ANIX_SYSTEM_GLASS__ === 'boolean') return window.__ANIX_SYSTEM_GLASS__;
+      const nat = window.anixartNative?.systemGlass?.();
+      if (typeof nat === 'boolean') return nat;
+      const andr = window.anixAndroid?.systemGlass?.();
+      if (andr === 1 || andr === true) return true;
+      if (andr === 0 || andr === false) return false;
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
+// Определение поддержки и системного статуса «Жидкого стекла» на всех платформах:
+// — Android 12+ (Google Pixel, One UI, HyperOS и др.): читает системный флаг размытия окон (isCrossWindowBlurEnabled)
+// — iOS / iPadOS / macOS: активно, пока не включено «Понижение прозрачности»
+// — Windows 10/11: читает системный переключатель «Эффекты прозрачности» (EnableTransparency)
+// — Linux / Браузер: активно при поддержке backdrop-filter, если не включено понижение прозрачности / контраст / экономия
+export function getSystemGlassInfo() {
+  if (!supportsBackdropBlur()) return { enabled: false, reason: 'unsupported' };
+  if (isSystemReduceTransparency()) return { enabled: false, reason: 'reduced' };
+  if (isTvDevice()) return { enabled: false, reason: 'tv' };
+  const nativeSignal = readNativeSystemGlass();
+  if (nativeSignal === true) return { enabled: true, reason: 'native-on' };
+  if (nativeSignal === false) return { enabled: false, reason: 'native-off' };
+  if (APPLE) return { enabled: true, reason: 'apple' };
+  // Мобильный браузер / Android <12: проверяем версию Android (12+) и объём памяти, чтобы не нагружать слабые устройства
+  if (ANDROID || /Android/i.test(_ua)) {
+    const m = /Android\s+(\d+)/i.exec(_ua);
+    const ver = m ? Number(m[1]) : 0;
+    const mem = typeof navigator !== 'undefined' ? Number(navigator.deviceMemory || 0) : 0;
+    if (ver >= 12 && (!mem || mem >= 3)) return { enabled: true, reason: 'android' };
+    return { enabled: false, reason: 'android-legacy' };
+  }
+  if (WINDOWS) return { enabled: true, reason: 'windows' };
+  if (LINUX) return { enabled: true, reason: 'linux' };
+  return { enabled: true, reason: 'web' };
+}
+
 export function systemPrefersLiquidGlass() {
-  return APPLE && !isSystemReduceTransparency();
+  return getSystemGlassInfo().enabled;
 }
 
 if (typeof document !== 'undefined') {

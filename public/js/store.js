@@ -5,9 +5,27 @@ import { has } from './platform.js';
 import { mergeRelease, epKey } from './sync-merge.js';
 
 let R = { strings: {}, plurals: {}, arrays: {} };
+const STR_CACHE_KEY = 'anixart.strings.v1';
 export async function loadStrings() {
+  try {
+    const cached = sessionStorage.getItem(STR_CACHE_KEY);
+    if (cached) {
+      const parsed = JSON.parse(cached);
+      if (parsed && parsed.strings) {
+        R = parsed;
+        // Тихое фоновое обновление на случай смены версии
+        fetch('/strings.json').then((r) => (r.ok ? r.text() : null)).then((txt) => {
+          if (!txt || txt === cached) return;
+          try { R = JSON.parse(txt); sessionStorage.setItem(STR_CACHE_KEY, txt); } catch { /* ignore */ }
+        }).catch(() => {});
+        return;
+      }
+    }
+  } catch { /* sessionStorage unavailable */ }
   const r = await fetch('/strings.json');
-  R = await r.json();
+  const txt = await r.text();
+  R = JSON.parse(txt);
+  try { sessionStorage.setItem(STR_CACHE_KEY, txt); } catch { /* quota */ }
 }
 
 function format(s, args) {
@@ -78,8 +96,10 @@ const DEFAULTS = {
   UI_SCALE: 100, // масштаб интерфейса в процентах (80–130) для всех платформ
   // Навигация, карточки, Жидкое стекло и зимнее оформление
   NAV_LAYOUT: 'auto', // 'auto' | 'side' | 'bottom' | 'dock' | 'capsule' | 'top'
-  NAV_SIZE: 'normal', // 'compact' | 'normal' | 'large'
-  CARD_SIZE: 'normal', // 'compact' | 'normal' | 'large'
+  NAV_SIZE: 'normal', // 'compact' | 'normal' | 'large' (обратная совместимость)
+  NAV_SCALE: 100, // гибкий размер панели навигации в процентах (70–140)
+  CARD_SIZE: 'normal', // 'compact' | 'normal' | 'large' (обратная совместимость)
+  CARD_SCALE: 100, // гибкий размер карточек аниме в процентах (65–145)
   NAV_TABS: null, // пользовательский порядок и видимость кнопок панели: [{ tab, hidden }]
   QUICK_CONTINUE: true, // плавающая панель «Продолжить просмотр»
   QUICK_CONTINUE_DISMISSED: '', // ключ скрытой записи (показывается снова при просмотре новой серии)
@@ -93,7 +113,8 @@ const DEFAULTS = {
   GLASS_TINT: 'none', // 'none' (бесцветное) или hex '#rrggbb'
   GLASS_TINT_STRENGTH: 28, // 0..80 % интенсивность оттенка стекла
   LICENSE_ACCEPT_ALL: false, // принимать уведомления о лицензии/регионе сразу для всех тайтлов
-  WINTER_MODE: 'auto', // 'auto' (1 дек — 31 янв) | 'on' | 'off'
+  WINTER_MODE: 'auto', // обратная совместимость: 'auto' | 'on' | 'off'
+  SEASON_MODE: 'auto', // 'auto' | 'winter' | 'spring' | 'summer' | 'autumn' | 'off'
   TV_MODE: 'auto', // 'auto' | 'on' | 'off'
   TV_HINTS: true, // компактная строка подсказок кнопок пульта в режиме Android TV
   // Генератор кадров (framegen.js): работает отдельно или в связке с апскейлером
@@ -118,16 +139,44 @@ const DEFAULTS = {
   THIRD_PARTY_PLAYER_PATH: '',
 };
 
+const prefCache = new Map();
+const prefRawSnap = new Map();
+const dbCache = new Map();
+const dbRawSnap = new Map();
+let epIndexSource = null;
+let epByRelease = new Map(); // releaseId → Map<epFullKey, Episode>
+try {
+  window.addEventListener('storage', (e) => {
+    if (!e.key) { prefCache.clear(); prefRawSnap.clear(); dbCache.clear(); dbRawSnap.clear(); epIndexSource = null; epByRelease.clear(); return; }
+    if (e.key.startsWith(PREFIX)) {
+      const k = e.key.slice(PREFIX.length);
+      prefCache.delete(k);
+      prefRawSnap.delete(k);
+    }
+    dbCache.delete(e.key);
+    dbRawSnap.delete(e.key);
+    if (e.key === 'anixart.db.episodes') { epIndexSource = null; epByRelease.clear(); }
+  });
+} catch { /* non-browser */ }
+
 export const prefs = {
   get(key) {
     try {
       const v = localStorage.getItem(PREFIX + key);
-      if (v == null) return DEFAULTS[key];
-      return JSON.parse(v);
+      if (prefCache.has(key) && prefRawSnap.get(key) === v) return prefCache.get(key);
+      const val = v == null ? DEFAULTS[key] : JSON.parse(v);
+      prefCache.set(key, val);
+      prefRawSnap.set(key, v);
+      return val;
     } catch { return DEFAULTS[key]; }
   },
   set(key, value) {
-    try { localStorage.setItem(PREFIX + key, JSON.stringify(value)); } catch { /* ignore */ }
+    prefCache.set(key, value);
+    try {
+      const raw = JSON.stringify(value);
+      localStorage.setItem(PREFIX + key, raw);
+      prefRawSnap.set(key, raw);
+    } catch { /* ignore */ }
   },
   applyToggles(tg) {
     if (!tg) return;
@@ -173,8 +222,46 @@ export function applyTheme() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 
 // ---------------- Локальная БД ----------------
-function load(key, def) { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? def; } catch { return def; } }
-function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ } }
+function load(key, def) {
+  try {
+    const raw = localStorage.getItem(key);
+    if (dbCache.has(key) && dbRawSnap.get(key) === raw) return dbCache.get(key);
+    const parsed = raw ? (JSON.parse(raw) ?? def) : def;
+    dbCache.set(key, parsed);
+    dbRawSnap.set(key, raw);
+    if (key === 'anixart.db.episodes') { epIndexSource = null; epByRelease.clear(); }
+    return parsed;
+  } catch { return def; }
+}
+function save(key, v) {
+  dbCache.set(key, v);
+  try {
+    const raw = JSON.stringify(v);
+    localStorage.setItem(key, raw);
+    dbRawSnap.set(key, raw);
+  } catch { /* ignore */ }
+}
+
+function indexEpisode(k, e) {
+  if (!e || e.releaseId == null) return;
+  let bucket = epByRelease.get(e.releaseId);
+  if (!bucket) { bucket = new Map(); epByRelease.set(e.releaseId, bucket); }
+  bucket.set(k, e);
+}
+
+function ensureEpIndex(all) {
+  if (epIndexSource === all) return epByRelease;
+  epByRelease = new Map();
+  for (const [k, e] of Object.entries(all)) indexEpisode(k, e);
+  epIndexSource = all;
+  return epByRelease;
+}
+
+function episodesOfRelease(r) {
+  const all = load('anixart.db.episodes', {});
+  const bucket = ensureEpIndex(all).get(r);
+  return bucket ? bucket.values() : [];
+}
 
 // Серия досмотрена, если до конца осталось меньше этого (когда источник не отметил эндинг)
 const FINISH_LEFT_MS = 120000;
@@ -200,25 +287,28 @@ export const db = {
   getEpisode(r, s, p) { return this.episodes()[this.episodeKey(r, s, p)] || null; },
   putEpisode(r, s, p, patch) {
     const all = this.episodes();
+    ensureEpIndex(all);
     const k = this.episodeKey(r, s, p);
-    all[k] = { releaseId: r, sourceId: s, position: p, playbackPosition: 0, isWatched: false, ...(all[k] || {}), ...patch, at: stamp() };
+    const next = { releaseId: r, sourceId: s, position: p, playbackPosition: 0, isWatched: false, ...(all[k] || {}), ...patch, at: stamp() };
+    all[k] = next;
+    indexEpisode(k, next);
     save('anixart.db.episodes', all);
     changed(r, [epKey(s, p)]);
-    return all[k];
+    return next;
   },
   // Место в серии в любой озвучке: в этой озвучке серию не начинали, а в другой смотрели — продолжить с того же
   // места (номер серии один и тот же). Последнее по времени (savedAt), у старых записей — самое дальнее
   positionAnySource(r, p) {
     let best = null;
-    for (const e of Object.values(this.episodes())) {
-      if (e.releaseId !== r || e.position !== p || !(e.playbackPosition > 0)) continue;
+    for (const e of episodesOfRelease(r)) {
+      if (e.position !== p || !(e.playbackPosition > 0)) continue;
       if (!best || (e.savedAt || 0) > (best.savedAt || 0) || ((e.savedAt || 0) === (best.savedAt || 0) && e.playbackPosition > best.playbackPosition)) best = e;
     }
     return best ? best.playbackPosition : 0;
   },
   watchedOf(r, s) {
     const out = {};
-    for (const e of Object.values(this.episodes())) if (e.releaseId === r && e.sourceId === s && e.isWatched) out[e.position] = e.playbackPosition || 0;
+    for (const e of episodesOfRelease(r)) if (e.sourceId === s && e.isWatched) out[e.position] = e.playbackPosition || 0;
     return out;
   },
   // Самая дальняя серия после pos, отмеченная просмотренной не здесь — пришла с сервера (смотрели на телефоне) или
@@ -227,8 +317,8 @@ export const db = {
   // только в источнике последней серии (sourceId): так приходят отметки с сервера, а свои в другой озвучке — нет
   markedAfter(r, pos, since, sourceId) {
     let best = 0;
-    for (const e of Object.values(this.episodes())) {
-      if (e.releaseId !== r || !e.isWatched || e.position <= pos || e.startedAt || e.savedAt || e.playbackPosition || e.finished) continue; // место или −1 («до конца») — смотрели здесь
+    for (const e of episodesOfRelease(r)) {
+      if (!e.isWatched || e.position <= pos || e.startedAt || e.savedAt || e.playbackPosition || e.finished) continue; // место или −1 («до конца») — смотрели здесь
       if (e.markedAt != null ? e.markedAt < since : e.sourceId !== sourceId) continue;
       if (e.position > best) best = e.position;
     }
@@ -237,15 +327,18 @@ export const db = {
   // Отметки всего аниме — в любой озвучке и источнике (номер серии один и тот же)
   watchedOfRelease(r) {
     const out = new Set();
-    for (const e of Object.values(this.episodes())) if (e.releaseId === r && e.isWatched) out.add(e.position);
+    for (const e of episodesOfRelease(r)) if (e.isWatched) out.add(e.position);
     return out;
   },
   setAllWatched(r, s, positions, watched) {
     const all = this.episodes();
+    ensureEpIndex(all);
     for (const p of positions) {
       const k = this.episodeKey(r, s, p);
-      all[k] = { releaseId: r, sourceId: s, position: p, playbackPosition: 0, ...(all[k] || {}), isWatched: watched, at: stamp() };
-      if (!watched) Object.assign(all[k], { playbackPosition: 0, finished: false });
+      const next = { releaseId: r, sourceId: s, position: p, playbackPosition: 0, ...(all[k] || {}), isWatched: watched, at: stamp() };
+      if (!watched) Object.assign(next, { playbackPosition: 0, finished: false });
+      all[k] = next;
+      indexEpisode(k, next);
     }
     save('anixart.db.episodes', all);
     changed(r, positions.map((p) => epKey(s, p)));
@@ -253,8 +346,8 @@ export const db = {
   // Снять отметку серии во всех источниках аниме; возвращает источники, где она стояла (снять и на сервере)
   unwatchEverywhere(r, p) {
     const all = this.episodes(); const sources = [];
-    for (const e of Object.values(all)) {
-      if (e.releaseId !== r || e.position !== p || !e.isWatched) continue;
+    for (const e of episodesOfRelease(r)) {
+      if (e.position !== p || !e.isWatched) continue;
       sources.push(e.sourceId);
       Object.assign(e, { isWatched: false, playbackPosition: 0, finished: false, at: stamp() });
     }
@@ -275,8 +368,13 @@ export const db = {
   },
   // Прогресс серии в любом источнике аниме (отметки общие для всех озвучек): сначала — в этом источнике
   progressAny(r, p, preferSource) {
-    const sources = [preferSource, ...Object.values(this.episodes()).filter((e) => e.releaseId === r && e.position === p && e.sourceId !== preferSource).map((e) => e.sourceId)];
-    for (const s of sources) { const pr = this.progress(r, s, p); if (pr && (pr.pos || pr.toEnd)) return pr; }
+    const first = this.progress(r, preferSource, p);
+    if (first && (first.pos || first.toEnd)) return first;
+    for (const e of episodesOfRelease(r)) {
+      if (e.position !== p || e.sourceId === preferSource) continue;
+      const pr = this.progress(r, e.sourceId, p);
+      if (pr && (pr.pos || pr.toEnd)) return pr;
+    }
     return null;
   },
   // Выбранные озвучка и источник аниме — запоминаются сразу при выборе (чипы), ещё до запуска серии
@@ -319,9 +417,9 @@ export const db = {
   syncRecord(r, keys = null) {
     const want = keys && new Set(keys);
     const eps = {};
-    for (const e of Object.values(this.episodes())) {
+    for (const e of episodesOfRelease(r)) {
       const k = epKey(e.sourceId, e.position);
-      if (e.releaseId === r && (!want || want.has(k))) eps[k] = e;
+      if (!want || want.has(k)) eps[k] = e;
     }
     return { last: !want || want.has('last') ? this.lastWatched(r) : null, eps };
   },
@@ -343,7 +441,11 @@ export const db = {
       const { rel, changed: got, lastChanged } = mergeRelease({ last: lw[r] || null, eps: byRel[r] || {} }, { last, eps });
       if (!got) continue;
       out.push(r);
-      for (const e of Object.values(rel.eps)) all[this.episodeKey(r, e.sourceId, e.position)] = e;
+      for (const e of Object.values(rel.eps)) {
+        const k = this.episodeKey(r, e.sourceId, e.position);
+        all[k] = e;
+        if (epIndexSource === all) indexEpisode(k, e);
+      }
       if (lastChanged) {
         lw[r] = rel.last;
         const { typeId, sourceId, typeName, sourceName, typeIcon } = rel.last;

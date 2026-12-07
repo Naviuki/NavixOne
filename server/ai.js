@@ -29,6 +29,7 @@ memory.init(WORK_DIR);
 const GEMINI_MODELS = ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'];
 const DEFAULT_GEMINI_MODEL = 'gemini-4-hydrogen';
 const BLOCKED_HOSTS = new Set(['169.254.169.254', '169.254.170.2', 'metadata.google.internal', 'metadata.goog', '0.0.0.0']);
+const OAUTH_TTL_MS = 10 * 60 * 1000;
 
 let acp = null; // ESM-модуль ACP SDK
 let genaiMod = null; // ESM-модуль @google/genai
@@ -39,6 +40,7 @@ const pendingPermissions = new Map(); // id → resolve
 const pendingTools = new Map(); // id → { resolve, timer }
 const sessions = new Map(); // sessionId → { kind, mcpKey, provider, profile, tools, history, abort, ... }
 const mcpKeys = new Map(); // ключ MCP-эндпоинта → { tools, profileId }
+const oauthStates = new Map(); // state → { verifier, origin, createdAt }
 let serverPort = 0;
 let log = [];
 
@@ -50,17 +52,176 @@ function emit(event) {
 }
 function note(line) { log.push(`${new Date().toISOString()} ${line}`); if (log.length > 300) log = log.slice(-300); }
 
+function isBlockedHost(host) {
+  if (!host || BLOCKED_HOSTS.has(host)) return true;
+  if (host.startsWith('169.254.')) return true;
+  if (/^(fe80|fc|fd)[0-9a-f]*:/i.test(host)) return true;
+  return false;
+}
+
 function validateCustomBaseUrl(raw) {
   const s = String(raw || '').trim();
   if (!s) throw new Error('Укажите адрес API (Base URL)');
   let u;
   try { u = new URL(s); } catch { throw new Error('Некорректный формат URL'); }
   if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Разрешены только http:// и https://');
+  if (u.username || u.password) throw new Error('Не указывайте учётные данные в URL');
   const host = (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-  if (!host || BLOCKED_HOSTS.has(host) || host.startsWith('169.254.')) {
+  if (isBlockedHost(host)) {
     throw new Error('Этот адрес запрещён по соображениям безопасности');
   }
   return u.toString().replace(/\/+$/, '');
+}
+
+function validateCallbackOrigin(raw) {
+  const fallback = `http://127.0.0.1:${serverPort || 3000}`;
+  const s = String(raw || '').trim();
+  if (!s) return fallback;
+  try {
+    const u = new URL(s);
+    if (u.username || u.password) return fallback;
+    const host = (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
+    if (u.protocol === 'http:' && (host === '127.0.0.1' || host === 'localhost')) return u.origin;
+    if (u.protocol === 'https:' && !isBlockedHost(host)) return u.origin;
+  } catch { /* fallback */ }
+  return fallback;
+}
+
+function providerHeaders(baseUrl, apiKey, extra = {}) {
+  const headers = { ...extra };
+  const key = String(apiKey || '').trim();
+  if (key) headers.Authorization = `Bearer ${key}`;
+  try {
+    const host = new URL(baseUrl).hostname.toLowerCase();
+    if (host === 'openrouter.ai' || host.endsWith('.openrouter.ai')) {
+      headers['HTTP-Referer'] = 'https://navixone.app';
+      headers['X-Title'] = 'NavixOne';
+    }
+  } catch { /* ignore */ }
+  return headers;
+}
+
+function pruneOauthStates() {
+  const now = Date.now();
+  for (const [k, v] of oauthStates) {
+    if (now - v.createdAt > OAUTH_TTL_MS) oauthStates.delete(k);
+  }
+  while (oauthStates.size > 64) {
+    const first = oauthStates.keys().next().value;
+    if (first === undefined) break;
+    oauthStates.delete(first);
+  }
+}
+
+function startOpenRouterOauth(rawOrigin) {
+  pruneOauthStates();
+  const origin = validateCallbackOrigin(rawOrigin);
+  const state = crypto.randomBytes(16).toString('hex');
+  const verifier = crypto.randomBytes(32).toString('base64url');
+  const challenge = crypto.createHash('sha256').update(verifier).digest('base64url');
+  oauthStates.set(state, { verifier, origin, createdAt: Date.now() });
+  const callbackUrl = `${origin}/ai/oauth/openrouter/callback?state=${encodeURIComponent(state)}`;
+  const authUrl = `https://openrouter.ai/auth?callback_url=${encodeURIComponent(callbackUrl)}&code_challenge=${encodeURIComponent(challenge)}&code_challenge_method=S256`;
+  return { url: authUrl, state };
+}
+
+function oauthHtmlPage(ok, title, subtitle, payload, targetOrigin) {
+  const safePayload = payload ? JSON.stringify(payload).replace(/</g, '\\u003c') : 'null';
+  const safeOrigin = JSON.stringify(targetOrigin || '*').replace(/</g, '\\u003c');
+  return `<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>${title}</title>
+<style>
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111114;color:#f4f4f6;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:24px;box-sizing:border-box}
+  .card{max-width:420px;width:100%;background:#1b1b20;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:26px 24px;text-align:center;box-shadow:0 18px 48px rgba(0,0,0,.45)}
+  .dot{width:46px;height:46px;border-radius:14px;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;font-size:22px;background:${ok ? 'rgba(74,222,128,.14)' : 'rgba(248,113,113,.14)'};color:${ok ? '#4ade80' : '#f87171'}}
+  h1{margin:0 0 8px;font-size:18px;font-weight:600}
+  p{margin:0;font-size:14px;line-height:1.45;color:rgba(244,244,246,.72)}
+</style></head>
+<body><div class="card"><div class="dot">${ok ? '✓' : '!'}</div><h1>${title}</h1><p>${subtitle}</p></div>
+<script>
+  try {
+    var p = ${safePayload};
+    if (p && window.opener) window.opener.postMessage(p, ${safeOrigin});
+  } catch (e) {}
+  ${ok ? 'setTimeout(function(){ try { window.close(); } catch(e) {} }, 1100);' : ''}
+</script></body></html>`;
+}
+
+async function handleOpenRouterCallback(res, url) {
+  pruneOauthStates();
+  const state = String(url.searchParams.get('state') || '');
+  const code = String(url.searchParams.get('code') || '');
+  const entry = oauthStates.get(state);
+  if (state) oauthStates.delete(state);
+
+  const sendHtml = (status, html) => {
+    res.writeHead(status, {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+      'Referrer-Policy': 'no-referrer',
+    });
+    res.end(html);
+  };
+
+  if (!entry || !code || Date.now() - entry.createdAt > OAUTH_TTL_MS) {
+    if (state) emit({ type: 'openrouter_auth', state, ok: false, error: 'Сессия входа устарела или недействительна' });
+    return sendHtml(400, oauthHtmlPage(false, 'Сессия входа истекла', 'Закройте это окно и нажмите «Войти через Google / GitHub» в приложении ещё раз.', null, null));
+  }
+
+  try {
+    const r = await fetch('https://openrouter.ai/api/v1/auth/keys', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code, code_verifier: entry.verifier, code_challenge_method: 'S256' }),
+      signal: AbortSignal.timeout(15000),
+    });
+    const j = await r.json().catch(() => ({}));
+    const key = j && typeof j.key === 'string' ? j.key.trim() : '';
+    if (!r.ok || !key) {
+      const msg = (j && (j.error?.message || j.error || j.message)) || `HTTP ${r.status}`;
+      note(`openrouter oauth exchange failed: ${String(msg).slice(0, 120)}`);
+      emit({ type: 'openrouter_auth', state, ok: false, error: 'Не удалось завершить вход через OpenRouter' });
+      return sendHtml(502, oauthHtmlPage(false, 'Не удалось завершить вход', 'Попробуйте снова из приложения NavixOne.', { type: 'anix-openrouter-auth', state, ok: false, error: 'exchange_failed' }, entry.origin));
+    }
+    note('openrouter oauth connected');
+    emit({ type: 'openrouter_auth', state, ok: true, key });
+    return sendHtml(200, oauthHtmlPage(true, 'OpenRouter подключён', 'Аккаунт успешно привязан к NavixOne. Можно вернуться в приложение и закрыть эту вкладку.', { type: 'anix-openrouter-auth', state, ok: true, key }, entry.origin));
+  } catch (e) {
+    note(`openrouter oauth error: ${errText(e)}`);
+    emit({ type: 'openrouter_auth', state, ok: false, error: 'Ошибка соединения с OpenRouter' });
+    return sendHtml(502, oauthHtmlPage(false, 'Ошибка соединения', 'Не удалось связаться с сервером OpenRouter. Попробуйте ещё раз.', { type: 'anix-openrouter-auth', state, ok: false, error: 'network_error' }, entry.origin));
+  }
+}
+
+async function detectLocalProviders() {
+  const probes = [
+    (async () => {
+      try {
+        const r = await fetch('http://127.0.0.1:11434/api/tags', { signal: AbortSignal.timeout(1800) });
+        if (!r.ok) return null;
+        const j = await r.json().catch(() => ({}));
+        const models = Array.isArray(j.models) ? j.models.map((m) => m.name || m.model).filter(Boolean).slice(0, 30) : [];
+        return { kind: 'ollama', name: 'Ollama (локально)', baseUrl: 'http://127.0.0.1:11434/v1', models };
+      } catch {
+        return null;
+      }
+    })(),
+    (async () => {
+      try {
+        const r = await fetch('http://127.0.0.1:1234/v1/models', { signal: AbortSignal.timeout(1800) });
+        if (!r.ok) return null;
+        const j = await r.json().catch(() => ({}));
+        const models = Array.isArray(j.data) ? j.data.map((m) => m.id).filter(Boolean).slice(0, 30) : [];
+        return { kind: 'lmstudio', name: 'LM Studio (локально)', baseUrl: 'http://127.0.0.1:1234/v1', models };
+      } catch {
+        return null;
+      }
+    })(),
+  ];
+  const found = (await Promise.all(probes)).filter(Boolean);
+  return { found };
 }
 
 async function loadGenAI() {
@@ -400,9 +561,7 @@ async function runOpenAiTurn(sess, userText) {
   const model = String(sess.provider.model || '').trim();
   if (!model) throw new Error('Укажите название модели в настройках провайдера');
 
-  const headers = { 'Content-Type': 'application/json' };
-  const apiKey = String(sess.provider.apiKey || '').trim();
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const headers = providerHeaders(baseUrl, sess.provider.apiKey, { 'Content-Type': 'application/json' });
 
   const allTools = [...(sess.tools || []), ...memory.TOOLS];
   const oaiTools = allTools.map((t) => ({
@@ -600,14 +759,19 @@ async function fetchModelsList(provider) {
   }
   const baseUrl = validateCustomBaseUrl(provider.baseUrl);
   const endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl.replace(/\/chat\/completions$/i, '/models') : `${baseUrl}/models`;
-  const headers = {};
-  const apiKey = String(provider.apiKey || '').trim();
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const headers = providerHeaders(baseUrl, provider.apiKey);
   const r = await fetch(endpoint, { headers, signal: AbortSignal.timeout(12000) });
   if (!r.ok) throw new Error(`HTTP ${r.status}`);
   const j = await r.json();
-  const list = Array.isArray(j.data) ? j.data.map((m) => m.id).filter(Boolean) : Array.isArray(j.models) ? j.models.map((m) => m.name || m.id).filter(Boolean) : [];
-  return { models: list.sort().slice(0, 120) };
+  const rawList = Array.isArray(j.data) ? j.data.map((m) => m.id).filter(Boolean) : Array.isArray(j.models) ? j.models.map((m) => m.name || m.id).filter(Boolean) : [];
+  const unique = [...new Set(rawList)];
+  const freeModels = unique.filter((id) => id === 'openrouter/free' || /:free$/i.test(id)).sort();
+  if (freeModels.length) {
+    const rest = unique.filter((id) => id !== 'openrouter/free' && !/:free$/i.test(id)).sort();
+    const prioritized = [...new Set(['openrouter/free', ...freeModels, ...rest])];
+    return { models: prioritized.slice(0, 150), freeModels: [...new Set(['openrouter/free', ...freeModels])].slice(0, 80) };
+  }
+  return { models: unique.sort().slice(0, 120), freeModels: [] };
 }
 
 async function testProvider(provider) {
@@ -635,9 +799,7 @@ async function testProvider(provider) {
   const endpoint = /\/chat\/completions$/i.test(baseUrl) ? baseUrl : `${baseUrl}/chat/completions`;
   const model = String(provider.model || '').trim();
   if (!model) throw new Error('Укажите модель');
-  const headers = { 'Content-Type': 'application/json' };
-  const apiKey = String(provider.apiKey || '').trim();
-  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const headers = providerHeaders(baseUrl, provider.apiKey, { 'Content-Type': 'application/json' });
   const r = await fetch(endpoint, {
     method: 'POST',
     headers,
@@ -703,6 +865,9 @@ async function handleAi(req, res, url) {
     return;
   }
   if (p === '/ai/log') return json(res, 200, log);
+  if (p === '/ai/oauth/openrouter/callback' && req.method === 'GET') {
+    return handleOpenRouterCallback(res, url);
+  }
   if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
   const body = await readJson(req).catch(() => ({}));
   try {
@@ -719,6 +884,8 @@ async function handleAi(req, res, url) {
         });
       }
       case '/ai/login': login(body.kind); return json(res, 200, { ok: true });
+      case '/ai/oauth/openrouter/start': return json(res, 200, startOpenRouterOauth(body.origin));
+      case '/ai/detect-local': return json(res, 200, await detectLocalProviders());
       case '/ai/memory': {
         const pid = body.profileId;
         if (body.op === 'delete') return json(res, 200, memory.remove(pid, body.id));

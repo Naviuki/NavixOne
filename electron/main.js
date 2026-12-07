@@ -1,9 +1,10 @@
 'use strict';
 // Десктопное приложение (Windows / macOS / Linux): поднимает локальный сервер (прокси к бекенду Anixart)
 // внутри процесса и открывает фронтенд в окне Chromium.
-const { app, BrowserWindow, shell, Menu, nativeImage, session, ipcMain } = require('electron');
+const { app, BrowserWindow, shell, Menu, nativeImage, session, ipcMain, nativeTheme, systemPreferences } = require('electron');
 const path = require('path');
 const fs = require('fs');
+const { execFileSync } = require('child_process');
 const { start } = require('../server');
 const trt = require('./trt'); // ускорение апскейла на тензорных ядрах NVIDIA (Windows)
 const { attachWebQuality } = require('./web-quality'); // веб-плеер: качество по «Приоритету качества»
@@ -38,6 +39,42 @@ ipcMain.handle('titlebar-colors', (e, { color, symbolColor, height = TITLEBAR_H 
   w.setTitleBarOverlay({ color, symbolColor, height: Math.max(24, Math.min(80, Math.round(height) || TITLEBAR_H)) });
   return true;
 });
+
+// Системная прозрачность/стекло ОС: Windows (EnableTransparency в Personalize), macOS (Reduce Transparency), Linux (prefers-reduced-transparency)
+function readDesktopSystemGlass() {
+  try {
+    if (nativeTheme && nativeTheme.shouldUseHighContrastColors) return false;
+    if (IS_WIN) {
+      const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'EnableTransparency'], { encoding: 'utf8', timeout: 800, windowsHide: true });
+      const m = /EnableTransparency\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(out);
+      if (m) return parseInt(m[1], 16) !== 0;
+      return true;
+    }
+    if (IS_MAC) {
+      if (systemPreferences && typeof systemPreferences.getUserDefault === 'function') {
+        if (systemPreferences.getUserDefault('reduceTransparency', 'boolean')) return false;
+      }
+      return true;
+    }
+  } catch { /* fallback to CSS media query */ }
+  return null;
+}
+
+let lastSystemGlass = readDesktopSystemGlass();
+function broadcastSystemGlass() {
+  const next = readDesktopSystemGlass();
+  if (next === lastSystemGlass) return;
+  lastSystemGlass = next;
+  if (typeof next === 'boolean' && win && !win.isDestroyed()) {
+    win.webContents.send('system-glass', next);
+  }
+}
+try {
+  nativeTheme?.on?.('updated', broadcastSystemGlass);
+  if (IS_MAC && systemPreferences?.subscribeNotification) {
+    systemPreferences.subscribeNotification('AXReduceTransparencyStatusDidChange', broadcastSystemGlass);
+  }
+} catch { /* ignore */ }
 
 // Порт должен быть постоянным: localStorage (вход, настройки, история серий) привязан к origin вместе с портом.
 // Запасные порты — на случай, если основной занят чужой программой; 0 — крайний вариант.
@@ -123,7 +160,10 @@ async function createWindow() {
       sandbox: true,
       nodeIntegration: false,
       preload: path.join(__dirname, 'preload.js'),
-      additionalArguments: customTitlebar ? [TITLEBAR_ARG] : [],
+      additionalArguments: [
+        ...(customTitlebar ? [TITLEBAR_ARG] : []),
+        ...(typeof lastSystemGlass === 'boolean' ? [`--anix-sys-glass=${lastSystemGlass ? '1' : '0'}`] : []),
+      ],
     },
   };
   if (IS_WIN) {

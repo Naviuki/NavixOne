@@ -34,16 +34,29 @@
     "appId": "com.naviuki.navixone",
     "productName": "NavixOne",
     "electronVersion": "45.0.0",
+    "compression": "maximum",
+    "electronLanguages": [
+      "ru",
+      "en-US"
+    ],
+    "afterPack": "electron/after-pack.js",
     "directories": {
       "output": "release",
       "buildResources": "build"
     },
     "files": [
       "electron/**",
+      "!electron/after-pack.js",
       "server/**",
       "public/**",
       "!public/assets/aistudio/**",
       "!**/.impeccable/**",
+      "!**/*.map",
+      "!**/*.d.ts",
+      "!**/*.d.mts",
+      "!**/*.d.cts",
+      "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme,HISTORY.md}",
+      "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,docs,.github}/**",
       "package.json",
       "config.local.json"
     ],
@@ -96,6 +109,9 @@
       "category": "public.app-category.entertainment",
       "hardenedRuntime": false,
       "gatekeeperAssess": false,
+      "files": [
+        "!public/models/upscale-onnx/**"
+      ],
       "target": [
         {
           "target": "dmg",
@@ -119,6 +135,9 @@
       "category": "AudioVideo",
       "maintainer": "Naviuki <https://github.com/Naviuki/navixone>",
       "synopsis": "Неофициальный клиент Anixart",
+      "files": [
+        "!public/models/upscale-onnx/**"
+      ],
       "desktop": {
         "entry": {
           "Name": "NavixOne",
@@ -178,7 +197,8 @@
       }
     ],
     "asarUnpack": [
-      "node_modules/**"
+      "node_modules/@agentclientprotocol/**",
+      "node_modules/@anthropic-ai/claude-agent-sdk*/**"
     ]
   },
   "devDependencies": {

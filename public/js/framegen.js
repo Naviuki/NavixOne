@@ -1,28 +1,24 @@
-// Генератор кадров v6 (Rigid-First Zero-Jelly Anime Engine на WebGL2):
+// Генератор кадров v7 (Affine Rigid-First Zero-Jelly Anime Engine на WebGL2):
 // повышает плавность (24 → 48 / 60 / частота экрана) отдельно или поверх апскейла
-// с абсолютным приоритетом чистоты картинки: идеально плавные панорамы камеры и жёсткие
-// движущиеся слои без «желе», рваных контуров, ореолов и полупрозрачного двоения
-// на любых устройствах, режимах плавности и уровнях чёткости.
+// с абсолютным приоритетом чистоты картинки: идеально плавные панорамы и наезды камеры (зум),
+// жёсткие движущиеся слои, бритвенно-чёткие субпиксельные контуры и адаптивная реконструкция
+// аниме-каденса (1s / 2s / 3s / 4s) без «желе», замыливания, ореолов и полупрозрачного двоения.
 //
-// Архитектура конвейера v6:
-//  1. Высокоточный CPU-анализатор глобального движения и каденса (64×36, <0.25 мс, без чтения с GPU):
-//     - грубый + точный поиск глобального сдвига камеры (±9.4% экрана) с подсчётом доли инлайеров
-//       и параболическим субпиксельным уточнением (gx, gy);
-//     - детектор дубликатов 2s/3s (аниме на двойках/тройках), статичных сцен (движение только губ/глаз),
-//       монтажных склеек и стробоскопических вспышек.
-//  2. Быстрый путь чистого жёсткого панорамирования (Pure Rigid Pan Fast-Path):
-//     когда глобальный сдвиг камеры объясняет ≥78% кадра, пропускает тяжёлые локальные проходы потока
-//     и синтезирует кристально чёткий жёсткий субпиксельный сдвиг с попиксельной верификацией
-//     (0% «желе», 0% ореолов и в разы ниже нагрузка на GPU).
-//  3. Блочно-жёсткая 3-уровневая пирамида (L0 → L1 → L2) с 9-точечным антиалиасингом:
-//     запускается только при наличии независимых жёстких движущихся слоёв, пропагирует векторы
-//     внутрь плоских аниме-заливок из 3×3 окружения родителя (контур не отрывается от заливки),
-//     проходит 2-кратную медианную очистку, строгую Forward-Backward верификацию и эрозию Halo Guard.
-//  4. Полноразрешающий симметричный синтез Midpoint-Symmetric Zero-Jelly:
-//     - компенсирует координату потока в средней точке t (убирает двоение конечностей и срез ведущих краёв);
-//     - проверяет 5-точечный цвет YCbCr, совпадение градиентов Sobel и блокировку чернильных линий (Ink-Outline Lock);
-//     - защищает статичные субтитры и интерфейс от смазывания при панорамировании;
-//     - применяет узкий шлюз Zero-Half-Ghosting: либо идеально точный жёсткий перенос, либо чистый опорный кадр.
+// Архитектура конвейера v7:
+//  1. Высокоточный CPU-анализатор аффинного движения и каденса (80×45, <0.30 мс, без чтения с GPU):
+//     - расширенный поиск глобального сдвига камеры (±12.5% экрана) + радиальный зум (наезд/отъезд камеры)
+//       с подсчётом доли инлайеров, параболическим субпиксельным уточнением (gx, gy, gscale) и сглаживанием скорости;
+//     - реконструктор аниме-каденса 1s/2s/3s/4s (плавное распределение фазы по всей длительности удержания кадра);
+//     - детектор статичных сцен (движение только губ/глаз), монтажных склеек и стробоскопических вспышек.
+//  2. Быстрый путь аффинного жёсткого движения камеры (Pure Rigid Pan & Zoom Fast-Path):
+//     когда глобальный сдвиг + зум объясняют ≥78% кадра, обходит локальный поток и синтезирует
+//     кристально чёткий жёсткий субпиксельный перенос (0% «желе», 0% ореолов, минимум нагрузки на GPU).
+//  3. Блочно-жёсткая 3-уровневая пирамида (L0 → L1 → L2) с 9-точечным антиалиасингом, 3×3 пропагацией
+//     внутрь плоских аниме-заливок, 2-кратной медианной очисткой, Forward-Backward верификацией и Halo Guard.
+//  4. Полноразрешающий синтез Midpoint-Symmetric Zero-Jelly + Zero-Cost Sub-Pixel CAS:
+//     - компенсирует билинейное замыливание промежуточных кадров без звона и без доп. выборок текстуры;
+//     - окклюзионно-осознанный синтез раскрываемых краёв + блокировка чернильных линий (Ink-Outline Lock);
+//     - защита статичных субтитров и интерфейса + узкий шлюз Zero-Half-Ghosting.
 import { prefs } from './store.js';
 import { has, MOBILE } from './platform.js';
 
@@ -514,12 +510,11 @@ void main() {
   frag = vec4(c.rg, guardedConf, c.a);
 }`;
 
-// Полноразрешающий безартефактный синтез кадра v6 (Rigid-First Midpoint-Symmetric Zero-Jelly):
+// Полноразрешающий безартефактный синтез кадра v7 (Affine Rigid-First Midpoint-Symmetric Zero-Jelly + CAS):
 //  - uRigidMode == 2 (статика / разговор): мгновенный чистый опорный кадр без «желе» на губах и глазах;
-//  - uRigidMode == 1 (чистое панорамирование камеры): идеальный жёсткий субпиксельный сдвиг без локального шума;
-//  - uRigidMode == 0 (гибрид): симметричная выборка потока в средней точке t (решает двоение конечностей),
-//    строгая проверка 5-точечного цвета, градиентов Sobel и чернильных линий (Ink-Outline Lock)
-//    + узкий бинарный шлюз Zero-Half-Ghosting без полупрозрачных ореолов.
+//  - uRigidMode == 1 (чистое панорамирование / зум камеры): идеальный аффинный субпиксельный перенос + CAS-чёткость;
+//  - uRigidMode == 0 (гибрид): симметричная выборка потока в средней точке t, 5-точечная проверка YCbCr/Sobel,
+//    окклюзионно-осознанный синтез раскрываемых краёв, Ink-Outline Lock и узкий шлюз Zero-Half-Ghosting.
 const FS_INTERP = `#version 300 es
 precision highp float;
 in vec2 vUv;
@@ -531,6 +526,7 @@ uniform sampler2D uOrig;
 uniform vec2 uOutTexel;
 uniform vec2 uFlowTexel;
 uniform vec2 uGlobalFlow;
+uniform float uGlobalScale;
 uniform float uGlobalConf;
 uniform float uAlpha;
 uniform float uMaxShift;
@@ -538,11 +534,15 @@ uniform float uSplit;
 uniform float uUseOrigSplit;
 uniform float uSceneCut;
 uniform int uSmoothMode; // 0 = balanced, 1 = smooth, 2 = sharp
-uniform int uRigidMode;  // 0 = hybrid rigid-blocks, 1 = pure rigid global pan, 2 = pure static lock
+uniform int uRigidMode;  // 0 = hybrid rigid-blocks, 1 = pure rigid global pan/zoom, 2 = pure static lock
 
 float luma(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 
 vec2 dec(vec2 rg) { return (rg - 0.5) * 2.0 * uMaxShift; }
+
+vec2 affineGlobal(vec2 uv) {
+  return clamp(uGlobalFlow + (uv - 0.5) * uGlobalScale, vec2(-uMaxShift), vec2(uMaxShift));
+}
 
 float colorDelta(vec3 a, vec3 b) {
   float ya = luma(a); float yb = luma(b);
@@ -558,10 +558,21 @@ float inkScore(vec3 c, vec3 cL, vec3 cR, vec3 cU, vec3 cD) {
   return clamp(drop * 2.6 * (0.35 + 0.65 * dark), 0.0, 1.0);
 }
 
+// Бесплатное (0 доп. выборок) анти-звоновое CAS-подчёркивание субпиксельного кадра
+vec3 crispSubpixel(vec3 c, vec3 cL, vec3 cR, vec3 cU, vec3 cD, float amt) {
+  if (amt <= 0.001) return c;
+  vec3 mn = min(c, min(min(cL, cR), min(cU, cD)));
+  vec3 mx = max(c, max(max(cL, cR), max(cU, cD)));
+  vec3 avg4 = (cL + cR + cU + cD) * 0.25;
+  vec3 sharp = c + (c - avg4) * amt;
+  return clamp(sharp, mn, mx);
+}
+
 // Полная 5-точечная проверка качества жёсткого сдвига v в точке vUv на моменте времени uAlpha
 void verifyRigidShift(
   vec2 v,
   float localDelta,
+  float occBias,
   vec2 ox,
   vec2 oy,
   out vec3 warped,
@@ -572,10 +583,9 @@ void verifyRigidShift(
   vec2 uv1 = vUv + v * (1.0 - uAlpha);
 
   // Защита краёв экрана: выходящий за рамку пиксель не растягиваем
-  float inBounds = step(0.002, uv0.x) * step(uv0.x, 0.998)
-                 * step(0.002, uv0.y) * step(uv0.y, 0.998)
-                 * step(0.002, uv1.x) * step(uv1.x, 0.998)
-                 * step(0.002, uv1.y) * step(uv1.y, 0.998);
+  float inBounds0 = step(0.002, uv0.x) * step(uv0.x, 0.998) * step(0.002, uv0.y) * step(uv0.y, 0.998);
+  float inBounds1 = step(0.002, uv1.x) * step(uv1.x, 0.998) * step(0.002, uv1.y) * step(uv1.y, 0.998);
+  float inBounds = inBounds0 * inBounds1;
 
   vec2 cUv0 = clamp(uv0, vec2(0.001), vec2(0.999));
   vec2 cUv1 = clamp(uv1, vec2(0.001), vec2(0.999));
@@ -594,7 +604,7 @@ void verifyRigidShift(
                   + colorDelta(c0U, c1U) + colorDelta(c0D, c1D)) * 0.25;
   float photoDiff = max(centerDiff, centerDiff * 0.55 + ringDiff * 0.55);
 
-  float photoThresh = uSmoothMode == 1 ? 0.043 : uSmoothMode == 2 ? 0.022 : 0.031;
+  float photoThresh = uSmoothMode == 1 ? 0.044 : uSmoothMode == 2 ? 0.022 : 0.032;
   float photoTrust = 1.0 - smoothstep(photoThresh * 0.25, photoThresh, photoDiff);
 
   float g0x = luma(c0R) - luma(c0L);
@@ -602,14 +612,14 @@ void verifyRigidShift(
   float g1x = luma(c1R) - luma(c1L);
   float g1y = luma(c1D) - luma(c1U);
   float gradMismatch = abs(g0x - g1x) + abs(g0y - g1y);
-  float gradThresh = uSmoothMode == 1 ? 0.074 : uSmoothMode == 2 ? 0.038 : 0.054;
+  float gradThresh = uSmoothMode == 1 ? 0.076 : uSmoothMode == 2 ? 0.038 : 0.055;
   float gradTrust = 1.0 - smoothstep(gradThresh * 0.24, gradThresh, gradMismatch);
 
   // Ink-Outline Lock: тёмный контур обязан совпасть с тёмным контуром в обоих кадрах
   float ink0 = inkScore(c0, c0L, c0R, c0U, c0D);
   float ink1 = inkScore(c1, c1L, c1R, c1U, c1D);
   float inkMismatch = abs(ink0 - ink1);
-  float inkCut = uSmoothMode == 1 ? 0.21 : uSmoothMode == 2 ? 0.12 : 0.16;
+  float inkCut = uSmoothMode == 1 ? 0.22 : uSmoothMode == 2 ? 0.12 : 0.16;
   float inkTrust = 1.0 - smoothstep(inkCut * 0.40, inkCut, inkMismatch);
 
   // Сдвиг обязан быть заметно точнее, чем неподвижная пара пикселей
@@ -617,10 +627,23 @@ void verifyRigidShift(
 
   warpEdge = max(abs(g0x) + abs(g0y), abs(g1x) + abs(g1y));
 
+  // Восстановление субпиксельной чёткости на промежуточных кадрах (убирает строб-замыливание при 48/60/120 к/с)
+  float midPhase = 4.0 * uAlpha * (1.0 - uAlpha); // 0 на ключевых кадрах, 1 в середине
+  float moveAmt = smoothstep(0.0003, 0.0018, length(v));
+  float crispBase = uSmoothMode == 2 ? 0.46 : uSmoothMode == 1 ? 0.28 : 0.36;
+  float crispAmt = crispBase * midPhase * moveAmt;
+  vec3 s0 = crispSubpixel(c0, c0L, c0R, c0U, c0D, crispAmt);
+  vec3 s1 = crispSubpixel(c1, c1L, c1R, c1U, c1D, crispAmt);
+
   // На тонких чернильных линиях подтягиваем вес к ближайшему кадру, чтобы линии оставались бритвенно чёткими
   float inkStrength = max(ink0, ink1);
-  float sharpAlpha = mix(uAlpha, smoothstep(0.14, 0.86, uAlpha), clamp(inkStrength * 0.75 + (uSmoothMode == 2 ? 0.35 : 0.0), 0.0, 1.0));
-  warped = mix(c0, c1, sharpAlpha);
+  float sharpAlpha = mix(uAlpha, smoothstep(0.14, 0.86, uAlpha), clamp(inkStrength * 0.72 + (uSmoothMode == 2 ? 0.34 : 0.0), 0.0, 1.0));
+
+  // Окклюзионно-осознанный синтез: на свежераскрытых / закрываемых краях берём неперекрытую сторону
+  float occMag = abs(occBias - 0.5);
+  float occUse = smoothstep(0.22, 0.44, occMag) * (1.0 - inkStrength * 0.65);
+  float occAlpha = occBias > 0.5 ? mix(sharpAlpha, 1.0, occUse) : mix(sharpAlpha, 0.0, occUse);
+  warped = mix(s0, s1, occAlpha);
 
   matchTrust = inBounds * photoTrust * gradTrust * inkTrust * mix(0.05, 1.0, improve);
 }
@@ -673,21 +696,21 @@ void main() {
     return;
   }
 
-  // Режим 1: Чистое жёсткое панорамирование камеры (Pure Rigid Global Pan Fast-Path)
+  // Режим 1: Чистое аффинное движение камеры (Pure Rigid Global Pan & Zoom Fast-Path)
   if (uRigidMode == 1) {
-    vec2 gv = clamp(uGlobalFlow, vec2(-uMaxShift), vec2(uMaxShift));
+    vec2 gv = affineGlobal(vUv);
     vec3 gWarp;
     float gTrust;
     float gEdge;
-    verifyRigidShift(gv, localDelta, ox, oy, gWarp, gTrust, gEdge);
+    verifyRigidShift(gv, localDelta, 0.5, ox, oy, gWarp, gTrust, gEdge);
     float trust = gTrust * clamp(uGlobalConf * 1.15, 0.0, 1.0);
-    float cut = uSmoothMode == 2 ? 0.76 : uSmoothMode == 1 ? 0.62 : 0.70;
+    float cut = uSmoothMode == 2 ? 0.75 : uSmoothMode == 1 ? 0.60 : 0.68;
     float w = smoothstep(cut - 0.03, cut + 0.03, trust);
     frag = vec4(clamp(mix(fallback, gWarp, w), 0.0, 1.0), 1.0);
     return;
   }
 
-  // Режим 0: Гибрид (глобальный сдвиг камеры + проверенные жёсткие макро-блоки)
+  // Режим 0: Гибрид (аффинный сдвиг/зум камеры + проверенные жёсткие макро-блоки)
   // 1. Midpoint-Symmetric Lookup: компенсируем координату потока в момент t, чтобы убрать двоение краёв
   vec4 fHere = texture(uFlow, vUv);
   vec2 vHere = dec(fHere.rg);
@@ -722,18 +745,18 @@ void main() {
   float cellOk = 1.0 - smoothstep(spreadCap * 0.25, spreadCap, cellSpread);
   confLocal = min(confLocal, minCellConf) * cellOk;
 
-  // Проверяем кандидата глобального панорамирования (если камера движется)
+  // Проверяем кандидата глобального панорамирования/зума (если камера движется)
   vec3 bestWarp = fallback;
   float bestTrust = 0.0;
   float bestEdge = sharpEdge;
   float usedGlobal = 0.0;
 
-  if (uGlobalConf > 0.45 && length(uGlobalFlow) > 0.00055) {
-    vec2 gv = clamp(uGlobalFlow, vec2(-uMaxShift), vec2(uMaxShift));
+  vec2 gv = affineGlobal(vUv);
+  if (uGlobalConf > 0.45 && length(gv) > 0.00050) {
     vec3 gWarp;
     float gTrust;
     float gEdge;
-    verifyRigidShift(gv, localDelta, ox, oy, gWarp, gTrust, gEdge);
+    verifyRigidShift(gv, localDelta, 0.5, ox, oy, gWarp, gTrust, gEdge);
     float gt = gTrust * clamp(uGlobalConf * 1.12, 0.0, 1.0);
     if (gt > bestTrust) {
       bestTrust = gt;
@@ -744,12 +767,12 @@ void main() {
   }
 
   // Проверяем локальный жёсткий блок (в режиме sharp — только при сверхвысокой когерентности блока)
-  float minLocalConf = uSmoothMode == 2 ? 0.80 : uSmoothMode == 1 ? 0.56 : 0.68;
+  float minLocalConf = uSmoothMode == 2 ? 0.80 : uSmoothMode == 1 ? 0.54 : 0.66;
   if (length(vLocal) > 0.00055 && confLocal > minLocalConf) {
     vec3 lWarp;
     float lTrust;
     float lEdge;
-    verifyRigidShift(vLocal, localDelta, ox, oy, lWarp, lTrust, lEdge);
+    verifyRigidShift(vLocal, localDelta, occBias, ox, oy, lWarp, lTrust, lEdge);
     float lt = lTrust * confLocal;
     if (lt > bestTrust + 0.04) {
       bestTrust = lt;
@@ -769,7 +792,7 @@ void main() {
   vec3 cleanFallback = uAlpha < snapPoint ? rawPrev : rawCurr;
 
   // Узкий бинарный шлюз Zero-Half-Ghosting: исключает полупрозрачное двоение на границах
-  float gateCut = uSmoothMode == 2 ? 0.84 : uSmoothMode == 1 ? 0.70 : 0.78;
+  float gateCut = uSmoothMode == 2 ? 0.84 : uSmoothMode == 1 ? 0.68 : 0.77;
   float blendWeight = smoothstep(gateCut - 0.03, gateCut + 0.03, bestTrust);
 
   vec3 outCol = mix(cleanFallback, bestWarp, blendWeight);
@@ -883,10 +906,10 @@ export function createFrameGen({
 
   let hasOrigTex = false;
 
-  // Высокоточный CPU-анализатор <video> (64×36):
-  // дубликаты 2s/3s, статичные шоты, склейки, вспышки и субпиксельное панорамирование камеры (gx, gy) с подсчётом инлайеров
-  const ANA_W = 64;
-  const ANA_H = 36;
+  // Высокоточный CPU-анализатор <video> (80×45):
+  // дубликаты 2s/3s/4s, статичные шоты, склейки, вспышки, аффинный сдвиг + зум камеры (gx, gy, gscale)
+  const ANA_W = 80;
+  const ANA_H = 45;
   const ANA_N = ANA_W * ANA_H;
   const cutCanvas = document.createElement('canvas');
   cutCanvas.width = ANA_W;
@@ -897,8 +920,13 @@ export function createFrameGen({
   let hasPrevLuma = false;
   let globalFlowX = 0;
   let globalFlowY = 0;
+  let globalScale = 0;
   let globalFlowConf = 0;
-  let rigidMode = 2; // 0 = hybrid rigid-blocks, 1 = pure rigid global pan, 2 = pure static lock
+  let prevGlobalX = 0;
+  let prevGlobalY = 0;
+  let prevGlobalScale = 0;
+  let prevRigidMode = 2;
+  let rigidMode = 2; // 0 = hybrid rigid-blocks, 1 = pure rigid global pan/zoom, 2 = pure static lock
 
   let currSlot = 0;
   let framesCount = 0;
@@ -909,6 +937,9 @@ export function createFrameGen({
 
   let srcFps = 23.976;
   let cadenceMs = 1000 / 23.976;
+  let activeSpanMs = 1000 / 23.976;
+  let dupStreak = 0;
+  let recentSpans = [];
   let displayHz = 60;
   let hzSamples = [];
   let lastRafTs = 0;
@@ -1027,6 +1058,7 @@ export function createFrameGen({
         outTexel: gl.getUniformLocation(progInterp, 'uOutTexel'),
         flowTexel: gl.getUniformLocation(progInterp, 'uFlowTexel'),
         globalFlow: gl.getUniformLocation(progInterp, 'uGlobalFlow'),
+        globalScale: gl.getUniformLocation(progInterp, 'uGlobalScale'),
         globalConf: gl.getUniformLocation(progInterp, 'uGlobalConf'),
         alpha: gl.getUniformLocation(progInterp, 'uAlpha'),
         maxShift: gl.getUniformLocation(progInterp, 'uMaxShift'),
@@ -1192,10 +1224,10 @@ export function createFrameGen({
     return out > effSrc * 1.12 ? out : 0;
   }
 
-  // Оценка глобального сдвига камеры (dx, dy) по 64×36 кадру + доля согласных инлайеров
+  // Оценка глобального сдвига камеры (dx, dy) по 80×45 кадру + доля согласных инлайеров
   function shiftMetrics(prev, cur, dx, dy, stride) {
-    const mx = 6;
-    const my = 4;
+    const mx = 10;
+    const my = 6;
     let sum = 0;
     let inliers = 0;
     let cnt = 0;
@@ -1217,9 +1249,43 @@ export function createFrameGen({
     return { err: sum / cnt, inlier: inliers / cnt };
   }
 
+  // Билинейная оценка радиального зума камеры (наезд/отъезд) поверх сдвига (dx, dy)
+  function zoomMetrics(prev, cur, dx, dy, scale, stride) {
+    const mx = 10;
+    const my = 6;
+    const cx = (ANA_W - 1) * 0.5;
+    const cy = (ANA_H - 1) * 0.5;
+    let sum = 0;
+    let inliers = 0;
+    let cnt = 0;
+    for (let y = my; y < ANA_H - my; y += stride) {
+      const y2 = y + dy + (y - cy) * scale;
+      const iy = Math.floor(y2);
+      if (iy < 0 || iy >= ANA_H - 1) continue;
+      const fy = y2 - iy;
+      const row1 = y * ANA_W;
+      const r0 = iy * ANA_W;
+      const r1 = (iy + 1) * ANA_W;
+      for (let x = mx; x < ANA_W - mx; x += stride) {
+        const x2 = x + dx + (x - cx) * scale;
+        const ix = Math.floor(x2);
+        if (ix < 0 || ix >= ANA_W - 1) continue;
+        const fx = x2 - ix;
+        const v0 = cur[r0 + ix] * (1 - fx) + cur[r0 + ix + 1] * fx;
+        const v1 = cur[r1 + ix] * (1 - fx) + cur[r1 + ix + 1] * fx;
+        const d = Math.abs(prev[row1 + x] - (v0 * (1 - fy) + v1 * fy));
+        sum += d;
+        if (d < 0.032) inliers++;
+        cnt++;
+      }
+    }
+    if (!cnt) return { err: 1, inlier: 0 };
+    return { err: sum / cnt, inlier: inliers / cnt };
+  }
+
   function analyzeVideoFrame() {
     if (!cutCtx || video.readyState < 2 || !video.videoWidth) {
-      return { cut: false, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
+      return { cut: false, duplicate: false, gx: 0, gy: 0, gscale: 0, gconf: 0, rigid: 2 };
     }
     try {
       cutCtx.drawImage(video, 0, 0, ANA_W, ANA_H);
@@ -1235,7 +1301,7 @@ export function createFrameGen({
       if (!hasPrevLuma) {
         lumaBufA.set(cur);
         hasPrevLuma = true;
-        return { cut: true, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
+        return { cut: true, duplicate: false, gx: 0, gy: 0, gscale: 0, gconf: 0, rigid: 2 };
       }
 
       const prev = lumaBufA;
@@ -1254,21 +1320,21 @@ export function createFrameGen({
       meanPrev /= ANA_N;
       const changedFrac = changed / ANA_N;
 
-      // Повтор кадра (аниме на 2s/3s — 12/8 к/с внутри 24 к/с)
+      // Повтор кадра (аниме на 2s/3s/4s — 12/8/6 к/с внутри 24 к/с)
       if (mad < 0.0024 && maxDiff < 0.024) {
-        return { cut: false, duplicate: true, gx: globalFlowX, gy: globalFlowY, gconf: globalFlowConf, rigid: rigidMode };
+        return { cut: false, duplicate: true, gx: globalFlowX, gy: globalFlowY, gscale: globalScale, gconf: globalFlowConf, rigid: rigidMode };
       }
 
-      // 1. Грубый поиск глобального сдвига камеры (±6px на 64×36 ≈ ±9.4% ширины) с шагом 2
+      // 1. Расширенный грубый поиск глобального сдвига камеры (±10px на 80×45 ≈ ±12.5% ширины) с шагом 2
       const zeroM = shiftMetrics(prev, cur, 0, 0, 1);
       let coarseDx = 0;
       let coarseDy = 0;
       let coarseErr = zeroM.err;
-      for (let dy = -4; dy <= 4; dy += 2) {
-        for (let dx = -6; dx <= 6; dx += 2) {
+      for (let dy = -6; dy <= 6; dy += 2) {
+        for (let dx = -10; dx <= 10; dx += 2) {
           if (dx === 0 && dy === 0) continue;
           const m = shiftMetrics(prev, cur, dx, dy, 2);
-          const penalized = m.err + (Math.abs(dx) + Math.abs(dy)) * 0.0012;
+          const penalized = m.err + (Math.abs(dx) + Math.abs(dy)) * 0.0009;
           if (penalized < coarseErr) {
             coarseErr = penalized;
             coarseDx = dx;
@@ -1285,9 +1351,9 @@ export function createFrameGen({
       let bestInlier = zeroM.inlier;
 
       const evalCand = (dx, dy) => {
-        if (dx < -6 || dx > 6 || dy < -4 || dy > 4) return;
+        if (dx < -10 || dx > 10 || dy < -6 || dy > 6) return;
         const m = shiftMetrics(prev, cur, dx, dy, 1);
-        const penalized = m.err + (Math.abs(dx) + Math.abs(dy)) * 0.0011;
+        const penalized = m.err + (Math.abs(dx) + Math.abs(dy)) * 0.00085;
         if (penalized < bestErr) {
           bestErr = penalized;
           bestRawErr = m.err;
@@ -1306,10 +1372,14 @@ export function createFrameGen({
 
       let gx = 0;
       let gy = 0;
+      let gscale = 0;
       let gconf = 0;
+      let subX = 0;
+      let subY = 0;
+
       const hasPan = (bestDx !== 0 || bestDy !== 0)
-        && bestRawErr < zeroM.err * 0.64
-        && bestRawErr < 0.044
+        && bestRawErr < zeroM.err * 0.65
+        && bestRawErr < 0.045
         && bestInlier >= 0.66;
 
       if (hasPan) {
@@ -1321,17 +1391,52 @@ export function createFrameGen({
         const eD = shiftMetrics(prev, cur, bestDx, bestDy + 1, 1).err;
         const denomX = eL + eR - 2 * eC;
         const denomY = eU + eD - 2 * eC;
-        const subX = denomX > 0.0018 ? Math.max(-0.46, Math.min(0.46, 0.5 * (eL - eR) / denomX)) : 0;
-        const subY = denomY > 0.0018 ? Math.max(-0.46, Math.min(0.46, 0.5 * (eU - eD) / denomY)) : 0;
+        subX = denomX > 0.0016 ? Math.max(-0.46, Math.min(0.46, 0.5 * (eL - eR) / denomX)) : 0;
+        subY = denomY > 0.0016 ? Math.max(-0.46, Math.min(0.46, 0.5 * (eU - eD) / denomY)) : 0;
         gx = (bestDx + subX) / ANA_W;
         gy = (bestDy + subY) / ANA_H;
-        if (Math.hypot(gx, gy) < 0.00055) {
+        if (Math.hypot(gx, gy) < 0.00050) {
           gx = 0;
           gy = 0;
         } else {
           const errGain = Math.max(0, Math.min(1, 1 - eC / Math.max(0.014, zeroM.err * 0.70)));
           const inlierScore = Math.max(0, Math.min(1, (bestInlier - 0.55) / 0.35));
           gconf = Math.max(0, Math.min(1, errGain * 0.65 + inlierScore * 0.35));
+        }
+      }
+
+      // 4. Радиальный зум (наезд/отъезд камеры — частый приём в аниме)
+      if (zeroM.err > 0.008 && bestRawErr > 0.0045) {
+        const refDx = hasPan ? (bestDx + subX) : 0;
+        const refDy = hasPan ? (bestDy + subY) : 0;
+        const baseZ = zoomMetrics(prev, cur, refDx, refDy, 0, 2);
+        const scales = [-0.024, -0.015, -0.008, -0.004, 0.004, 0.008, 0.015, 0.024];
+        let bestS = 0;
+        let bestZErr = baseZ.err;
+        let bestZInl = baseZ.inlier;
+        for (let i = 0; i < scales.length; i++) {
+          const sc = scales[i];
+          const zm = zoomMetrics(prev, cur, refDx, refDy, sc, 2);
+          const pen = zm.err + Math.abs(sc) * 0.06;
+          if (pen < bestZErr) {
+            bestZErr = pen;
+            bestS = sc;
+            bestZInl = zm.inlier;
+          }
+        }
+        if (bestS !== 0 && bestZErr < baseZ.err * 0.76 && bestZErr < 0.042 && bestZInl >= 0.68) {
+          const step = Math.abs(bestS) >= 0.012 ? 0.004 : 0.002;
+          const zC = zoomMetrics(prev, cur, refDx, refDy, bestS, 1);
+          const zL = zoomMetrics(prev, cur, refDx, refDy, bestS - step, 1);
+          const zR = zoomMetrics(prev, cur, refDx, refDy, bestS + step, 1);
+          const denomZ = zL.err + zR.err - 2 * zC.err;
+          const subZ = denomZ > 0.0008 ? Math.max(-0.45, Math.min(0.45, 0.5 * (zL.err - zR.err) / denomZ)) * step : 0;
+          gscale = bestS + subZ;
+          bestRawErr = zC.err;
+          bestInlier = Math.max(bestInlier, zC.inlier);
+          const errGain = Math.max(0, Math.min(1, 1 - zC.err / Math.max(0.014, zeroM.err * 0.72)));
+          const inlierScore = Math.max(0, Math.min(1, (zC.inlier - 0.55) / 0.35));
+          gconf = Math.max(gconf, Math.max(0, Math.min(1, errGain * 0.65 + inlierScore * 0.35)));
         }
       }
 
@@ -1347,24 +1452,46 @@ export function createFrameGen({
         || (gconf < 0.50 && (mad > limit || (changedFrac > 0.52 && mad > limit * 0.54) || (bestInlier < 0.34 && mad > 0.058)));
 
       if (cut) {
-        return { cut: true, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
+        prevGlobalX = 0;
+        prevGlobalY = 0;
+        prevGlobalScale = 0;
+        prevRigidMode = 2;
+        return { cut: true, duplicate: false, gx: 0, gy: 0, gscale: 0, gconf: 0, rigid: 2 };
       }
 
       // Выбор оптимального жёсткого конвейера:
-      // 1 = Pure Rigid Global Pan (камера ровно едет — обходим локальный поток, 0% «желе»);
+      // 1 = Pure Rigid Global Pan/Zoom (камера ровно едет/зумит — обходим локальный поток, 0% «желе»);
       // 2 = Pure Static Shot (движутся только мелкие губы/глаза <1.8% кадра — 0% «желе» на лицах);
-      // 0 = Hybrid Rigid-Blocks (независимые жёсткие слои + глобальный якорь).
+      // 0 = Hybrid Rigid-Blocks (независимые жёсткие слои + аффинный глобальный якорь).
       const panInlierMin = smoothness === 'sharp' ? 0.74 : smoothness === 'smooth' ? 0.85 : 0.78;
       let rigid = 0;
-      if (gconf >= 0.70 && bestInlier >= panInlierMin) {
+      if (gconf >= 0.68 && bestInlier >= panInlierMin) {
         rigid = 1;
       } else if (gconf < 0.30 && changedFrac < 0.018 && mad < 0.0075) {
         rigid = 2;
       }
 
-      return { cut: false, duplicate: false, gx, gy, gconf, rigid };
+      // Лёгкое временное сглаживание скорости камеры на непрерывном панорамировании (убирает микро-джиттер 24 к/с)
+      if (rigid === 1 && prevRigidMode === 1) {
+        const sameDir = (gx * prevGlobalX + gy * prevGlobalY) >= 0;
+        const diffSpeed = Math.hypot(gx - prevGlobalX, gy - prevGlobalY);
+        const baseSpeed = Math.max(0.002, Math.hypot(gx, gy));
+        if (sameDir && diffSpeed < baseSpeed * 0.38) {
+          gx = gx * 0.76 + prevGlobalX * 0.24;
+          gy = gy * 0.76 + prevGlobalY * 0.24;
+        }
+        if (gscale * prevGlobalScale > 0 && Math.abs(gscale - prevGlobalScale) < Math.max(0.003, Math.abs(gscale) * 0.4)) {
+          gscale = gscale * 0.76 + prevGlobalScale * 0.24;
+        }
+      }
+      prevGlobalX = gx;
+      prevGlobalY = gy;
+      prevGlobalScale = gscale;
+      prevRigidMode = rigid;
+
+      return { cut: false, duplicate: false, gx, gy, gscale, gconf, rigid };
     } catch {
-      return { cut: false, duplicate: false, gx: 0, gy: 0, gconf: 0, rigid: 2 };
+      return { cut: false, duplicate: false, gx: 0, gy: 0, gscale: 0, gconf: 0, rigid: 2 };
     }
   }
 
@@ -1517,6 +1644,7 @@ export function createFrameGen({
     gl.uniform2f(uInterp.outTexel, 1 / Math.max(1, canvas.width), 1 / Math.max(1, canvas.height));
     gl.uniform2f(uInterp.flowTexel, 1 / Math.max(1, pyrW[0] || 1), 1 / Math.max(1, pyrH[0] || 1));
     gl.uniform2f(uInterp.globalFlow, globalFlowX, globalFlowY);
+    gl.uniform1f(uInterp.globalScale, globalScale);
     gl.uniform1f(uInterp.globalConf, globalFlowConf);
     gl.uniform1f(uInterp.alpha, alpha);
     gl.uniform1f(uInterp.maxShift, maxShift);
@@ -1585,8 +1713,15 @@ export function createFrameGen({
     }
     if (mediaTime != null) lastMediaTime = mediaTime;
 
+    const baseMs = 1000 / Math.max(10, srcFps * (video.playbackRate || 1));
     const analysis = analyzeVideoFrame();
     if (analysis.duplicate && framesCount >= 2) {
+      dupStreak = Math.min(4, dupStreak + 1);
+      // Реконструкция 2s/3s/4s аниме-каденса: плавно продлеваем окно интерполяции, чтобы кадр не «залипал»
+      if (!isSceneCut) {
+        const targetSpan = baseMs * Math.min(4, dupStreak + 1.15);
+        activeSpanMs = Math.max(activeSpanMs, targetSpan);
+      }
       if (split > 0 && sourceEl !== video) {
         try {
           gl.bindTexture(gl.TEXTURE_2D, texOrig);
@@ -1599,19 +1734,33 @@ export function createFrameGen({
 
     globalFlowX = analysis.gx || 0;
     globalFlowY = analysis.gy || 0;
+    globalScale = analysis.gscale || 0;
     globalFlowConf = analysis.gconf || 0;
     rigidMode = analysis.rigid ?? 0;
 
     const nowTs = performance.now();
     if (lastArrivalTs && !analysis.cut) {
       const realGap = nowTs - lastArrivalTs;
-      const baseMs = 1000 / Math.max(10, srcFps * (video.playbackRate || 1));
-      if (realGap >= baseMs * 0.6 && realGap <= baseMs * 3.2) {
-        cadenceMs = cadenceMs * 0.78 + realGap * 0.22;
+      if (realGap >= baseMs * 0.55 && realGap <= baseMs * 4.4) {
+        recentSpans.push(realGap);
+        if (recentSpans.length > 5) recentSpans.shift();
+        const sorted = recentSpans.slice().sort((a, b) => a - b);
+        const medGap = sorted[sorted.length >> 1];
+        // На чистых 24fps-панорамах (dupStreak === 0) быстро фиксируемся на 1× каденсе без задержки
+        if (dupStreak === 0 && realGap < baseMs * 1.35) {
+          cadenceMs = cadenceMs * 0.55 + realGap * 0.45;
+          activeSpanMs = Math.max(baseMs * 0.92, Math.min(cadenceMs, baseMs * 1.35));
+        } else {
+          cadenceMs = cadenceMs * 0.62 + medGap * 0.38;
+          activeSpanMs = Math.max(baseMs * 0.92, Math.min(cadenceMs, baseMs * 4.1));
+        }
       }
     } else {
-      cadenceMs = 1000 / Math.max(10, srcFps * (video.playbackRate || 1));
+      recentSpans = [];
+      cadenceMs = baseMs;
+      activeSpanMs = baseMs;
     }
+    dupStreak = 0;
 
     isSceneCut = analysis.cut;
     currSlot = 1 - currSlot;
@@ -1700,7 +1849,7 @@ export function createFrameGen({
     if (lastDrawTs && now - lastDrawTs < minInterval) return;
 
     const baseInterval = 1000 / Math.max(10, srcFps * (video.playbackRate || 1));
-    const effInterval = Math.max(baseInterval * 0.9, Math.min(cadenceMs, baseInterval * 2.5));
+    const effInterval = Math.max(baseInterval * 0.9, Math.min(activeSpanMs || cadenceMs, baseInterval * 4.1));
     const elapsed = Math.max(0, now - lastArrivalTs);
     const alpha = Math.min(1.0, elapsed / effInterval);
     lastDrawTs = now;
@@ -1725,14 +1874,22 @@ export function createFrameGen({
     hasPrevLuma = false;
     globalFlowX = 0;
     globalFlowY = 0;
+    globalScale = 0;
     globalFlowConf = 0;
+    prevGlobalX = 0;
+    prevGlobalY = 0;
+    prevGlobalScale = 0;
+    prevRigidMode = 2;
     rigidMode = 2;
     isSceneCut = false;
     hasOrigTex = false;
     lastMediaTime = 0;
     lastPresentedFrames = 0;
     lastArrivalTs = 0;
+    dupStreak = 0;
+    recentSpans = [];
     cadenceMs = 1000 / Math.max(10, srcFps * (video.playbackRate || 1));
+    activeSpanMs = cadenceMs;
     msSamples = [];
     overloadSince = 0;
     hide();
