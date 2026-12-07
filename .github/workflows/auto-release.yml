@@ -8,11 +8,15 @@ permissions:
   contents: write
   actions: write
 
+concurrency:
+  group: auto-release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   tag:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Создать тег и запустить релиз
         env:
           GH_TOKEN: ${{ github.token }}
@@ -25,6 +29,10 @@ jobs:
           notes=$(awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md 2>/dev/null || true)
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -a "v$v" -m "NavixOne $v" -m "$notes"
+          if [ -n "$notes" ]; then
+            git tag -a "v$v" -m "NavixOne $v" -m "$notes"
+          else
+            git tag -a "v$v" -m "NavixOne $v"
+          fi
           git push origin "v$v"
           gh workflow run release.yml --ref "v$v"

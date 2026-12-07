@@ -6,8 +6,9 @@
 #   - iOS:     .ipa (для AltStore / SideStore / Sideloadly / TrollStore)
 #
 # Запуск релиза:
-#   git tag -a v2.0.0 -m "NavixOne 2.0.0" && git push origin v2.0.0
-# При ручном запуске (workflow_dispatch) собираются все артефакты без создания GitHub Release.
+#   git tag -a v1.2.2 -m "NavixOne 1.2.2" && git push origin v1.2.2
+# При ручном запуске (workflow_dispatch) на ветке собираются все артефакты без создания GitHub Release,
+# а на теге (refs/tags/v*) публикуется GitHub Release.
 name: Build & Release NavixOne
 
 on:
@@ -33,7 +34,7 @@ jobs:
       android: ${{ steps.p.outputs.android }}
       ios: ${{ steps.p.outputs.ios }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - id: p
         shell: bash
         run: |
@@ -71,12 +72,15 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - name: Установка зависимостей
+        shell: pwsh
+        run: |
+          if (Test-Path package-lock.json) { npm ci } else { npm install --no-audit --no-fund }
       - name: Electron binary
         run: node node_modules/electron/install.js
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
@@ -94,7 +98,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --win nsis msi --x64 --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: NavixOne-Windows
           path: |
@@ -108,15 +112,17 @@ jobs:
   macos:
     needs: plan
     if: needs.plan.outputs.macos == 'true'
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - name: Установка зависимостей
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         env:
           CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
@@ -129,7 +135,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: npx electron-builder --mac dmg zip --arm64 --x64 --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: NavixOne-macOS
           path: |
@@ -147,16 +153,18 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Зависимости упаковки Linux (rpm, bsdtar)
         run: |
           sudo apt-get update
           sudo apt-get install -y rpm libarchive-tools
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
           cache: npm
-      - run: npm ci
+      - name: Установка зависимостей
+        run: |
+          if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         env:
           CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
@@ -167,7 +175,7 @@ jobs:
           fi
       - name: Сборка Linux (.AppImage, .deb, .rpm, .pacman, .tar.gz)
         run: npx electron-builder --linux AppImage deb rpm pacman tar.gz --x64 --publish never
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: NavixOne-Linux
           path: |
@@ -186,15 +194,15 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: 21
-      - uses: android-actions/setup-android@v3
+      - uses: android-actions/setup-android@v4
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
@@ -231,24 +239,29 @@ jobs:
           v="${{ needs.plan.outputs.version }}"
           apk=$(find android/app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -1)
           cp "$apk" "NavixOne-$v.apk"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: NavixOne-Android
           path: NavixOne-*.apk
           if-no-files-found: error
           retention-days: 14
 
+  # Запускается после macos, чтобы не запрашивать 2 macOS-раннера одновременно
+  # (устраняет таймауты очереди GitHub Actions "The job was not acquired by Runner").
   ios:
-    needs: plan
-    if: needs.plan.outputs.ios == 'true'
-    runs-on: macos-latest
+    needs: [plan, macos]
+    if: always() && needs.plan.result == 'success' && needs.plan.outputs.ios == 'true'
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
           node-version: 24
       - name: Установка XcodeGen
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: brew install xcodegen
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         env:
@@ -262,7 +275,7 @@ jobs:
         run: |
           v="${{ needs.plan.outputs.version }}"
           node ios/tools/sync-web.mjs
-          node -e "const fs=require('fs');const f='ios/project.yml';fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/MARKETING_VERSION:\s*\"[^\"]+\"/,'MARKETING_VERSION: \"${v}\"'));"
+          node -e "const fs=require('fs');const f='ios/project.yml';const [a=0,b=0,c=0]='${v}'.split('.').map(n=>parseInt(n,10)||0);const build=String(a*100+b*10+c);fs.writeFileSync(f,fs.readFileSync(f,'utf8').replace(/MARKETING_VERSION:\s*\"[^\"]+\"/,'MARKETING_VERSION: \"${v}\"').replace(/CURRENT_PROJECT_VERSION:\s*\"[^\"]+\"/,'CURRENT_PROJECT_VERSION: \"'+build+'\"'));"
           (cd ios && xcodegen generate)
       - name: Сборка iOS (.ipa)
         run: |
@@ -280,7 +293,7 @@ jobs:
           mkdir -p ios/ipa_stage/Payload
           cp -R ios/build/Build/Products/Release-iphoneos/NavixOne.app ios/ipa_stage/Payload/
           (cd ios/ipa_stage && zip -9 -r -y "../../NavixOne-$v.ipa" Payload)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: NavixOne-iOS
           path: NavixOne-*.ipa
@@ -288,33 +301,43 @@ jobs:
           retention-days: 14
 
   release:
-    if: always() && startsWith(github.ref, 'refs/tags/') && needs.plan.result == 'success' && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    if: >-
+      always()
+      && startsWith(github.ref, 'refs/tags/')
+      && needs.plan.result == 'success'
+      && (
+        needs.windows.result == 'success'
+        || needs.macos.result == 'success'
+        || needs.linux.result == 'success'
+        || needs.android.result == 'success'
+        || needs.ios.result == 'success'
+      )
     needs: [plan, windows, macos, linux, android, ios]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        if: needs.plan.outputs.windows == 'true'
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        if: needs.windows.result == 'success'
         with:
           name: NavixOne-Windows
           path: out
-      - uses: actions/download-artifact@v4
-        if: needs.plan.outputs.macos == 'true'
+      - uses: actions/download-artifact@v7
+        if: needs.macos.result == 'success'
         with:
           name: NavixOne-macOS
           path: out
-      - uses: actions/download-artifact@v4
-        if: needs.plan.outputs.linux == 'true'
+      - uses: actions/download-artifact@v7
+        if: needs.linux.result == 'success'
         with:
           name: NavixOne-Linux
           path: out
-      - uses: actions/download-artifact@v4
-        if: needs.plan.outputs.android == 'true'
+      - uses: actions/download-artifact@v7
+        if: needs.android.result == 'success'
         with:
           name: NavixOne-Android
           path: out
-      - uses: actions/download-artifact@v4
-        if: needs.plan.outputs.ios == 'true'
+      - uses: actions/download-artifact@v7
+        if: needs.ios.result == 'success'
         with:
           name: NavixOne-iOS
           path: out
@@ -322,7 +345,23 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          PLAN_WIN: ${{ needs.plan.outputs.windows }}
+          PLAN_MAC: ${{ needs.plan.outputs.macos }}
+          PLAN_LIN: ${{ needs.plan.outputs.linux }}
+          PLAN_AND: ${{ needs.plan.outputs.android }}
+          PLAN_IOS: ${{ needs.plan.outputs.ios }}
+          RES_WIN: ${{ needs.windows.result }}
+          RES_MAC: ${{ needs.macos.result }}
+          RES_LIN: ${{ needs.linux.result }}
+          RES_AND: ${{ needs.android.result }}
+          RES_IOS: ${{ needs.ios.result }}
         run: |
+          shopt -s nullglob
+          files=(out/*)
+          if [ "${#files[@]}" -eq 0 ]; then
+            echo "::error::Нет собранных артефактов для публикации"
+            exit 1
+          fi
           git fetch --force origin "refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
           v="${{ needs.plan.outputs.version }}"
           git tag -l --format='%(contents)' "$GITHUB_REF_NAME" > notes.md
@@ -340,7 +379,17 @@ jobs:
           fi
           ls -la out
           if gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" out/* --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "$GITHUB_REF_NAME" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"
           else
-            gh release create "$GITHUB_REF_NAME" out/* --title "NavixOne $v" --notes-file notes.md --verify-tag -R "$GITHUB_REPOSITORY"
+            gh release create "$GITHUB_REF_NAME" "${files[@]}" --title "NavixOne $v" --notes-file notes.md --verify-tag -R "$GITHUB_REPOSITORY"
+          fi
+          missing=()
+          [ "$PLAN_WIN" = "true" ] && [ "$RES_WIN" != "success" ] && missing+=("Windows ($RES_WIN)")
+          [ "$PLAN_MAC" = "true" ] && [ "$RES_MAC" != "success" ] && missing+=("macOS ($RES_MAC)")
+          [ "$PLAN_LIN" = "true" ] && [ "$RES_LIN" != "success" ] && missing+=("Linux ($RES_LIN)")
+          [ "$PLAN_AND" = "true" ] && [ "$RES_AND" != "success" ] && missing+=("Android ($RES_AND)")
+          [ "$PLAN_IOS" = "true" ] && [ "$RES_IOS" != "success" ] && missing+=("iOS ($RES_IOS)")
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Релиз v$v опубликован частично. Не собрались платформы: ${missing[*]}. Нажмите «Re-run failed jobs», чтобы дозагрузить недостающие файлы в этот же релиз."
+            exit 1
           fi
