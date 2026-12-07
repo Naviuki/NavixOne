@@ -148,7 +148,6 @@ async function main() {
   rebuildAllNavs();
   window.addEventListener('nav-tabs-changed', rebuildAllNavs);
   initLayout(); // стиль панели, Жидкое стекло, масштаб, размер карточек и режим Android TV
-  initWinter(); // автоматическое зимнее оформление (1 декабря — 31 января)
   initTvNavigation(); // пространственная навигация D-pad / пульта и поддержка клавиатуры на Android
   initRouter(document.getElementById('viewport'), onTabChange);
   window.__anixTabBack = backTab; // системная «Назад» на корне вкладки (android/web/shim.js)
@@ -156,7 +155,6 @@ async function main() {
   if (MOBILE) window.addEventListener('screen-shown', hideBarOnScroll(document.getElementById('viewport'))); // шапка прячется при прокрутке
   document.addEventListener('contextmenu', (e) => setTimeout(() => { if (e.defaultPrevented) haptic('long'); }), true);
   centerEmpties(document.getElementById('viewport')); // пустые экраны — по центру окна (ui.js)
-  A.toggles().then((tg) => { prefs.applyToggles(tg); window.__toggles = tg; }).catch(() => {});
 
   // Восстановление вкладки после перезапуска WebView (или первая доступная видимая вкладка)
   const visTabs = getVisibleNavTabs().map((x) => x.tab);
@@ -184,15 +182,20 @@ async function main() {
     const diag = (u) => { if (/^anixdesktop:\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
     window.anixartNative.onDeepLink(diag); launchLink().then(diag);
   }
-  initPush(); // телефон: уведомления Anixart системными (push.js)
-  try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
-  refreshNotifBadge();
-  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 180));
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 120));
+  // Фоновые подсистемы стартуют после первой отрисовки — первый экран появляется мгновенно
+  requestAnimationFrame(() => {
+    A.toggles().then((tg) => { prefs.applyToggles(tg); window.__toggles = tg; }).catch(() => {});
+    refreshNotifBadge();
+    initWinter(); // автоматическое зимнее оформление (1 декабря — 31 января)
+    initPush(); // телефон: уведомления Anixart системными (push.js)
+    try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
+  });
   idle(() => {
     preloadLottie(); // анимации интерфейса — заранее, в простое
     preloadIcons(); // иконки страницы аниме и шапок — заранее
   });
-  setTimeout(startupUpdateCheck, 2500); // вышла ли новая версия — когда первый экран загрузился (update.js)
+  setTimeout(startupUpdateCheck, 2200); // вышла ли новая версия — когда первый экран загрузился (update.js)
   setInterval(refreshNotifBadge, 120000);
 }
 

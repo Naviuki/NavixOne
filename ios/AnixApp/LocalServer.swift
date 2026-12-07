@@ -46,6 +46,8 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
   let relayKey: String
   private let wwwRoot: URL
+  private let appVersion: String
+  private var staticCache: [String: Data] = [:]
   private var listener: NWListener?
   private let queue = DispatchQueue(label: "com.naviuki.anix.localserver", qos: .userInitiated)
   private var defaultSession: URLSession!
@@ -60,8 +62,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
   private var isBinding = false
   private var pendingWaiters: [(UInt16) -> Void] = []
 
-  init(wwwRoot: URL) {
+  init(wwwRoot: URL, appVersion: String = "0") {
     self.wwwRoot = wwwRoot
+    self.appVersion = appVersion
     self.relayKey = LocalServer.generateKey()
     super.init()
 
@@ -730,18 +733,41 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       }
     }
 
-    guard let data = try? Data(contentsOf: target) else {
+    let cacheKey = target.path
+    let data: Data
+    if let cached = staticCache[cacheKey] {
+      data = cached
+    } else if let loaded = try? Data(contentsOf: target) {
+      if loaded.count <= 512 * 1024 && staticCache.count < 320 {
+        staticCache[cacheKey] = loaded
+      }
+      data = loaded
+    } else {
       sendSimple(conn: conn, status: 404, body: "Not Found")
       return
     }
+    let etag = "\"v\(appVersion)-\(data.count)\""
+    if req.headers["if-none-match"] == etag {
+      sendResponse(
+        conn: conn,
+        status: 304,
+        headers: [
+          "ETag": etag,
+          "Cache-Control": "no-cache",
+        ],
+        body: Data(),
+        overrideLength: 0
+      )
+      return
+    }
     let ext = target.pathExtension.lowercased()
-    let cacheControl = (ext == "html" || ext == "htm") ? "no-cache" : "public, max-age=3600"
     sendResponse(
       conn: conn,
       status: 200,
       headers: [
         "Content-Type": mimeType(for: ext),
-        "Cache-Control": cacheControl,
+        "Cache-Control": "no-cache",
+        "ETag": etag,
       ],
       body: req.method == "HEAD" ? Data() : data,
       overrideLength: req.method == "HEAD" ? data.count : nil

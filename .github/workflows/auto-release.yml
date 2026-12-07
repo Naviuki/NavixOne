@@ -35,4 +35,8 @@ jobs:
             git tag -a "v$v" -m "NavixOne $v"
           fi
           git push origin "v$v"
-          gh workflow run release.yml --ref "v$v"
+          for i in 1 2 3; do
+            gh workflow run release.yml --ref "v$v" && break
+            [ "$i" -eq 3 ] && exit 1
+            sleep $((3 * i))
+          done

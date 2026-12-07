@@ -117,9 +117,24 @@ class MainActivity : Activity() {
             if (k != imeShown) { imeShown = k; js("window.__anixIme && __anixIme($k)") }
             insets
         }
+        val pkgInfo = packageManager.getPackageInfo(packageName, 0)
+        val curVerName = pkgInfo.versionName ?: "0"
+        val curVerCode = if (Build.VERSION.SDK_INT >= 28) pkgInfo.longVersionCode else @Suppress("DEPRECATION") pkgInfo.versionCode.toLong()
+        val sp = getSharedPreferences("anix", MODE_PRIVATE)
+        val prevVerName = sp.getString("lastVersionName", null)
+        val prevVerCode = sp.getLong("lastVersionCode", -1L)
+        val versionChanged = prevVerCode != curVerCode || prevVerName != curVerName
+
         web = WebView(this)
         web.setBackgroundColor(if (darkTheme) Color.parseColor("#121212") else Color.WHITE)
         if (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE != 0) WebView.setWebContentsDebuggingEnabled(true)
+        if (versionChanged) {
+            // Сброс HTTP-кэша WebView при обновлении APK (localStorage, вход и настройки сохраняются!),
+            // чтобы не загрузились старые server.js / app.css / js/*.js после установки новой версии поверх.
+            try { web.clearCache(true) } catch (_: Exception) {}
+            try { File(cacheDir, "update").deleteRecursively() } catch (_: Exception) {}
+            sp.edit().putLong("lastVersionCode", curVerCode).putString("lastVersionName", curVerName).apply()
+        }
         web.settings.apply {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -127,7 +142,7 @@ class MainActivity : Activity() {
             // страница — как приложение, а не сайт: двумя пальцами её не масштабировать (щипок в плеере — режим кадра,
             // его ловит сама страница). И метатег viewport в сборке (sync-web.mjs)
             setSupportZoom(false); builtInZoomControls = false; displayZoomControls = false
-            userAgentString = "$userAgentString NavixOneAndroid/${packageManager.getPackageInfo(packageName, 0).versionName}"
+            userAgentString = "$userAgentString NavixOneAndroid/$curVerName"
         }
         web.addJavascriptInterface(Bridge(), "anixAndroid")
         web.webViewClient = object : WebViewClient() {
@@ -690,6 +705,18 @@ class MainActivity : Activity() {
             return n
         }
 
+        // Реальная версия установленного APK из PackageManager (гарантирует точность даже при кэшировании JS)
+        @JavascriptInterface
+        fun nativeVersion(): String = try {
+            packageManager.getPackageInfo(packageName, 0).versionName ?: ""
+        } catch (_: Exception) { "" }
+
+        @JavascriptInterface
+        fun nativeVersionCode(): Long = try {
+            val pi = packageManager.getPackageInfo(packageName, 0)
+            if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+        } catch (_: Exception) { 0L }
+
         // Обновление (update.js через shim.js): скачать APK, отменить, поставить; события — __anixUpdate*
         @JavascriptInterface
         fun updateDownload(url: String) = updater.download(url)
@@ -778,6 +805,14 @@ private val ICONS = mapOf("default" to ".IconDefault", "light" to ".IconLight", 
 object Server {
     @Volatile private var instance: LocalServer? = null
     fun get(c: Context): LocalServer = instance ?: synchronized(this) {
-        instance ?: LocalServer(c.applicationContext.assets).also { it.start(); instance = it }
+        instance ?: run {
+            val appCtx = c.applicationContext
+            val ver = try {
+                val pi = appCtx.packageManager.getPackageInfo(appCtx.packageName, 0)
+                val code = if (Build.VERSION.SDK_INT >= 28) pi.longVersionCode else @Suppress("DEPRECATION") pi.versionCode.toLong()
+                "${pi.versionName ?: "0"}-$code"
+            } catch (_: Exception) { "0" }
+            LocalServer(appCtx.assets, ver).also { it.start(); instance = it }
+        }
     }
 }

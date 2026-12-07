@@ -76,7 +76,7 @@ export function updateDialog(info) {
   const download = async () => {
     if (IOS || info.manualOnly) {
       started = true;
-      const targetUrl = info.url || RELEASES;
+      const targetUrl = info.url || info.downloadUrl || info.releaseUrl || RELEASES;
       if (window.anixartNative?.openExternal) window.anixartNative.openExternal(targetUrl);
       else window.open(targetUrl, '_blank', 'noopener,noreferrer');
       d.close();
@@ -115,14 +115,16 @@ export function updateDialog(info) {
     console.warn('[update] скачивание', r.error);
     body.replaceChildren(h('p', null, `${failReason(r.error)} Попробуйте ещё раз или скачайте установщик со страницы релиза.`));
     actions.replaceChildren(button('Скачать вручную', () => {
-      if (window.anixartNative?.openExternal) window.anixartNative.openExternal(RELEASES);
-      else window.open(RELEASES, '_blank', 'noopener,noreferrer');
+      const targetUrl = info.releaseUrl || info.url || info.downloadUrl || RELEASES;
+      if (window.anixartNative?.openExternal) window.anixartNative.openExternal(targetUrl);
+      else window.open(targetUrl, '_blank', 'noopener,noreferrer');
       d.close();
     }), button('Закрыть', () => d.close()), button('Повторить', download, true));
   };
   body.append(h('div', { class: 'update-ver' }, `${APP_NAME} ${info.version} · у вас ${info.current}`), notesView(info.notes),
     h('label', { class: 'row update-skip' }, skip, 'Пропустить эту версию'));
-  actions.append(button('Позже', () => d.close()), button(IOS || info.manualOnly ? 'Скачать IPA' : 'Обновить', download, true));
+  const actionLabel = (IOS || info.manualOnly) ? (info.manualLabel || (IOS ? 'Скачать IPA' : 'Скачать обновление')) : 'Обновить';
+  actions.append(button('Позже', () => d.close()), button(actionLabel, download, true));
   return d;
 }
 
@@ -137,7 +139,7 @@ const whenFree = () => new Promise((ok) => { const tick = () => (busyUi() ? setT
 export async function startupUpdateCheck() {
   if (!U()) return;
   try {
-    const { appVersion } = await (await fetch('/__info')).json();
+    const { appVersion } = await (await fetch('/__info', { cache: 'no-store' })).json();
     const seen = prefs.get('APP_VERSION');
     if (seen !== appVersion) { prefs.set('APP_VERSION', appVersion); if (seen) toast(`${APP_NAME} обновлён до ${appVersion}`, { ok: true, ms: 4000 }); }
   } catch { /* без тоста */ }

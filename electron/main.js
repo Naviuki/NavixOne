@@ -341,8 +341,22 @@ app.on('open-url', (e, url) => {
 });
 ipcMain.handle('deep-link-pending', () => { const u = pendingLink; pendingLink = null; return u; });
 
-app.whenReady().then(() => {
+async function clearCacheOnVersionChange() {
+  try {
+    const stampFile = path.join(app.getPath('userData'), 'app-version.stamp');
+    const cur = app.getVersion();
+    const prev = fs.existsSync(stampFile) ? fs.readFileSync(stampFile, 'utf8').trim() : '';
+    if (prev !== cur) {
+      await session.defaultSession.clearCache().catch(() => {});
+      fs.mkdirSync(path.dirname(stampFile), { recursive: true });
+      fs.writeFileSync(stampFile, cur);
+    }
+  } catch { /* ignore */ }
+}
+
+app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => cb(['fullscreen', 'clipboard-sanitized-write'].includes(permission)));
+  await clearCacheOnVersionChange();
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });

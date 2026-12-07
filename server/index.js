@@ -151,11 +151,23 @@ async function fetchUpstream(relPath, opts, headerFactory) {
 
 function sendMaybeGzip(req, res, status, buf, headers, cachedEntry = null) {
   const ae = String(req.headers['accept-encoding'] || '');
-  if (buf.length >= 1024 && ae.includes('gzip')) {
-    const gz = cachedEntry
-      ? (cachedEntry.gz || (cachedEntry.gz = zlib.gzipSync(buf, { level: 5 })))
-      : zlib.gzipSync(buf, { level: 5 });
-    return send(res, status, gz, { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+  if (buf.length >= 1024) {
+    if (/\bbr\b/i.test(ae) && typeof zlib.brotliCompressSync === 'function') {
+      const br = cachedEntry
+        ? (cachedEntry.br || (cachedEntry.br = zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } })))
+        : zlib.brotliCompressSync(buf, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } });
+      if (br.length < buf.length) {
+        return send(res, status, br, { ...headers, 'Content-Encoding': 'br', Vary: 'Accept-Encoding' });
+      }
+    }
+    if (/\bgzip\b/i.test(ae)) {
+      const gz = cachedEntry
+        ? (cachedEntry.gz || (cachedEntry.gz = zlib.gzipSync(buf, { level: 5 })))
+        : zlib.gzipSync(buf, { level: 5 });
+      if (gz.length < buf.length) {
+        return send(res, status, gz, { ...headers, 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+      }
+    }
   }
   return send(res, status, buf, headers);
 }
@@ -519,11 +531,12 @@ async function handleSocial(req, res, url) {
 }
 
 const staticCache = new Map();
-const GZIPPABLE_EXT = new Set(['.html', '.js', '.css', '.json', '.svg']);
+const GZIPPABLE_EXT = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
 const IMMUTABLE_PREFIXES = ['/fonts/', '/icons/', '/vendor/', '/lottie/'];
+const STAT_FRESH_MS = process.env.ANIX_DEV ? 1000 : 30000;
 
 function cacheControlFor(p) {
-  if (IMMUTABLE_PREFIXES.some((pre) => p.startsWith(pre)) || p === '/icon.png') return 'public, max-age=86400';
+  if (IMMUTABLE_PREFIXES.some((pre) => p.startsWith(pre)) || p === '/icon.png') return 'public, max-age=31536000, immutable';
   return 'no-cache';
 }
 
@@ -534,8 +547,11 @@ function sendStaticEntry(req, res, p, entry) {
     res.end();
     return;
   }
-  const acceptGzip = entry.gz && /\bgzip\b/i.test(String(req.headers['accept-encoding'] || ''));
-  const body = acceptGzip ? entry.gz : entry.raw;
+  const ae = String(req.headers['accept-encoding'] || '');
+  let body = entry.raw;
+  let enc = '';
+  if (entry.br && /\bbr\b/i.test(ae)) { body = entry.br; enc = 'br'; }
+  else if (entry.gz && /\bgzip\b/i.test(ae)) { body = entry.gz; enc = 'gzip'; }
   const headers = {
     'Content-Type': entry.mime,
     'Content-Length': body.length,
@@ -543,9 +559,9 @@ function sendStaticEntry(req, res, p, entry) {
     'Cache-Control': cc,
     Vary: 'Accept-Encoding',
   };
-  if (acceptGzip) headers['Content-Encoding'] = 'gzip';
+  if (enc) headers['Content-Encoding'] = enc;
   res.writeHead(200, headers);
-  res.end(body);
+  res.end(req.method === 'HEAD' ? undefined : body);
 }
 
 function handleStatic(req, res, url) {
@@ -554,10 +570,15 @@ function handleStatic(req, res, url) {
   if (p === '/' || !path.extname(p)) p = '/index.html'; // SPA history fallback
   const file = path.resolve(PUBLIC_DIR, '.' + p);
   if (file !== PUBLIC_DIR && !file.startsWith(PUBLIC_DIR + path.sep)) return send(res, 403, 'forbidden');
+  const cached = staticCache.get(file);
+  const now = Date.now();
+  if (cached && now - cached.checkedAt < STAT_FRESH_MS) {
+    return sendStaticEntry(req, res, p, cached);
+  }
   fs.stat(file, (statErr, st) => {
     if (statErr || !st.isFile()) return send(res, 404, 'not found');
-    const cached = staticCache.get(file);
     if (cached && cached.mtimeMs === st.mtimeMs && cached.size === st.size) {
+      cached.checkedAt = now;
       return sendStaticEntry(req, res, p, cached);
     }
     fs.readFile(file, (err, data) => {
@@ -566,13 +587,20 @@ function handleStatic(req, res, url) {
       const mime = MIME[ext] || 'application/octet-stream';
       const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
       let gz = null;
+      let br = null;
       if (GZIPPABLE_EXT.has(ext) && data.length >= 512) {
         try {
-          const comp = zlib.gzipSync(data, { level: 6 });
-          if (comp.length < data.length) gz = comp;
-        } catch { /* fallback to uncompressed */ }
+          const compGz = zlib.gzipSync(data, { level: 6 });
+          if (compGz.length < data.length) gz = compGz;
+        } catch { /* fallback */ }
+        if (typeof zlib.brotliCompressSync === 'function') {
+          try {
+            const compBr = zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } });
+            if (compBr.length < data.length) br = compBr;
+          } catch { /* fallback */ }
+        }
       }
-      const entry = { mtimeMs: st.mtimeMs, size: st.size, etag, mime, raw: data, gz };
+      const entry = { mtimeMs: st.mtimeMs, size: st.size, checkedAt: now, etag, mime, raw: data, gz, br };
       if (staticCache.size > 500) staticCache.delete(staticCache.keys().next().value);
       staticCache.set(file, entry);
       sendStaticEntry(req, res, p, entry);
@@ -702,6 +730,8 @@ async function start(port = Number(process.env.PORT) || 8371, host = '127.0.0.1'
   // Выбор быстрого зеркала в фоне: сервер поднимается за миллисекунды, не ожидая сетевого зонда
   resolveApiBase().catch(() => {});
   const server = createServer();
+  server.keepAliveTimeout = 65000;
+  server.headersTimeout = 66000;
   await new Promise((ok, fail) => {
     server.once('error', fail);
     server.listen(port, host, ok);

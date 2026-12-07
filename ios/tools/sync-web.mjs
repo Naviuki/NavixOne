@@ -193,8 +193,10 @@ const indexFile = path.join(out, 'index.html');
 const html = fs.readFileSync(indexFile, 'utf8');
 if (!html.includes('<meta charset="utf-8">')) throw new Error('ios/sync-web: в index.html нет <meta charset="utf-8">');
 if (!html.includes('<link rel="stylesheet" href="/css/app.css">')) throw new Error('ios/sync-web: в index.html нет app.css');
+const vq = encodeURIComponent(version);
 fs.writeFileSync(indexFile, html
-  .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <script src="/ios/server.js"></script>')
-  .replace('<link rel="stylesheet" href="/css/app.css">', '<link rel="stylesheet" href="/css/app.css">\n  <link rel="stylesheet" href="/ios/ios.css">'));
+  .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <script src="/ios/server.js?v=${vq}"></script>`)
+  .replace('<link rel="stylesheet" href="/css/app.css">', `<link rel="stylesheet" href="/css/app.css?v=${vq}">\n  <link rel="stylesheet" href="/ios/ios.css?v=${vq}">`)
+  .replace('<script type="module" src="/js/app.js"></script>', `<script type="module" src="/js/app.js?v=${vq}"></script>`));
 const stats = optimizeWebDir(out);
 console.log(`ios/sync-web: ${out} (${(stats.after / 1024).toFixed(0)} KB, -${(stats.saved / 1024).toFixed(0)} KB)`);

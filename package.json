@@ -1,7 +1,7 @@
 {
   "name": "navixone",
   "productName": "NavixOne",
-  "version": "1.2.2",
+  "version": "1.2.3",
   "description": "NavixOne (Navix) — неофициальный клиент Anixart для Windows, macOS, Linux, Android, Android TV, iOS и браузера",
   "author": "Naviuki",
   "main": "electron/main.js",
@@ -50,13 +50,22 @@
       "server/**",
       "public/**",
       "!public/assets/aistudio/**",
+      "!public/models/upscale-onnx/**",
       "!**/.impeccable/**",
       "!**/*.map",
       "!**/*.d.ts",
       "!**/*.d.mts",
       "!**/*.d.cts",
-      "!**/node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme,HISTORY.md}",
-      "!**/node_modules/*/{test,__tests__,tests,powered-test,example,examples,docs,.github}/**",
+      "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**",
+      "!**/node_modules/@anthropic-ai/sdk/src/**",
+      "!**/node_modules/@google/genai/dist/web/**",
+      "!**/node_modules/@google/genai/dist/vertex_internal/**",
+      "!**/node_modules/@google/genai/dist/tokenizer/**",
+      "!**/node_modules/@google/genai/dist/index.cjs",
+      "!**/node_modules/@google/genai/dist/node/index.cjs",
+      "!**/node_modules/**/*.ts",
+      "!**/node_modules/**/{CHANGELOG.md,README.md,README,readme.md,readme,HISTORY.md,CONTRIBUTING.md,SECURITY.md}",
+      "!**/node_modules/**/{test,__tests__,tests,powered-test,example,examples,docs,.github,coverage}/**",
       "package.json",
       "config.local.json"
     ],
@@ -198,7 +207,7 @@
     ],
     "asarUnpack": [
       "node_modules/@agentclientprotocol/**",
-      "node_modules/@anthropic-ai/claude-agent-sdk*/**"
+      "node_modules/@anthropic-ai/claude-agent-sdk/**"
     ]
   },
   "devDependencies": {

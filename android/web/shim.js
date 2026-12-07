@@ -637,7 +637,7 @@
     [(p) => p === '/fallback/episodes', fallbackEpisodesRoute],
     [(p) => p === '/skip-marks', skipMarksRoute],
     [(p) => p === '/probe', probe],
-    [(p) => p === '/__info', async () => { await apiReady; return json({ apiBase, versionCode: VERSION_CODE, appVersion: APP_VERSION, platform: 'android' }); }],
+    [(p) => p === '/__info', async () => { await apiReady; const nv = (() => { try { return window.anixAndroid?.nativeVersion?.() || ''; } catch { return ''; } })(); return json({ apiBase, versionCode: VERSION_CODE, appVersion: nv || APP_VERSION, platform: 'android' }); }],
     [(p) => p === '/__features', async () => json(features())],
     [(p) => p === '/external', async () => json({ ok: false, error: 'Сторонний плеер на телефоне не поддерживается' })],
     [(p) => p === '/social/google/start' && !features().social.google, async () => json({ error: 'Вход через Google недоступен в этой сборке' })],
@@ -748,38 +748,83 @@
   window.__anixToast = (text) => import('/js/ui.js').then(({ toast }) => toast(text)); // сообщение от MainActivity
   window.__anixVoice = (text) => { const f = voiceWait; voiceWait = null; if (f) f(text || null); };
   window.__anixNotifyPermission = (granted) => { const f = notifyWait; notifyWait = null; if (f) f(granted); };
+  // Самовосстановление: если WebView когда-либо загрузил старый server.js из кэша после обновления APK,
+  // сбрасываем HTTP-кэш и перезагружаем страницу с актуальным кодом (с защитой от цикла через sessionStorage).
+  const currentAppVersion = () => {
+    try { const v = bridge.nativeVersion && bridge.nativeVersion(); if (v) return String(v).trim(); } catch (_) {}
+    return APP_VERSION;
+  };
+  try {
+    const nv = bridge.nativeVersion && bridge.nativeVersion();
+    if (nv && nv !== APP_VERSION && sessionStorage.getItem('anix.ver.healed') !== nv) {
+      sessionStorage.setItem('anix.ver.healed', nv);
+      try { bridge.clearWebCache(); } catch (_) {}
+      setTimeout(() => location.replace(`${location.origin}/?v=${encodeURIComponent(nv)}`), 30);
+    }
+  } catch (_) {}
+
   // Обновление (update.js — то же окно «Вышла новая версия», что на ПК): последний релиз GitHub с NavixOne-<версия>.apk,
   // скачивание и установка — Updater.kt. Адрес релизов в тестах подменяется (anix.test.updateFeed)
   const FEED = 'https://api.github.com/repos/Naviuki/navixone/releases';
+  const REPO_LATEST = 'https://github.com/Naviuki/navixone/releases/latest';
   const feed = () => { try { return localStorage.getItem('anix.test.updateFeed') || FEED; } catch { return FEED; } };
-  const newer = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+  const newer = (a, b) => {
+    const parse = (s) => String(s || '').trim().replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+    const x = parse(a); const y = parse(b);
+    const len = Math.max(x.length, y.length, 3);
+    for (let i = 0; i < len; i++) {
+      if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    }
+    return false;
+  };
   const gh = async (path) => { const r = await relayFetch(`${feed()}${path}`, { headers: { 'User-Agent': 'NavixOneAndroid', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) }); if (!r.ok) throw new Error(`GitHub: HTTP ${r.status}`); return r.json(); };
+  // Запасной способ при лимите GitHub API (403): смотрим редирект /releases/latest → /releases/tag/vX.Y.Z
+  const checkViaLatestRedirect = async (current) => {
+    const r = await relayFetch(REPO_LATEST, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'NavixOneAndroid' }, signal: AbortSignal.timeout(12000) });
+    const loc = r.headers.get('location') || r.url || '';
+    const m = /\/releases\/tag\/v?([\d.]+)/i.exec(loc);
+    const version = m ? m[1] : '';
+    if (!version || !newer(version, current)) return { supported: true, current };
+    const candidate = `https://github.com/Naviuki/navixone/releases/download/v${version}/NavixOne-${version}.apk`;
+    const head = await relayFetch(candidate, { method: 'HEAD', redirect: 'follow', headers: { 'User-Agent': 'NavixOneAndroid' }, signal: AbortSignal.timeout(12000) }).catch(() => null);
+    if (!head || !head.ok) return { supported: true, current };
+    apkUrl = candidate;
+    return { supported: true, current, version, notes: '', url: `https://github.com/Naviuki/navixone/releases/tag/v${version}` };
+  };
   let apkUrl = null; let progressCb = null; let downloadDone = null; let installDone = null;
   window.__anixUpdateProgress = (p) => progressCb && progressCb(p);
   window.__anixUpdateDone = (r) => { const f = downloadDone; downloadDone = null; if (f) f(r); };
   window.__anixUpdateInstalled = (r) => { const f = installDone; installDone = null; if (f) f(r); };
   const update = {
     async check() {
-      const current = APP_VERSION;
+      const current = currentAppVersion();
       // последний релиз, в котором есть APK, — не просто последний: релиз только для Windows (без APK) телефону не
       // обновление, но и не должен прятать более ранний релиз для Android (build/RELEASE.md → «Платформы»)
-      const list = await gh('?per_page=20');
+      let list;
+      try {
+        list = await gh('?per_page=20');
+      } catch (e) {
+        if (feed() === FEED) return checkViaLatestRedirect(current);
+        throw e;
+      }
       const apkOf = (r) => (r.assets || []).find((a) => /^(NavixOne|Anix)-[\d.]+\.apk$/i.test(a.name));
       const rel = (Array.isArray(list) ? list : []).find((r) => !r.draft && !r.prerelease && apkOf(r)) || {};
-      const version = String(rel.tag_name || '').replace(/^v/, '');
+      const version = String(rel.tag_name || '').replace(/^v/i, '');
       const apk = apkOf(rel);
       if (!version || !apk || !newer(version, current)) return { supported: true, current };
       apkUrl = apk.browser_download_url;
-      return { supported: true, current, version, notes: rel.body || '' };
+      return { supported: true, current, version, notes: rel.body || '', url: apk.browser_download_url, releaseUrl: rel.html_url || '' };
     },
-    async notes(version) { try { return (await gh(`/tags/v${version || APP_VERSION}`)).body || ''; } catch { return ''; } },
+    async notes(version) { try { return (await gh(`/tags/v${version || currentAppVersion()}`)).body || ''; } catch { return ''; } },
     download: () => new Promise((ok) => { if (!apkUrl) { ok({ ok: false, error: 'нет файла обновления' }); return; } downloadDone = ok; bridge.updateDownload(apkUrl); }),
     cancel: () => bridge.updateCancel(),
     // ошибки установщика Android — понятным текстом
     install: () => new Promise((ok) => {
-      installDone = (r) => ok(r.ok ? r : { ok: false, error: /ABORTED|rejected/i.test(r.error) ? 'установку отменили'
-        : /SIGNATURE|CONFLICT|UPDATE_INCOMPATIBLE/i.test(r.error) ? 'новая версия подписана другим ключом — удалите приложение и установите её заново'
-          : /STORAGE|space/i.test(r.error) ? 'не хватает места на телефоне' : r.error });
+      installDone = (r) => ok(r.ok ? r : { ok: false, error: r.error === 'NEED_PERMISSION'
+        ? 'разрешите установку приложений из NavixOne в открывшихся настройках и нажмите «Установить» ещё раз'
+        : /ABORTED|rejected/i.test(r.error) ? 'установку отменили'
+          : /SIGNATURE|CONFLICT|UPDATE_INCOMPATIBLE/i.test(r.error) ? 'новая версия подписана другим ключом — удалите приложение и установите её заново'
+            : /STORAGE|space/i.test(r.error) ? 'не хватает места на телефоне' : r.error });
       bridge.updateInstall();
     }),
     onProgress: (cb) => { progressCb = cb; return () => { if (progressCb === cb) progressCb = null; }; },

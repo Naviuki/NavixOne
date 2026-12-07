@@ -3,6 +3,8 @@ package com.arigandores.anix
 import android.content.res.AssetManager
 import android.util.Base64
 import android.util.Log
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.Headers
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
@@ -34,13 +36,14 @@ import java.util.concurrent.TimeUnit
 //              в браузере отдаёт сюда Firebase idToken, приложение ждёт его)
 //   остальное — фронтенд из assets/www
 // Порт постоянный: localStorage (настройки, история, вход) привязан к адресу страницы вместе с портом
-class LocalServer(private val assets: AssetManager) {
+class LocalServer(private val assets: AssetManager, private val appVersion: String = "0") {
     private val lock = Any()
     @Volatile private var socket: ServerSocket = bind(0)
     @Volatile private var lastPort: Int = socket.localPort
     @Volatile private var running = false
     @Volatile private var stopped = false
     private val pool = Executors.newCachedThreadPool()
+    private val staticCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     val port: Int get() = lastPort
     @Volatile var googleConfig = "{}" // { apiKey, authDomain } — присылает shim.js (ключи из config.local.json)
     // /__relay — запрос куда угодно с любыми заголовками: сервер виден всем приложениям телефона, поэтому только с ключом,
@@ -48,6 +51,11 @@ class LocalServer(private val assets: AssetManager) {
     val relayKey: String = Base64.encodeToString(ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
     private val http = OkHttpClient.Builder()
+        .dispatcher(Dispatcher().apply {
+            maxRequests = 64
+            maxRequestsPerHost = 16
+        })
+        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -111,27 +119,36 @@ class LocalServer(private val assets: AssetManager) {
         return ServerSocket(0, 64, InetAddress.getByName("127.0.0.1"))
     }
 
-    private class Req(val method: String, val path: String, val query: Map<String, String>,
+    private class Req(val method: String, val path: String, val proto: String, val query: Map<String, String>,
                       val headers: Map<String, String>, val body: ByteArray)
 
     private fun serve(s: Socket) {
         s.use {
             try {
-                s.soTimeout = 60_000
-                val input = BufferedInputStream(s.getInputStream())
+                s.tcpNoDelay = true
+                s.soTimeout = 30_000
+                val input = BufferedInputStream(s.getInputStream(), 16 * 1024)
                 val out = s.getOutputStream()
-                val req = readRequest(input) ?: return
-                when (req.path) {
-                    "/__ping" -> send(out, 200, "ok".toByteArray(), "text/plain")
-                    "/__relay" -> if (req.headers["x-relay-key"] == relayKey) relay(req, out) else send(out, 403, "forbidden".toByteArray(), "text/plain")
-                    "/stream" -> stream(req, out, s)
-                    "/social/google/start" -> googleStart(out)
-                    "/social/google/config" -> send(out, 200, googleConfig.toByteArray(), JSON_TYPE)
-                    "/social/google/result" -> googleResult(req, out)
-                    "/social/google/wait" -> googleWait(req, out)
-                    else -> static(req, out)
+                var handled = 0
+                while (!stopped && handled < 128) {
+                    val req = try { readRequest(input) } catch (_: SocketTimeoutException) { null } ?: break
+                    handled++
+                    val wantsClose = req.headers["connection"]?.contains("close", ignoreCase = true) == true ||
+                        req.proto.equals("HTTP/1.0", ignoreCase = true)
+                    val keepAlive = !wantsClose && req.path != "/stream" && handled < 128
+                    when (req.path) {
+                        "/__ping" -> send(out, 200, "ok".toByteArray(), "text/plain", keepAlive = keepAlive)
+                        "/__relay" -> if (req.headers["x-relay-key"] == relayKey) relay(req, out, keepAlive) else send(out, 403, "forbidden".toByteArray(), "text/plain", keepAlive = keepAlive)
+                        "/stream" -> stream(req, out, s)
+                        "/social/google/start" -> googleStart(out, keepAlive)
+                        "/social/google/config" -> send(out, 200, googleConfig.toByteArray(), JSON_TYPE, keepAlive = keepAlive)
+                        "/social/google/result" -> googleResult(req, out, keepAlive)
+                        "/social/google/wait" -> googleWait(req, out, keepAlive)
+                        else -> static(req, out, keepAlive)
+                    }
+                    out.flush()
+                    if (!keepAlive) break
                 }
-                out.flush()
             } catch (_: IOException) { /* клиент закрыл соединение */ }
             catch (e: Exception) { Log.e(TAG, "serve", e) }
         }
@@ -151,6 +168,7 @@ class LocalServer(private val assets: AssetManager) {
         val lines = head.toString("UTF-8").split("\r\n")
         val parts = lines[0].split(" ")
         if (parts.size < 2) return null
+        val proto = parts.getOrNull(2) ?: "HTTP/1.1"
         val headers = HashMap<String, String>()
         for (line in lines.drop(1)) {
             val i = line.indexOf(':')
@@ -175,18 +193,19 @@ class LocalServer(private val assets: AssetManager) {
             val v = if (e >= 0) pair.substring(e + 1) else ""
             query[URLDecoder.decode(k, "UTF-8")] = URLDecoder.decode(v, "UTF-8")
         }
-        return Req(parts[0], path, query, headers, body)
+        return Req(parts[0], path, proto, query, headers, body)
     }
 
-    private fun writeHead(out: OutputStream, status: Int, headers: List<Pair<String, String>>) {
+    private fun writeHead(out: OutputStream, status: Int, headers: List<Pair<String, String>>, keepAlive: Boolean = false) {
         val sb = StringBuilder("HTTP/1.1 ").append(status).append(' ').append(reason(status)).append("\r\n")
         for ((k, v) in headers) sb.append(k).append(": ").append(v.replace("\r", "").replace("\n", "")).append("\r\n")
-        sb.append("Connection: close\r\n\r\n")
+        if (keepAlive) sb.append("Connection: keep-alive\r\nKeep-Alive: timeout=30, max=128\r\n\r\n")
+        else sb.append("Connection: close\r\n\r\n")
         out.write(sb.toString().toByteArray(Charsets.UTF_8))
     }
 
-    private fun send(out: OutputStream, status: Int, body: ByteArray, type: String, extra: List<Pair<String, String>> = emptyList(), cacheControl: String = "no-store") {
-        writeHead(out, status, listOf("Content-Type" to type, "Content-Length" to body.size.toString(), "Cache-Control" to cacheControl) + extra)
+    private fun send(out: OutputStream, status: Int, body: ByteArray, type: String, extra: List<Pair<String, String>> = emptyList(), cacheControl: String = "no-store", keepAlive: Boolean = false) {
+        writeHead(out, status, listOf("Content-Type" to type, "Content-Length" to body.size.toString(), "Cache-Control" to cacheControl) + extra, keepAlive)
         out.write(body)
     }
 
@@ -194,7 +213,7 @@ class LocalServer(private val assets: AssetManager) {
     // Заголовок X-Relay — base64(JSON { url, method, headers, follow }), тело запроса — как есть.
     // Ответ: статус 200, тело ответа как есть, настоящие статус/адрес/заголовки — в X-Relay-*;
     // сетевая ошибка — 599 с { error, code } (shim.js превращает в TypeError, как fetch)
-    private fun relay(req: Req, out: OutputStream) {
+    private fun relay(req: Req, out: OutputStream, keepAlive: Boolean) {
         val meta = JSONObject(String(Base64.decode(req.headers["x-relay"] ?: "", Base64.DEFAULT), Charsets.UTF_8))
         val method = meta.optString("method", "GET").uppercase()
         val hdrs = Headers.Builder()
@@ -218,7 +237,7 @@ class LocalServer(private val assets: AssetManager) {
                     "X-Relay-Status" to r.code.toString(),
                     "X-Relay-Url" to r.request.url.toString(),
                     "X-Relay-Headers" to b64,
-                ))
+                ), keepAlive = keepAlive)
             }
         } catch (e: IOException) {
             val code = when (e) {
@@ -229,7 +248,7 @@ class LocalServer(private val assets: AssetManager) {
             }
             Log.w(TAG, "relay $method ${rb.url.newBuilder().query(null).build()} failed: $code ${e.message}")
             val err = JSONObject().put("error", e.message ?: code).put("code", code)
-            send(out, 599, err.toString().toByteArray(), "application/json; charset=utf-8")
+            send(out, 599, err.toString().toByteArray(), "application/json; charset=utf-8", keepAlive = keepAlive)
         }
     }
 
@@ -316,7 +335,7 @@ class LocalServer(private val assets: AssetManager) {
     private class GoogleLogin(val created: Long) { @Volatile var result: JSONObject? = null; val done = java.util.concurrent.CountDownLatch(1) }
     private val googleLogins = java.util.concurrent.ConcurrentHashMap<String, GoogleLogin>()
 
-    private fun googleStart(out: OutputStream) {
+    private fun googleStart(out: OutputStream, keepAlive: Boolean) {
         val now = System.currentTimeMillis()
         googleLogins.entries.removeIf { now - it.value.created > 10 * 60_000 }
         val bytes = ByteArray(18).also { java.security.SecureRandom().nextBytes(it) }
@@ -325,10 +344,10 @@ class LocalServer(private val assets: AssetManager) {
         // localhost, а не 127.0.0.1: в разрешённых доменах Firebase-проекта есть только localhost
         // app=android — страница после входа сама возвращает в приложение (intent://), а не просит вернуться вручную
         val body = JSONObject().put("n", n).put("url", "http://localhost:$port/google-auth.html?n=$n&app=android")
-        send(out, 200, body.toString().toByteArray(), JSON_TYPE)
+        send(out, 200, body.toString().toByteArray(), JSON_TYPE, keepAlive = keepAlive)
     }
 
-    private fun googleResult(req: Req, out: OutputStream) {
+    private fun googleResult(req: Req, out: OutputStream, keepAlive: Boolean) {
         val j = try { JSONObject(String(req.body, Charsets.UTF_8)) } catch (_: Exception) { JSONObject() }
         val s = googleLogins[j.optString("n")]
         val token = j.optString("idToken")
@@ -337,31 +356,44 @@ class LocalServer(private val assets: AssetManager) {
             s.result = JSONObject().put("field", "googleIdToken").put("token", token).put("email", j.optString("email"))
             s.done.countDown()
         }
-        send(out, 200, JSONObject().put("ok", ok).toString().toByteArray(), JSON_TYPE)
+        send(out, 200, JSONObject().put("ok", ok).toString().toByteArray(), JSON_TYPE, keepAlive = keepAlive)
     }
 
     // Ждёт результат до 25 с; { pending: true } — ещё не вошли (фронтенд повторяет запрос)
-    private fun googleWait(req: Req, out: OutputStream) {
+    private fun googleWait(req: Req, out: OutputStream, keepAlive: Boolean) {
         val n = req.query["n"] ?: ""
         val s = googleLogins[n]
-            ?: return send(out, 200, JSONObject().put("error", "Сеанс входа устарел, начните заново").toString().toByteArray(), JSON_TYPE)
+            ?: return send(out, 200, JSONObject().put("error", "Сеанс входа устарел, начните заново").toString().toByteArray(), JSON_TYPE, keepAlive = keepAlive)
         if (s.result == null) s.done.await(25, java.util.concurrent.TimeUnit.SECONDS)
         val r = s.result
         if (r != null) googleLogins.remove(n)
-        send(out, 200, (r ?: JSONObject().put("pending", true)).toString().toByteArray(), JSON_TYPE)
+        send(out, 200, (r ?: JSONObject().put("pending", true)).toString().toByteArray(), JSON_TYPE, keepAlive = keepAlive)
     }
 
     // ---------- фронтенд ----------
-    private fun static(req: Req, out: OutputStream) {
+    private fun static(req: Req, out: OutputStream, keepAlive: Boolean) {
         var p = req.path
         if (p == "/" || !p.substringAfterLast('/').contains('.')) p = "/index.html" // SPA history fallback
-        if (p.contains("..")) return send(out, 403, "forbidden".toByteArray(), "text/plain")
-        val data = try { assets.open("www$p").use { it.readBytes() } } catch (_: FileNotFoundException) {
-            return send(out, 404, "not found".toByteArray(), "text/plain")
+        if (p.contains("..")) return send(out, 403, "forbidden".toByteArray(), "text/plain", keepAlive = keepAlive)
+        val data = staticCache[p] ?: try {
+            val bytes = assets.open("www$p").use { it.readBytes() }
+            if (bytes.size <= 512 * 1024 && staticCache.size < 320) staticCache[p] = bytes
+            bytes
+        } catch (_: FileNotFoundException) {
+            return send(out, 404, "not found".toByteArray(), "text/plain", keepAlive = keepAlive)
+        }
+        val etag = "\"v$appVersion-${data.size}\""
+        if (req.headers["if-none-match"] == etag) {
+            writeHead(out, 304, listOf("ETag" to etag, "Cache-Control" to "no-cache"), keepAlive)
+            return
         }
         val ext = p.substringAfterLast('.', "").lowercase()
-        val cc = if (ext == "html" || ext == "htm") "no-cache" else "public, max-age=3600"
-        send(out, 200, data, MIME[ext] ?: "application/octet-stream", cacheControl = cc)
+        val mime = MIME[ext] ?: "application/octet-stream"
+        if (req.method.equals("HEAD", ignoreCase = true)) {
+            writeHead(out, 200, listOf("Content-Type" to mime, "Content-Length" to data.size.toString(), "Cache-Control" to "no-cache", "ETag" to etag), keepAlive)
+            return
+        }
+        send(out, 200, data, mime, extra = listOf("ETag" to etag), cacheControl = "no-cache", keepAlive = keepAlive)
     }
 
     companion object {

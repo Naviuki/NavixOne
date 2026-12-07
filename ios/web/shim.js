@@ -622,7 +622,7 @@
     [(p) => p === '/fallback/episodes', fallbackEpisodesRoute],
     [(p) => p === '/skip-marks', skipMarksRoute],
     [(p) => p === '/probe', probe],
-    [(p) => p === '/__info', async () => { await apiReady; return json({ apiBase, versionCode: VERSION_CODE, appVersion: APP_VERSION, platform: 'ios' }); }],
+    [(p) => p === '/__info', async () => { await apiReady; const nv = (() => { try { return window.anixIOS?.nativeVersion?.() || ''; } catch { return ''; } })(); return json({ apiBase, versionCode: VERSION_CODE, appVersion: nv || APP_VERSION, platform: 'ios' }); }],
     [(p) => p === '/__features', async () => json(features())],
     [(p) => p === '/external', async () => json({ ok: false, error: 'Сторонний плеер на iOS не поддерживается' })],
     [(p) => p === '/social/request' || p === '/social/exchange', socialRoute],
@@ -665,13 +665,56 @@
   window.__anixDeepLink = (u) => linkListeners.forEach((cb) => cb(u));
   window.__anixIme = (on) => document.documentElement.classList.toggle('kb-open', !!on);
 
+  const currentAppVersion = () => {
+    try { const v = bridge.nativeVersion && bridge.nativeVersion(); if (v) return String(v).trim(); } catch (_) {}
+    return APP_VERSION;
+  };
+  try {
+    const nv = bridge.nativeVersion && bridge.nativeVersion();
+    if (nv && nv !== APP_VERSION && sessionStorage.getItem('anix.ver.healed') !== nv) {
+      sessionStorage.setItem('anix.ver.healed', nv);
+      post('clearWebCache');
+      setTimeout(() => location.replace(`${location.origin}/?v=${encodeURIComponent(nv)}`), 120);
+    }
+  } catch (_) {}
+
   // Проверка обновлений на GitHub Releases (NavixOne-<версия>.ipa)
   const FEED = 'https://api.github.com/repos/Naviuki/navixone/releases';
-  const newer = (a, b) => { const x = a.split('.').map(Number); const y = b.split('.').map(Number); for (let i = 0; i < 3; i++) { if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0); } return false; };
+  const REPO_LATEST = 'https://github.com/Naviuki/navixone/releases/latest';
+  const newer = (a, b) => {
+    const parse = (s) => String(s || '').trim().replace(/^v/i, '').split('-')[0].split('.').map((n) => parseInt(n, 10) || 0);
+    const x = parse(a); const y = parse(b);
+    const len = Math.max(x.length, y.length, 3);
+    for (let i = 0; i < len; i++) {
+      if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) > (y[i] || 0);
+    }
+    return false;
+  };
   const gh = async (p) => {
     const r = await relayFetch(`${FEED}${p}`, { headers: { 'User-Agent': 'NavixOneIOS', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
     if (!r.ok) throw new Error(`GitHub: HTTP ${r.status}`);
     return r.json();
+  };
+  const checkViaLatestRedirect = async (current) => {
+    const r = await relayFetch(REPO_LATEST, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'NavixOneIOS' }, signal: AbortSignal.timeout(12000) });
+    const loc = r.headers.get('location') || r.url || '';
+    const m = /\/releases\/tag\/v?([\d.]+)/i.exec(loc);
+    const version = m ? m[1] : '';
+    if (!version || !newer(version, current)) return { supported: true, current, manualOnly: true };
+    const candidate = `https://github.com/Naviuki/navixone/releases/download/v${version}/NavixOne-${version}.ipa`;
+    const head = await relayFetch(candidate, { method: 'HEAD', redirect: 'follow', headers: { 'User-Agent': 'NavixOneIOS' }, signal: AbortSignal.timeout(12000) }).catch(() => null);
+    if (!head || !head.ok) return { supported: true, current, manualOnly: true };
+    return {
+      supported: true,
+      manualOnly: true,
+      manualLabel: 'Скачать IPA',
+      current,
+      version,
+      notes: '',
+      url: candidate,
+      downloadUrl: candidate,
+      releaseUrl: `https://github.com/Naviuki/navixone/releases/tag/v${version}`,
+    };
   };
 
   window.anixartNative = {
@@ -692,24 +735,31 @@
     saveFile: (name, mime, text) => new Promise((ok) => { savedWait = ok; post('saveFile', { name: String(name), mime: String(mime), text: String(text) }); }),
     update: {
       async check() {
-        const current = APP_VERSION;
-        const list = await gh('?per_page=20');
+        const current = currentAppVersion();
+        let list;
+        try {
+          list = await gh('?per_page=20');
+        } catch {
+          return checkViaLatestRedirect(current);
+        }
         const ipaOf = (r) => (r.assets || []).find((a) => /^(NavixOne|Anix)-[\d.]+\.ipa$/i.test(a.name));
         const rel = (Array.isArray(list) ? list : []).find((r) => !r.draft && !r.prerelease && ipaOf(r)) || {};
-        const version = String(rel.tag_name || '').replace(/^v/, '');
+        const version = String(rel.tag_name || '').replace(/^v/i, '');
         const ipa = ipaOf(rel);
         if (!version || !ipa || !newer(version, current)) return { supported: true, current, manualOnly: true };
         return {
           supported: true,
           manualOnly: true,
+          manualLabel: 'Скачать IPA',
           current,
           version,
           notes: rel.body || '',
+          url: ipa.browser_download_url,
           releaseUrl: rel.html_url || 'https://github.com/Naviuki/navixone/releases/latest',
           downloadUrl: ipa.browser_download_url,
         };
       },
-      async notes(version) { try { return (await gh(`/tags/v${version || APP_VERSION}`)).body || ''; } catch { return ''; } },
+      async notes(version) { try { return (await gh(`/tags/v${version || currentAppVersion()}`)).body || ''; } catch { return ''; } },
       download: async () => ({ ok: false, error: 'Скачайте IPA на странице релиза и обновите через AltStore / Sideloadly / TrollStore' }),
       cancel: () => {},
       install: async () => ({ ok: false, error: 'Установите IPA через AltStore / Sideloadly / TrollStore' }),

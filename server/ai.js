@@ -12,7 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
 const { Readable, Writable } = require('stream');
 const memory = require('./ai-memory');
 
@@ -20,9 +20,52 @@ const memory = require('./ai-memory');
 const unpacked = (p) => p.replace(/app\.asar([\\/])/, 'app.asar.unpacked$1');
 const NM = unpacked(path.join(__dirname, '..', 'node_modules'));
 const ACP_ENTRY = path.join(NM, '@agentclientprotocol', 'claude-agent-acp', 'dist', 'index.js');
-// Нативный Claude Code из платформенного пакета SDK: npm кладёт его рядом, electron-builder — внутрь claude-agent-sdk
+// Нативный Claude Code: ищем сначала рядом в SDK (если установлен), затем системный CLI `claude`
 const CLAUDE_PKG = path.join('@anthropic-ai', `claude-agent-sdk-${process.platform}-${process.arch}`, process.platform === 'win32' ? 'claude.exe' : 'claude');
-const CLAUDE_EXE = [path.join(NM, CLAUDE_PKG), path.join(NM, '@anthropic-ai', 'claude-agent-sdk', 'node_modules', CLAUDE_PKG)].find((p) => fs.existsSync(p)) || '';
+let cachedClaudeExe = null;
+let cachedClaudeAt = 0;
+
+function findClaudeExe() {
+  const now = Date.now();
+  if (cachedClaudeExe && fs.existsSync(cachedClaudeExe)) return cachedClaudeExe;
+  if (cachedClaudeExe === '' && now - cachedClaudeAt < 10_000) return '';
+  cachedClaudeAt = now;
+
+  const home = os.homedir();
+  const candidates = [
+    path.join(NM, CLAUDE_PKG),
+    path.join(NM, '@anthropic-ai', 'claude-agent-sdk', 'node_modules', CLAUDE_PKG),
+  ];
+  if (process.platform === 'win32') {
+    if (process.env.LOCALAPPDATA) candidates.push(path.join(process.env.LOCALAPPDATA, 'Programs', 'claude', 'claude.exe'));
+    candidates.push(path.join(home, '.local', 'bin', 'claude.exe'));
+    candidates.push(path.join(home, '.claude', 'local', 'claude.exe'));
+    if (process.env.APPDATA) candidates.push(path.join(process.env.APPDATA, 'npm', 'claude.cmd'));
+  } else {
+    candidates.push(
+      path.join(home, '.local', 'bin', 'claude'),
+      path.join(home, '.claude', 'local', 'claude'),
+      '/opt/homebrew/bin/claude',
+      '/usr/local/bin/claude',
+      '/usr/bin/claude',
+    );
+  }
+  const direct = candidates.find((p) => { try { return !!p && fs.existsSync(p); } catch { return false; } });
+  if (direct) { cachedClaudeExe = direct; return direct; }
+
+  try {
+    const cmd = process.platform === 'win32' ? 'where' : 'which';
+    const r = spawnSync(cmd, ['claude'], { encoding: 'utf8', timeout: 2000, windowsHide: true });
+    if (r.status === 0 && r.stdout) {
+      const found = r.stdout.split(/\r?\n/).map((s) => s.trim()).find((p) => p && fs.existsSync(p));
+      if (found) { cachedClaudeExe = found; return found; }
+    }
+  } catch { /* ignore */ }
+
+  cachedClaudeExe = '';
+  return '';
+}
+
 const WORK_DIR = path.join(os.homedir(), '.anixart-desktop', 'ai'); // пустая рабочая папка агента
 memory.init(WORK_DIR);
 
@@ -666,7 +709,7 @@ function sessionParams({ profile, tools }) {
           settingSources: [],
           allowDangerouslySkipPermissions: false,
           strictMcpConfig: true,
-          pathToClaudeCodeExecutable: CLAUDE_EXE || undefined,
+          pathToClaudeCodeExecutable: findClaudeExe() || undefined,
         },
       },
     },
@@ -829,7 +872,7 @@ const errText = (e) => (e && (e.message || (e.data && e.data.message))) || Strin
 // Вход в Claude: окно консоли с `claude auth login` (OAuth в браузере); логин общий с Claude Code
 function login(kind) {
   fs.mkdirSync(WORK_DIR, { recursive: true });
-  const exe = CLAUDE_EXE || 'claude';
+  const exe = findClaudeExe() || 'claude';
   const flag = kind === 'console' ? '--console' : '--claudeai';
   if (process.platform === 'win32') {
     spawn('cmd.exe', ['/c', 'start', '"Вход в Claude"', 'cmd', '/k', `"${exe}" auth login ${flag}`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, cwd: WORK_DIR }).unref();
@@ -840,10 +883,10 @@ function login(kind) {
 
 // Статус входа без запуска сессии: `claude auth status --json`
 function probeAuth() {
-  if (!fs.existsSync(ACP_ENTRY)) return Promise.resolve(null);
+  const exe = findClaudeExe();
+  if (!exe || !fs.existsSync(ACP_ENTRY)) return Promise.resolve(null);
   fs.mkdirSync(WORK_DIR, { recursive: true });
   return new Promise((resolve) => {
-    const exe = CLAUDE_EXE || 'claude';
     let out = '';
     let p;
     try { p = spawn(exe, ['auth', 'status', '--json'], { cwd: WORK_DIR, windowsHide: true }); } catch { return resolve(null); }
@@ -873,7 +916,7 @@ async function handleAi(req, res, url) {
   try {
     switch (p) {
       case '/ai/status': {
-        const claudeAvailable = fs.existsSync(ACP_ENTRY);
+        const claudeAvailable = fs.existsSync(ACP_ENTRY) && !!findClaudeExe();
         const st = claudeAvailable ? await probeAuth() : null;
         return json(res, 200, {
           available: true,

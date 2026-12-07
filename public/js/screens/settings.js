@@ -1044,7 +1044,7 @@ registerScreen('settings', ({ section } = {}) => {
 function updateItems() {
   if (!canUpdate()) return [];
   const known = lastCheck();
-  const IDLE = 'Новые версии выходят на GitHub';
+  const IDLE = known?.current ? `Версия ${known.current} · новые версии выходят на GitHub` : 'Новые версии выходят на GitHub';
   let busy = false;
   const check = item('ic_preference_update', 'Проверить обновления', known?.version ? `Вышла версия ${known.version} — нажмите, чтобы обновить` : IDLE, async () => {
     if (busy) return;
@@ -1061,8 +1061,14 @@ function updateItems() {
     sub.textContent = `Вышла версия ${r.version} — нажмите, чтобы обновить`;
     updateDialog(r);
   });
+  if (!known?.version) {
+    fetch('/__info', { cache: 'no-store' }).then((r) => r.json()).then((i) => {
+      const sub = check.querySelector('.sub');
+      if (i?.appVersion && sub && !busy && !lastCheck()?.version) sub.textContent = `Версия ${i.appVersion} · новые версии выходят на GitHub`;
+    }).catch(() => {});
+  }
   const notes = item('ic_history', 'Что нового', 'Изменения в установленной версии', async () => {
-    const [i, md] = await Promise.all([fetch('/__info').then((r) => r.json()), releaseNotes()]).catch(() => []);
+    const [i, md] = await Promise.all([fetch('/__info', { cache: 'no-store' }).then((r) => r.json()), releaseNotes()]).catch(() => []);
     if (!md) { toast('Не удалось загрузить описание версии'); return; }
     whatsNewDialog(i.appVersion, md);
   });

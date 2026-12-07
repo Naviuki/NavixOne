@@ -22,7 +22,13 @@ const TRT = {
   size: 93129282,
   dlls: ['tensorrt_rtx_1_7.dll', 'tensorrt_onnxparser_rtx_1_7.dll'],
 };
-const MODELS_DIR = path.join(__dirname, '..', 'public', 'models', 'upscale-onnx');
+const MODELS_DIR = (() => {
+  if (app.isPackaged) {
+    const ext = path.join(process.resourcesPath, 'models', 'upscale-onnx');
+    if (fs.existsSync(ext)) return ext;
+  }
+  return path.join(__dirname, '..', 'public', 'models', 'upscale-onnx');
+})();
 const exePath = () => (app.isPackaged ? path.join(process.resourcesPath, 'anix-trt.exe') : path.join(__dirname, '..', 'trt', 'bin', 'anix-trt.exe'));
 const baseDir = () => path.join(app.getPath('userData'), 'trt-rtx', TRT.version);
 const dllDir = () => process.env.ANIX_TRT_DLLS || path.join(baseDir(), 'tensorrt_rtx_libs');

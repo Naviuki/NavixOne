@@ -56,22 +56,39 @@ final class WebViewController: UIViewController,
       logger.error("Bundled www directory is missing")
       return
     }
-    let srv = LocalServer(wwwRoot: wwwRoot)
+    let shortVer = (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? "0"
+    let buildVer = (Bundle.main.infoDictionary?["CFBundleVersion"] as? String) ?? "0"
+    let verStamp = "\(shortVer)-\(buildVer)"
+
+    let srv = LocalServer(wwwRoot: wwwRoot, appVersion: verStamp)
     self.server = srv
 
-    setupWebView(relayKey: srv.relayKey)
+    setupWebView(relayKey: srv.relayKey, nativeVersion: shortVer)
     observeKeyboard()
 
-    srv.start { [weak self] result in
-      guard let self = self else { return }
-      switch result {
-      case .success(let port):
-        if let url = URL(string: "http://127.0.0.1:\(port)/") {
-          self.webView.load(URLRequest(url: url))
+    let defaults = UserDefaults.standard
+    let prevStamp = defaults.string(forKey: "anix.lastVersionStamp")
+    let startAndLoad = {
+      srv.start { [weak self] result in
+        guard let self = self else { return }
+        switch result {
+        case .success(let port):
+          if let url = URL(string: "http://127.0.0.1:\(port)/") {
+            self.webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 30))
+          }
+        case .failure(let err):
+          self.logger.error("LocalServer failed to start: \(err.localizedDescription)")
         }
-      case .failure(let err):
-        self.logger.error("LocalServer failed to start: \(err.localizedDescription)")
       }
+    }
+    if prevStamp != verStamp {
+      defaults.set(verStamp, forKey: "anix.lastVersionStamp")
+      let cacheTypes: Set<String> = [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache]
+      WKWebsiteDataStore.default().removeData(ofTypes: cacheTypes, modifiedSince: Date.distantPast) {
+        startAndLoad()
+      }
+    } else {
+      startAndLoad()
     }
   }
 
@@ -80,18 +97,21 @@ final class WebViewController: UIViewController,
     server?.stop()
   }
 
-  private func setupWebView(relayKey: String) {
+  private func setupWebView(relayKey: String, nativeVersion: String) {
     let contentController = WKUserContentController()
     contentController.add(self, name: "anixIOS")
 
     let keyLiteral = relayKey.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
+    let verLiteral = nativeVersion.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
     let reduceTrans = UIAccessibility.isReduceTransparencyEnabled ? "true" : "false"
     let bootstrapJS = """
       window.__ANIX_IOS_KEY__ = '\(keyLiteral)';
+      window.__ANIX_IOS_VERSION__ = '\(verLiteral)';
       window.__ANIX_REDUCE_TRANSPARENCY__ = \(reduceTrans);
       window.__ANIX_SYSTEM_GLASS__ = !\(reduceTrans);
       window.anixIOS = {
         relayKey: function() { return window.__ANIX_IOS_KEY__; },
+        nativeVersion: function() { return window.__ANIX_IOS_VERSION__ || ''; },
         reduceTransparency: function() { return !!window.__ANIX_REDUCE_TRANSPARENCY__; },
         post: function(cmd, payload) {
           try { window.webkit.messageHandlers.anixIOS.postMessage({ cmd: cmd, payload: payload || {} }); } catch (_) {}

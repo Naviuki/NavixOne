@@ -1,9 +1,11 @@
 'use strict';
 // Хук electron-builder (afterPack): максимально облегчает готовые сборки Windows, macOS и Linux
 // без потери качества и функциональности:
-// 1) Удаляет ненужные локали Chromium (.pak), оставляя только ru и en-US/en-GB (~25–30 МБ экономии).
-// 2) В app.asar.unpacked/@anthropic-ai удаляет бинарники чужих ОС/архитектур, оставляя только целевую платформу.
-// 3) Удаляет source maps (.map) и TypeScript-декларации (.d.ts) из распакованных модулей.
+// 1) Удаляет ненужные локали Chromium (.pak / .lproj), оставляя только ru и en-US/en-GB (~28 МБ экономии).
+// 2) Удаляет тяжёлые платформенные бинарники @anthropic-ai/claude-agent-sdk-* (~280 МБ!), если они попали в unpacked —
+//    при установленном в системе Claude Code CLI приложение автоматически находит его в PATH.
+// 3) Удаляет source maps (.map), TypeScript-файлы (.ts/.d.ts), исходники src/ и тесты/документацию из unpacked.
+// 4) На Windows копирует ONNX-модели TensorRT только если рядом лежит anix-trt.exe (иначе экономит ещё ~10 МБ).
 const fs = require('fs');
 const path = require('path');
 
@@ -30,7 +32,7 @@ function pruneJunkFiles(dir) {
     const full = path.join(dir, ent.name);
     if (ent.isDirectory()) {
       const low = ent.name.toLowerCase();
-      if (low === 'test' || low === 'tests' || low === '__tests__' || low === 'docs' || low === 'example' || low === 'examples' || low === '.github') {
+      if (low === 'test' || low === 'tests' || low === '__tests__' || low === 'docs' || low === 'example' || low === 'examples' || low === '.github' || low === 'coverage') {
         freed += sizeOf(full);
         rmSafe(full);
       } else {
@@ -38,7 +40,8 @@ function pruneJunkFiles(dir) {
       }
     } else {
       const n = ent.name.toLowerCase();
-      if (n.endsWith('.map') || n.endsWith('.d.ts') || n.endsWith('.d.mts') || n.endsWith('.d.cts') || n === 'readme.md' || n === 'changelog.md' || n === 'history.md') {
+      if (n.endsWith('.map') || n.endsWith('.d.ts') || n.endsWith('.d.mts') || n.endsWith('.d.cts') || n.endsWith('.ts')
+        || n === 'readme.md' || n === 'changelog.md' || n === 'history.md' || n === 'contributing.md') {
         freed += sizeOf(full);
         rmSafe(full);
       }
@@ -83,15 +86,14 @@ async function afterPack(context) {
     }
   }
 
-  // 2. В app.asar.unpacked оставляем только целевой платформенный бинарник Claude SDK и чистим .map/.d.ts
+  // 2. В app.asar.unpacked удаляем 280-МБ платформенные бинарники Claude SDK (используется системный claude CLI при наличии) и мусор
   const unpacked = path.join(resDir, 'app.asar.unpacked');
   if (fs.existsSync(unpacked)) {
-    const targetSuffix = `claude-agent-sdk-${plat}-${arch}`;
     const scanAnthropic = (base) => {
       if (!fs.existsSync(base)) return;
       for (const ent of fs.readdirSync(base, { withFileTypes: true })) {
         if (!ent.isDirectory()) continue;
-        if (ent.name.startsWith('claude-agent-sdk-') && arch !== 'universal' && ent.name !== targetSuffix) {
+        if (ent.name.startsWith('claude-agent-sdk-')) {
           const full = path.join(base, ent.name);
           freed += sizeOf(full);
           rmSafe(full);
@@ -100,7 +102,20 @@ async function afterPack(context) {
     };
     scanAnthropic(path.join(unpacked, 'node_modules', '@anthropic-ai'));
     scanAnthropic(path.join(unpacked, 'node_modules', '@anthropic-ai', 'claude-agent-sdk', 'node_modules', '@anthropic-ai'));
+    // Исходники TypeScript @anthropic-ai/sdk не нужны в рантайме
+    const sdkSrc = path.join(unpacked, 'node_modules', '@anthropic-ai', 'sdk', 'src');
+    if (fs.existsSync(sdkSrc)) { freed += sizeOf(sdkSrc); rmSafe(sdkSrc); }
     freed += pruneJunkFiles(path.join(unpacked, 'node_modules'));
+  }
+
+  // 3. На Windows копируем ONNX-модели TensorRT только если собран и присутствует anix-trt.exe
+  if (plat === 'win32' && fs.existsSync(path.join(resDir, 'anix-trt.exe'))) {
+    const srcOnnx = path.join(__dirname, '..', 'public', 'models', 'upscale-onnx');
+    const dstOnnx = path.join(resDir, 'models', 'upscale-onnx');
+    if (fs.existsSync(srcOnnx)) {
+      fs.mkdirSync(path.dirname(dstOnnx), { recursive: true });
+      fs.cpSync(srcOnnx, dstOnnx, { recursive: true });
+    }
   }
 
   if (freed > 0) {

@@ -203,8 +203,10 @@ if (!html.includes('<link rel="stylesheet" href="/css/app.css">')) throw new Err
 fs.copyFileSync(path.join(root, 'android', 'web', 'android.css'), path.join(out, 'android', 'android.css'));
 // фоновая проверка уведомлений (NotifyJob.kt): страница без интерфейса
 for (const f of ['background.html', 'background.js']) fs.copyFileSync(path.join(root, 'android', 'web', f), path.join(out, 'android', f));
+const vq = encodeURIComponent(version);
 fs.writeFileSync(indexFile, html
-  .replace('<meta charset="utf-8">', '<meta charset="utf-8">\n  <script src="/android/server.js"></script>')
-  .replace('<link rel="stylesheet" href="/css/app.css">', '<link rel="stylesheet" href="/css/app.css">\n  <link rel="stylesheet" href="/android/android.css">'));
+  .replace('<meta charset="utf-8">', `<meta charset="utf-8">\n  <script src="/android/server.js?v=${vq}"></script>`)
+  .replace('<link rel="stylesheet" href="/css/app.css">', `<link rel="stylesheet" href="/css/app.css?v=${vq}">\n  <link rel="stylesheet" href="/android/android.css?v=${vq}">`)
+  .replace('<script type="module" src="/js/app.js"></script>', `<script type="module" src="/js/app.js?v=${vq}"></script>`));
 const stats = optimizeWebDir(out);
 console.log(`sync-web: ${out} (${(stats.after / 1024).toFixed(0)} KB, -${(stats.saved / 1024).toFixed(0)} KB)`);
