@@ -7,7 +7,7 @@
 #
 # Автоматический релиз:
 #   При пуше версии в main (auto-release.yml) или пуше тега vX.Y.Z:
-#   git tag -a v1.2.3 -m "NavixOne 1.2.3" && git push origin v1.2.3
+#   git tag -a v1.2.4 -m "NavixOne 1.2.4" && git push origin v1.2.4
 #
 # Ручной запуск (Actions → Build & Release NavixOne → Run workflow):
 #   - platforms: all или через запятую (windows,macos,linux,android,ios)
@@ -307,13 +307,13 @@ jobs:
           retention-days: 14
 
   # Единый macOS-раннер собирает сразу и macOS (.dmg/.zip arm64+x64), и iOS (.ipa):
-  # запрашивается только 1 macOS-раннер вместо 2, что в 2 раза снижает риск таймаута очереди GitHub.
-  # Если пул macos-15 (ARM64) перегружен и задача отменяется (abandoned), ниже автоматически
-  # запускается резервная сборка apple-fallback на отдельном пуле macos-15-intel.
+  # запрашивается только 1 раннер вместо 2, что вдвое ускоряет очередь GitHub.
+  # Основной пул — macos-15-intel (стабильно собирает обе платформы за ~8–9 минут без 15-минутных зависаний пула macos-15).
+  # Резервный пул — macos-latest (macos-26 ARM64), запускается только если основная сборка не выдала macOS или iOS.
   apple:
     needs: plan
     if: needs.plan.outputs.macos == 'true' || needs.plan.outputs.ios == 'true'
-    runs-on: macos-15
+    runs-on: macos-15-intel
     timeout-minutes: 50
     outputs:
       macos_ok: ${{ steps.mac_up.outcome == 'success' }}
@@ -324,6 +324,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Кэш Electron и electron-builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: mac-electron-${{ runner.arch }}-${{ hashFiles('package.json', 'package-lock.json') }}
+          restore-keys: |
+            mac-electron-${{ runner.arch }}-
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         env:
           CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
@@ -349,10 +358,17 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
+          set -euo pipefail
           for i in 1 2; do
+            for vol in /Volumes/NavixOne*; do
+              [ -d "$vol" ] && hdiutil detach -force "$vol" >/dev/null 2>&1 || true
+            done
             rm -rf release
-            npx electron-builder --mac dmg zip --arm64 --x64 --publish never && break
+            if npx electron-builder --mac dmg zip --arm64 --x64 --publish never; then
+              break
+            fi
             [ "$i" -eq 2 ] && exit 1
+            echo "::warning::Повтор сборки macOS ($i/2)..."
             sleep 10
           done
       - name: Загрузка артефакта macOS
@@ -379,9 +395,24 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
           set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            echo "Быстрая загрузка XcodeGen из GitHub Releases..."
+            if curl -fsSL --retry 3 --retry-delay 3 -o /tmp/xcodegen.zip \
+              "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" \
+              && rm -rf /tmp/xg && unzip -qo /tmp/xcodegen.zip -d /tmp/xg \
+              && [ -x /tmp/xg/xcodegen/bin/xcodegen ]; then
+              sudo mkdir -p /usr/local/bin /usr/local/share/xcodegen
+              sudo cp /tmp/xg/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+              sudo cp -R /tmp/xg/xcodegen/share/xcodegen/* /usr/local/share/xcodegen/
+              sudo chmod +x /usr/local/bin/xcodegen
+              if ! xcodegen --version >/dev/null 2>&1; then
+                sudo rm -f /usr/local/bin/xcodegen
+              fi
+            fi
+          fi
           for i in 1 2 3; do
-            command -v xcodegen >/dev/null 2>&1 || brew install xcodegen || true
-            if command -v xcodegen >/dev/null 2>&1; then break; fi
+            (command -v xcodegen >/dev/null 2>&1 && xcodegen --version >/dev/null 2>&1) || brew install xcodegen || true
+            if command -v xcodegen >/dev/null 2>&1 && xcodegen --version >/dev/null 2>&1; then break; fi
             [ "$i" -eq 3 ] && exit 1
             sleep $((5 * i))
           done
@@ -414,8 +445,8 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Резервный пул macos-15-intel: запускается автоматически ТОЛЬКО если apple не собрал macOS или iOS
-  # (например, при перегрузке пула macos-15 и отмене задачи через 15 мин). Дособирает только недостающее.
+  # Резервный пул macos-latest (ARM64): запускается автоматически ТОЛЬКО если apple не собрал macOS или iOS.
+  # Дособирает только недостающую платформу; при успешной основной сборке пропускается и не влияет на зелёный статус.
   apple-fallback:
     needs: [plan, apple]
     if: >-
@@ -426,7 +457,7 @@ jobs:
         (needs.plan.outputs.macos == 'true' && needs.apple.outputs.macos_ok != 'true')
         || (needs.plan.outputs.ios == 'true' && needs.apple.outputs.ios_ok != 'true')
       )
-    runs-on: macos-15-intel
+    runs-on: macos-latest
     timeout-minutes: 50
     outputs:
       macos_ok: ${{ steps.mac_up.outcome == 'success' }}
@@ -437,6 +468,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Кэш Electron и electron-builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+          key: mac-electron-${{ runner.arch }}-${{ hashFiles('package.json', 'package-lock.json') }}
+          restore-keys: |
+            mac-electron-${{ runner.arch }}-
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         env:
           CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
@@ -462,10 +502,17 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
+          set -euo pipefail
           for i in 1 2; do
+            for vol in /Volumes/NavixOne*; do
+              [ -d "$vol" ] && hdiutil detach -force "$vol" >/dev/null 2>&1 || true
+            done
             rm -rf release
-            npx electron-builder --mac dmg zip --arm64 --x64 --publish never && break
+            if npx electron-builder --mac dmg zip --arm64 --x64 --publish never; then
+              break
+            fi
             [ "$i" -eq 2 ] && exit 1
+            echo "::warning::Повтор сборки macOS (резерв, $i/2)..."
             sleep 10
           done
       - name: Загрузка артефакта macOS (резерв)
@@ -493,9 +540,24 @@ jobs:
           HOMEBREW_NO_INSTALL_CLEANUP: 1
         run: |
           set -euo pipefail
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            echo "Быстрая загрузка XcodeGen из GitHub Releases..."
+            if curl -fsSL --retry 3 --retry-delay 3 -o /tmp/xcodegen.zip \
+              "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" \
+              && rm -rf /tmp/xg && unzip -qo /tmp/xcodegen.zip -d /tmp/xg \
+              && [ -x /tmp/xg/xcodegen/bin/xcodegen ]; then
+              sudo mkdir -p /usr/local/bin /usr/local/share/xcodegen
+              sudo cp /tmp/xg/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
+              sudo cp -R /tmp/xg/xcodegen/share/xcodegen/* /usr/local/share/xcodegen/
+              sudo chmod +x /usr/local/bin/xcodegen
+              if ! xcodegen --version >/dev/null 2>&1; then
+                sudo rm -f /usr/local/bin/xcodegen
+              fi
+            fi
+          fi
           for i in 1 2 3; do
-            command -v xcodegen >/dev/null 2>&1 || brew install xcodegen || true
-            if command -v xcodegen >/dev/null 2>&1; then break; fi
+            (command -v xcodegen >/dev/null 2>&1 && xcodegen --version >/dev/null 2>&1) || brew install xcodegen || true
+            if command -v xcodegen >/dev/null 2>&1 && xcodegen --version >/dev/null 2>&1; then break; fi
             [ "$i" -eq 3 ] && exit 1
             sleep $((5 * i))
           done

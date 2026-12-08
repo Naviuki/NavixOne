@@ -492,6 +492,14 @@ function lookSection() {
   window.addEventListener('glass-changed', onGlassExternalChange);
 
   // --- 2. Панель навигации и её кнопки ---
+  const navTabsSub = h('div', { class: 'sub' });
+  const paintNavTabsSub = () => {
+    const cfg = getNavConfig();
+    const vis = cfg.filter((x) => !x.hidden).map((x) => x.label || t(x.titleKey));
+    navTabsSub.textContent = vis.join(' · ');
+  };
+  paintNavTabsSub();
+
   const navSub = h('div', { class: 'sub' });
   const paintNavSub = () => { navSub.textContent = NAV_LABELS[getNavLayout()] || getNavLayout(); };
   paintNavSub();
@@ -504,18 +512,11 @@ function lookSection() {
         label: NAV_LABELS[id] || id,
         sub: NAV_DESC[id],
         checked: id === cur,
-        onClick: () => { setNavLayout(id); paintNavSub(); },
+        onClick: () => { setNavLayout(id); paintNavSub(); paintNavTabsSub(); },
       })));
     },
   }, icon('ic_preference_appearance'), h('div', { class: 'grow' }, h('div', null, 'Стиль панели навигации'), navSub));
 
-  const navTabsSub = h('div', { class: 'sub' });
-  const paintNavTabsSub = () => {
-    const cfg = getNavConfig();
-    const vis = cfg.filter((x) => !x.hidden).map((x) => x.label || t(x.titleKey));
-    navTabsSub.textContent = vis.join(' · ');
-  };
-  paintNavTabsSub();
   const navTabsItem = h('div', {
     class: 'menu-item',
     onclick: () => navTabsEditorDialog(paintNavTabsSub),
@@ -686,7 +687,7 @@ function lookSection() {
     navItem,
     navTabsItem,
     navSizeCard,
-    toggle('ic_preference_appearance', 'Только значки на нижней панели и в доке', 'Скрывает подписи под иконками — больше места для контента', 'COMPACT_NAV',
+    toggle('ic_preference_appearance', 'Только значки в панели навигации', 'Скрывает подписи — в капсульном и плавающем доке останутся аккуратные круглые кнопки', 'COMPACT_NAV',
       () => applyLayout()),
 
     cat('Быстрый доступ'),
@@ -989,6 +990,7 @@ let lastSection = 'look'; // повторный заход в настройки
 // params.section — открыть сразу нужный раздел («Редактировать» в профиле → «Аккаунт»)
 registerScreen('settings', ({ section } = {}) => {
   const nav = h('div', { class: 'settings-nav', role: 'tablist', 'aria-label': 'Разделы настроек' });
+  const ink = h('span', { class: 'settings-ink', 'aria-hidden': 'true' });
   const body = h('div', { class: 'settings-body', role: 'tabpanel' });
   const built = new Map();
   const buttons = new Map();
@@ -998,6 +1000,26 @@ registerScreen('settings', ({ section } = {}) => {
     if (!built.has(s.id)) built.set(s.id, h('div', { class: 'menu-list', 'data-section': s.id }, h('h2', { class: 'settings-title' }, s.title), ...s.render()));
     return built.get(s.id);
   };
+  const placeInk = (animate) => {
+    if (!nav.isConnected) return;
+    const isRow = getComputedStyle(nav).flexDirection === 'row';
+    nav.classList.toggle('has-ink', isRow);
+    const b = buttons.get(current);
+    if (!isRow || !b || !b.offsetWidth) {
+      ink.style.opacity = '0';
+      return;
+    }
+    ink.classList.toggle('ready', !!animate && ink.dataset.placed === '1');
+    ink.style.width = `${b.offsetWidth}px`;
+    ink.style.transform = `translate3d(${b.offsetLeft}px, 0, 0)`;
+    ink.style.opacity = '1';
+    ink.dataset.placed = '1';
+  };
+  const centerActive = (smooth) => {
+    const b = buttons.get(current);
+    if (!b || nav.scrollWidth <= nav.clientWidth) return;
+    nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'instant' });
+  };
   // swiped — раздел сменили свайпом (swipePages): новый въезжает сбоку сам, без проявления
   function select(id, byUser, swiped = false) {
     const s = SECTIONS.find((x) => x.id === id) || SECTIONS[0];
@@ -1005,22 +1027,43 @@ registerScreen('settings', ({ section } = {}) => {
     current = s.id; lastSection = s.id;
     buttons.forEach((b, k) => { const on = k === s.id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
     body.replaceChildren(build(s));
-    if (!byUser) return; // первый показ — без своей анимации: идёт въезд экрана
-    if (!swiped) nudge(built.get(s.id), [{ opacity: 0 }, { opacity: 1 }], 200);
+    placeInk(!!byUser);
+    if (!byUser) { requestAnimationFrame(() => { placeInk(false); centerActive(false); }); return; } // первый показ — без своей анимации: идёт въезд экрана
+    if (!swiped) nudge(built.get(s.id), [{ opacity: 0, transform: 'translate3d(0, 6px, 0)' }, { opacity: 1, transform: 'none' }], 220);
     const vp = document.getElementById('viewport');
     if (vp && vp.scrollTop > 0) { vp.__jump = true; vp.scrollTop = 0; } // новый раздел — с начала (прыжок, не жест: hidebar.js)
-    // телефон: разделы — строкой, выбранный по центру (видно, что есть ещё). Не scrollIntoView: строка липкая, и он
-    // прокручивал ещё и экран
-    const b = buttons.get(s.id);
-    if (nav.scrollWidth > nav.clientWidth) nav.scrollTo({ left: nav.scrollLeft + b.getBoundingClientRect().left - nav.getBoundingClientRect().left - (nav.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' });
+    centerActive(true);
   }
   for (const s of SECTIONS) {
     const b = h('button', { class: 'settings-tab', role: 'tab', 'data-section': s.id, onclick: () => select(s.id, true) }, icon(s.icon), h('span', null, s.title));
     buttons.set(s.id, b);
     nav.append(b);
   }
+  nav.append(ink);
+  const resyncNav = () => {
+    if (!nav.isConnected) {
+      ro.disconnect();
+      window.removeEventListener('viewport-orientation-changed', resyncNav);
+      window.removeEventListener('uiscale-changed', resyncNav);
+      return;
+    }
+    placeInk(false);
+    centerActive(false);
+  };
+  const ro = new ResizeObserver(resyncNav);
+  ro.observe(nav);
+  window.addEventListener('viewport-orientation-changed', resyncNav);
+  window.addEventListener('uiscale-changed', resyncNav);
   // палец — свайп по разделу влево-вправо, как по вкладкам; стрелки — по разделам
-  if (touch) swipePages(body, { count: () => visible().length, current: () => visible().findIndex((x) => x.id === current), page: () => built.get(current), peek: (i) => build(visible()[i]), select: (i) => select(visible()[i].id, true, true) });
+  if (touch) swipePages(body, {
+    count: () => visible().length,
+    current: () => visible().findIndex((x) => x.id === current),
+    page: () => built.get(current),
+    peek: (i) => build(visible()[i]),
+    ink,
+    tabEls: () => visible().map((x) => buttons.get(x.id)),
+    select: (i) => select(visible()[i].id, true, true),
+  });
   nav.addEventListener('keydown', (e) => {
     const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
     if (!step) return;
@@ -1034,6 +1077,7 @@ registerScreen('settings', ({ section } = {}) => {
     if (f.discord !== false || !buttons.has('discord')) return;
     buttons.get('discord').remove();
     if (current === 'discord') select('look');
+    else requestAnimationFrame(() => placeInk(false));
   }).catch(() => {});
   select(section || lastSection);
   return h('div', null, backToolbar('Настройки'), h('div', { class: 'settings' }, h('div', { class: 'settings-in' }, nav, body)));

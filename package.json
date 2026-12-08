@@ -1,7 +1,7 @@
 {
   "name": "navixone",
   "productName": "NavixOne",
-  "version": "1.2.3",
+  "version": "1.2.4",
   "description": "NavixOne (Navix) — неофициальный клиент Anixart для Windows, macOS, Linux, Android, Android TV, iOS и браузера",
   "author": "Naviuki",
   "main": "electron/main.js",

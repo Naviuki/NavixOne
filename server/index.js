@@ -533,7 +533,7 @@ async function handleSocial(req, res, url) {
 const staticCache = new Map();
 const GZIPPABLE_EXT = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
 const IMMUTABLE_PREFIXES = ['/fonts/', '/icons/', '/vendor/', '/lottie/'];
-const STAT_FRESH_MS = process.env.ANIX_DEV ? 1000 : 30000;
+const STAT_FRESH_MS = process.env.ANIX_PACKAGED ? 60000 : 1000;
 
 function cacheControlFor(p) {
   if (IMMUTABLE_PREFIXES.some((pre) => p.startsWith(pre)) || p === '/icon.png') return 'public, max-age=31536000, immutable';
@@ -606,6 +606,31 @@ function handleStatic(req, res, url) {
       sendStaticEntry(req, res, p, entry);
     });
   });
+}
+
+function prewarmStaticAssets() {
+  const hot = ['/index.html', '/css/app.css', '/strings.json', '/js/app.js', '/js/layout.js', '/js/api.js', '/js/ui.js', '/js/store.js'];
+  for (const p of hot) {
+    const file = path.resolve(PUBLIC_DIR, '.' + p);
+    fs.stat(file, (statErr, st) => {
+      if (statErr || !st.isFile()) return;
+      fs.readFile(file, (err, data) => {
+        if (err) return;
+        const ext = path.extname(file).toLowerCase();
+        const mime = MIME[ext] || 'application/octet-stream';
+        const etag = `"${st.size.toString(16)}-${Math.floor(st.mtimeMs).toString(16)}"`;
+        let gz = null;
+        let br = null;
+        if (GZIPPABLE_EXT.has(ext) && data.length >= 512) {
+          try { const c = zlib.gzipSync(data, { level: 6 }); if (c.length < data.length) gz = c; } catch { /* ignore */ }
+          if (typeof zlib.brotliCompressSync === 'function') {
+            try { const c = zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }); if (c.length < data.length) br = c; } catch { /* ignore */ }
+          }
+        }
+        staticCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, checkedAt: Date.now(), etag, mime, raw: data, gz, br });
+      });
+    });
+  }
 }
 
 const ROOT_DIR = path.join(__dirname, '..');
@@ -732,12 +757,14 @@ async function start(port = Number(process.env.PORT) || 8371, host = '127.0.0.1'
   const server = createServer();
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
+  server.on('connection', (sock) => { try { sock.setNoDelay(true); } catch { /* ignore */ } });
   await new Promise((ok, fail) => {
     server.once('error', fail);
     server.listen(port, host, ok);
   });
   const actual = server.address().port;
   ai.setPort(actual);
+  setImmediate(prewarmStaticAssets);
   server.on('close', () => { ai.shutdown(); discord.shutdown(); });
   return { server, port: actual, url: `http://${host}:${actual}/`, apiBase };
 }

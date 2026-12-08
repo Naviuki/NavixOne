@@ -271,14 +271,17 @@ function render() {
     timeText = prog.dur > 0 ? `${fmtTime(prog.pos)} / ${fmtTime(prog.dur)}` : fmtTime(prog.pos);
     if (prog.dur > 0) pct = Math.max(2, Math.min(100, (prog.pos / prog.dur) * 100));
   }
-  const subParts = [epText, item.typeName, item.sourceName, timeText].filter(Boolean);
+  const typeLbl = (item.typeName || '').trim();
+  const srcLbl = (item.sourceName || '').trim();
+  const showSrc = srcLbl && (!typeLbl || srcLbl.toLowerCase() !== typeLbl.toLowerCase());
+  const subParts = [epText, typeLbl, showSrc ? srcLbl : '', timeText].filter(Boolean);
   const subStr = subParts.join(' · ');
   const renderKey = `${item.releaseId}|${item.targetPos}|${item.position}|${item.sourceId || 0}|${title}|${item.image || ''}|${subStr}|${pct.toFixed(1)}|${busy ? 1 : 0}`;
   if (renderKey === lastRenderKey) return;
   lastRenderKey = renderKey;
 
   const poster = h('span', { class: 'qc-poster-wrap' },
-    item.image ? img(item.image, 'qc-poster', title) : h('span', { class: 'qc-poster ph' }, icon('ic_play', 'sm')));
+    item.image ? img(item.image, 'qc-poster', title, { eager: true }) : h('span', { class: 'qc-poster ph' }, icon('ic_play', 'sm')));
 
   const bodyBtn = h('button', {
     class: 'qc-body',
@@ -315,7 +318,7 @@ function render() {
       prefs.set('QUICK_CONTINUE_DISMISSED', dismissKey(item));
       render();
     },
-  }, icon('ic_close', 'xs'));
+  }, icon('ic_close', 'sm'));
 
   const progBar = pct > 0
     ? h('span', { class: 'qc-progress', 'aria-hidden': 'true' }, h('span', { style: { width: `${pct.toFixed(1)}%` } }))

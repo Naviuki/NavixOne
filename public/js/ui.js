@@ -761,11 +761,19 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
       }
     }, { passive: false });
   }
-  const ro = new ResizeObserver(() => {
-    if (!bar.isConnected) { ro.disconnect(); return; }
+  const resyncInk = () => {
+    if (!bar.isConnected) {
+      ro.disconnect();
+      window.removeEventListener('viewport-orientation-changed', resyncInk);
+      window.removeEventListener('uiscale-changed', resyncInk);
+      return;
+    }
     placeInk(false); centerTab(false);
-  });
+  };
+  const ro = new ResizeObserver(resyncInk);
   ro.observe(bar);
+  window.addEventListener('viewport-orientation-changed', resyncInk);
+  window.addEventListener('uiscale-changed', resyncInk);
   // Прокрутка экрана — своя у каждой вкладки (как списки во вкладках Anixart): ушли со списка «Аниме» с середины —
   // вернулись туда же, сразу, без анимации прокрутки (и шапка не возвращается: hidebar.js пропускает прыжок, __jump).
   // Пока шапка экрана видна (прокрутили не дальше начала вкладок) — прокрутка общая, как была; новая вкладка —
@@ -1011,13 +1019,25 @@ function rememberSeenImage(src) {
   if (seenImages.size >= SEEN_IMG_MAX) seenImages.delete(seenImages.values().next().value);
   seenImages.add(src);
 }
-export function img(src, cls = '', alt = '') {
-  const el = h('img', { class: `${cls} fade`.trim(), alt, loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer' });
+export function img(src, cls = '', alt = '', opts = null) {
+  const eager = !!(opts && opts.eager);
+  const el = h('img', {
+    class: `${cls} fade`.trim(),
+    alt,
+    loading: eager ? 'eager' : 'lazy',
+    decoding: 'async',
+    fetchpriority: eager ? 'high' : null,
+    referrerpolicy: 'no-referrer',
+  });
   const known = !!(src && seenImages.has(src));
   if (known) el.classList.add('loaded');
-  else el.addEventListener('load', () => { el.classList.add('loaded'); rememberSeenImage(src); }, { once: true });
   if (src) el.src = src; else el.classList.add('noimg', 'loaded');
-  if (el.complete && el.naturalWidth) { el.classList.add('loaded'); rememberSeenImage(src); }
+  if (el.complete && el.naturalWidth) {
+    el.classList.add('loaded');
+    rememberSeenImage(src);
+  } else if (!known && src) {
+    el.addEventListener('load', () => { el.classList.add('loaded'); rememberSeenImage(src); }, { once: true });
+  }
   el.addEventListener('error', () => { el.classList.add('noimg'); el.classList.add('loaded'); el.removeAttribute('src'); }, { once: true });
   return el;
 }

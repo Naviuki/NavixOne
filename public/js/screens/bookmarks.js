@@ -32,19 +32,19 @@ export function bookmarkReleaseTab(def, { profileId = null } = {}) {
     const grid = viewType() === 1;
     // «6 всего» — одной строкой (на узком экране переносилось «6» / «всего»); не хватает места — сжимается подпись
     // сортировки (многоточие), а не счётчик
-    const totalEl = h('span', { class: 'muted', style: { whiteSpace: 'nowrap', flex: 'none' } });
+    const totalEl = h('span', { class: 'muted bm-total' });
     const sortLabel = SORTS.find((s) => s[0] === sort);
-    const header = h('div', { class: 'row', style: { padding: '10px var(--gutter)', gap: '10px' } },
+    const header = h('div', { class: 'row bm-bar' },
       totalEl, h('div', { class: 'grow' }),
-      h('button', { class: 'chip', style: { minWidth: 0 }, onclick: () => sheet('Сортировка', SORTS.map(([v, g, l]) => ({ label: `${t(g)}: ${t(l)}`, checked: v === sort, onClick: () => { sort = v; prefs.set(def.sortKey, v); build(); } }))) },
+      h('button', { class: 'chip bm-sort', onclick: () => sheet('Сортировка', SORTS.map(([v, g, l]) => ({ label: `${t(g)}: ${t(l)}`, checked: v === sort, onClick: () => { sort = v; prefs.set(def.sortKey, v); build(); } }))) },
         icon(sort % 2 ? 'sort_desc' : 'sort_asc', 'sm'), h('span', { class: 'ellipsis' }, t(sortLabel[1]))),
-      def.filter && !profileId ? h('button', { class: `chip ${filterAnnounce ? 'on' : ''}`, onclick: () => sheet(t('filter'), [
+      def.filter && !profileId ? h('button', { class: `chip bm-filter${filterAnnounce ? ' on' : ''}`, onclick: () => sheet(t('filter'), [
         { label: t('no_matter'), checked: filterAnnounce === 0, onClick: () => { filterAnnounce = 0; build(); } },
         { label: t('only_announces'), checked: filterAnnounce === 1, onClick: () => { filterAnnounce = 1; build(); } },
         { label: t('exclude_announces'), checked: filterAnnounce === 2, onClick: () => { filterAnnounce = 2; build(); } },
-      ]) }, icon('sort_filter', 'sm'), t('filter')) : null,
+      ]) }, icon('sort_filter', 'sm'), h('span', null, t('filter'))) : null,
       !profileId ? h('button', {
-        class: 'icon-btn sm', title: t('label_random'),
+        class: 'icon-btn sm bm-shuffle', title: t('label_random'),
         onclick: () => navigate('release', def.status ? { random: 2, profileId: auth.profileId, status: def.status } : { random: 3 }),
       }, actionIcon('ic_shuffle')) : null);
     const load = (page) => (def.status

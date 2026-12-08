@@ -13,7 +13,7 @@ import { initLinks } from './links.js';
 import { initPush } from './push.js';
 import { initSync } from './sync.js'; // история просмотра — общая для ПК и телефона
 import { hideBarOnScroll } from './hidebar.js';
-import { initLayout, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics } from './layout.js';
+import { initLayout, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics, getNavLayout } from './layout.js';
 import { initTvNavigation } from './tv.js';
 import { initWinter } from './winter.js';
 import { initQuickContinue } from './quick-continue.js';
@@ -22,6 +22,7 @@ import { initQuickStrip } from './quick-strip.js';
 let activeTab = '';
 let lastNotifCount = 0;
 let capsuleSyncTimer = 0;
+let lastNavLayout = '';
 
 function buildNav(container, withLogo) {
   if (!container) return;
@@ -67,12 +68,14 @@ function paintNotifBadge(n) {
 }
 
 function rebuildAllNavs() {
+  lastNavLayout = getNavLayout();
   buildNav(document.getElementById('rail'), true);
   buildNav(document.getElementById('topnav'), true);
   buildNav(document.getElementById('bottomnav'), false);
   paintNotifBadge(lastNotifCount);
   const vis = getVisibleNavTabs().map((x) => x.tab);
-  if (activeTab && vis.length && !vis.includes(activeTab)) {
+  const keepProfileInCapsule = lastNavLayout === 'capsule' && activeTab === 'profile';
+  if (activeTab && vis.length && !vis.includes(activeTab) && !keepProfileInCapsule) {
     switchTab(vis[0]);
   } else {
     syncDockIndicator(false);
@@ -147,6 +150,10 @@ async function main() {
   await loadStrings();
   rebuildAllNavs();
   window.addEventListener('nav-tabs-changed', rebuildAllNavs);
+  window.addEventListener('layout-changed', (e) => {
+    const nextNav = e.detail?.nav || getNavLayout();
+    if (nextNav !== lastNavLayout) rebuildAllNavs();
+  });
   initLayout(); // стиль панели, Жидкое стекло, масштаб, размер карточек и режим Android TV
   initTvNavigation(); // пространственная навигация D-pad / пульта и поддержка клавиатуры на Android
   initRouter(document.getElementById('viewport'), onTabChange);

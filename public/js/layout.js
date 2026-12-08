@@ -250,10 +250,18 @@ export function availableNavDefs() {
   return DEFAULT_NAV_TABS.filter((n) => n.tab !== 'ai' || has.ai);
 }
 
-export function getNavConfig() {
+function navTabsPrefKey(nav = effectiveNavLayout()) {
+  return nav === 'capsule' ? 'NAV_TABS_CAPSULE' : 'NAV_TABS';
+}
+
+function defaultTabHidden(tab, nav) {
+  return nav === 'capsule' && tab === 'profile';
+}
+
+export function getNavConfig(nav = effectiveNavLayout()) {
   const defs = availableNavDefs();
   const byTab = new Map(defs.map((d) => [d.tab, d]));
-  const saved = prefs.get('NAV_TABS');
+  const saved = prefs.get(navTabsPrefKey(nav));
   const out = [];
   const seen = new Set();
   if (Array.isArray(saved)) {
@@ -265,7 +273,7 @@ export function getNavConfig() {
     }
   }
   for (const d of defs) {
-    if (!seen.has(d.tab)) out.push({ ...d, hidden: false });
+    if (!seen.has(d.tab)) out.push({ ...d, hidden: defaultTabHidden(d.tab, nav) });
   }
   // Гарантируем, что хотя бы 2 вкладки видимы (чтобы пользователь не заблокировал навигацию)
   const visible = out.filter((x) => !x.hidden);
@@ -280,22 +288,22 @@ export function getNavConfig() {
   return out;
 }
 
-export function getVisibleNavTabs() {
-  return getNavConfig().filter((x) => !x.hidden);
+export function getVisibleNavTabs(nav = effectiveNavLayout()) {
+  return getNavConfig(nav).filter((x) => !x.hidden);
 }
 
-export function setNavConfig(items) {
+export function setNavConfig(items, nav = effectiveNavLayout()) {
   const clean = items.map((x) => ({ tab: x.tab, hidden: !!x.hidden }));
   if (clean.filter((x) => !x.hidden).length < 2) return false;
-  prefs.set('NAV_TABS', clean);
-  window.dispatchEvent(new CustomEvent('nav-tabs-changed', { detail: { tabs: getNavConfig() } }));
+  prefs.set(navTabsPrefKey(nav), clean);
+  window.dispatchEvent(new CustomEvent('nav-tabs-changed', { detail: { tabs: getNavConfig(nav), nav } }));
   requestAnimationFrame(() => { measureBars(); syncDockIndicator(false); });
   return true;
 }
 
-export function resetNavConfig() {
-  prefs.set('NAV_TABS', null);
-  window.dispatchEvent(new CustomEvent('nav-tabs-changed', { detail: { tabs: getNavConfig() } }));
+export function resetNavConfig(nav = effectiveNavLayout()) {
+  prefs.set(navTabsPrefKey(nav), null);
+  window.dispatchEvent(new CustomEvent('nav-tabs-changed', { detail: { tabs: getNavConfig(nav), nav } }));
   requestAnimationFrame(() => { measureBars(); syncDockIndicator(false); });
 }
 
@@ -419,6 +427,8 @@ export function getUiScale() {
 let lastVw = -1;
 let lastVh = -1;
 let lastRawW = -1;
+let lastRawH = -1;
+let lastLandscapePhone = null;
 export function syncViewportMetrics(ratio = getUiScale() / 100) {
   const root = document.documentElement;
   const scale = ratio > 0 ? ratio : 1;
@@ -429,14 +439,21 @@ export function syncViewportMetrics(ratio = getUiScale() / 100) {
   const scaledW = Math.floor(rawW / scale);
   const scaledH = Math.floor(rawH / scale);
   const effW = Math.max(240, cw > 0 ? Math.min(cw, scaledW) : scaledW);
-  const effH = Math.max(300, ch > 0 ? Math.min(ch, scaledH) : scaledH);
-  // Адаптивные брейкпоинты (narrow/compactW/tinyW) считаем по физической ширине экрана,
-  // чтобы изменение общего масштаба интерфейса (UI_SCALE) не перекидывало мобильный док/карточки между режимами.
-  if (rawW !== lastRawW) {
+  const effH = Math.max(240, ch > 0 ? Math.min(ch, scaledH) : scaledH);
+  // Адаптивные брейкпоинты считаем по физическим размерам экрана (ширина + высота),
+  // чтобы общий масштаб (UI_SCALE) и поворот телефона в ландшафт не раздували панели и карточки.
+  if (rawW !== lastRawW || rawH !== lastRawH) {
     lastRawW = rawW;
+    lastRawH = rawH;
     if (rawW <= 720) root.dataset.narrow = '1'; else delete root.dataset.narrow;
     if (rawW <= 460) root.dataset.compactW = '1'; else delete root.dataset.compactW;
     if (rawW <= 355) root.dataset.tinyW = '1'; else delete root.dataset.tinyW;
+    if (rawH <= 520) root.dataset.short = '1'; else delete root.dataset.short;
+    const isLandPhone = rawH <= 500 && rawW > rawH && (MOBILE || rawW <= 1024);
+    if (isLandPhone !== lastLandscapePhone) {
+      lastLandscapePhone = isLandPhone;
+      if (isLandPhone) root.dataset.landscapePhone = '1'; else delete root.dataset.landscapePhone;
+    }
   }
   if (effW !== lastVw) {
     lastVw = effW;
@@ -499,31 +516,41 @@ export function setAnimationsEnabled(on) {
   return applyAnimations(!!on);
 }
 
-// Скользящий индикатор активной вкладки внутри плавающего и капсульного дока
+// Скользящий индикатор активной вкладки внутри плавающего и капсульного дока (кэш геометрии — ноль лишних перерисовок)
 export function syncDockIndicator(animate = true) {
   const bn = document.getElementById('bottomnav');
   if (!bn) return;
   const ind = bn.querySelector('.dock-indicator');
   if (!ind) return;
-  const nav = document.documentElement.dataset.nav;
+  const root = document.documentElement;
+  const nav = root.dataset.nav;
   const isDock = nav === 'dock' || nav === 'capsule';
   const active = bn.querySelector('.nav-item.active');
   if (!isDock || !active || !active.offsetWidth) {
-    ind.style.opacity = '0';
+    if (ind._vis !== false) {
+      ind.style.opacity = '0';
+      ind._vis = false;
+    }
     return;
   }
   const x = active.offsetLeft;
   const y = active.offsetTop;
   const w = active.offsetWidth;
   const h = active.offsetHeight;
+  if (ind._vis === true && ind._x === x && ind._y === y && ind._w === w && ind._h === h) return;
   const allowAnim = animate && ind.dataset.ready === '1'
-    && !document.documentElement.classList.contains('no-animations')
-    && !document.documentElement.classList.contains('economy');
+    && !root.classList.contains('no-animations')
+    && !root.classList.contains('economy');
   ind.classList.toggle('spring', allowAnim);
-  ind.style.width = `${w}px`;
-  ind.style.height = `${h}px`;
-  ind.style.transform = `translate3d(${x}px, ${y}px, 0)`;
-  ind.style.opacity = '1';
+  if (ind._w !== w) ind.style.width = `${w}px`;
+  if (ind._h !== h) ind.style.height = `${h}px`;
+  if (ind._x !== x || ind._y !== y) ind.style.transform = `translate3d(${x}px, ${y}px, 0)`;
+  if (ind._vis !== true) ind.style.opacity = '1';
+  ind._x = x;
+  ind._y = y;
+  ind._w = w;
+  ind._h = h;
+  ind._vis = true;
   ind.dataset.ready = '1';
 }
 
@@ -561,17 +588,23 @@ export function applyLayout() {
   root.dataset.nav = nav;
   root.classList.toggle('tv-mode', tv);
   root.classList.toggle('no-tv-hints', prefs.get('TV_HINTS') === false);
-  const compactAllowed = nav === 'bottom' || nav === 'dock';
-  root.classList.toggle('compact-nav', compactAllowed && !!prefs.get('COMPACT_NAV'));
+  const isCompact = !tv && !!prefs.get('COMPACT_NAV');
+  root.classList.toggle('compact-nav', isCompact);
+  root.dataset.compactNav = isCompact ? '1' : '0';
   try {
     localStorage.setItem('anixart.nav.resolved', nav);
     localStorage.setItem('anixart.tv.resolved', tv ? '1' : '0');
+    localStorage.setItem('anixart.compactnav.resolved', isCompact ? '1' : '0');
   } catch { /* ignore */ }
+  const ind = document.querySelector('#bottomnav .dock-indicator');
+  if (ind) { ind._x = ind._y = ind._w = ind._h = -1; }
   requestAnimationFrame(() => {
     measureBars();
     syncDockIndicator(false);
+    setTimeout(() => { measureBars(); syncDockIndicator(false); }, 60);
+    setTimeout(() => { measureBars(); syncDockIndicator(false); }, 180);
   });
-  const detail = { nav, tv, android: ANDROID, mobile: MOBILE };
+  const detail = { nav, tv, compact: isCompact, android: ANDROID, mobile: MOBILE };
   listeners.forEach((fn) => { try { fn(detail); } catch { /* ignore */ } });
   window.dispatchEvent(new CustomEvent('layout-changed', { detail }));
   return detail;
@@ -597,6 +630,21 @@ export function initLayout() {
       measureBars();
     });
   };
+  let orientT1 = 0;
+  let orientT2 = 0;
+  const onOrientation = () => {
+    clearTimeout(orientT1);
+    clearTimeout(orientT2);
+    const settle = () => {
+      syncViewportMetrics();
+      measureBars();
+      syncDockIndicator(false);
+      window.dispatchEvent(new CustomEvent('viewport-orientation-changed'));
+    };
+    requestAnimationFrame(settle);
+    orientT1 = setTimeout(settle, 120);
+    orientT2 = setTimeout(settle, 320);
+  };
   const ro = new ResizeObserver(onBarResize);
   if (bn) {
     ro.observe(bn);
@@ -609,6 +657,8 @@ export function initLayout() {
   if (tn) ro.observe(tn);
   window.addEventListener('resize', onResize, { passive: true });
   window.visualViewport?.addEventListener('resize', onResize, { passive: true });
+  window.addEventListener('orientationchange', onOrientation, { passive: true });
+  try { window.screen?.orientation?.addEventListener?.('change', onOrientation); } catch { /* ignore */ }
   // Живая синхронизация с системным режимом прозрачности/размытия на всех платформах (Android/Pixel, iOS, macOS, Windows, Linux)
   const syncAutoGlass = () => {
     if ((prefs.get('GLASS_PRESET') || 'auto') === 'auto') applyGlass();
