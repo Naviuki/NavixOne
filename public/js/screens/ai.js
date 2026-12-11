@@ -225,6 +225,10 @@ function upsertCustomProvider(prov, activate = true) {
 }
 
 function openExternalLink(url) {
+  if (!url) return;
+  if (window.anixartNative?.openExternal) {
+    try { window.anixartNative.openExternal(url); return; } catch { /* fallback */ }
+  }
   const a = document.createElement('a');
   a.href = url;
   a.target = '_blank';
@@ -1170,11 +1174,12 @@ function chatView(onProviderSwitched) {
   const list = h('div', { class: 'ai-list' });
   const scroller = h('div', { class: 'ai-scroll' }, list);
   const input = h('textarea', { class: 'input', rows: 1, placeholder: 'Спросите, что посмотреть…' });
-  const sendBtn = h('button', { class: 'icon-btn ai-send', title: 'Отправить', 'aria-label': 'Отправить' }, icon('ic_send'));
-  const stopBtn = h('button', { class: 'icon-btn ai-send', title: 'Остановить', 'aria-label': 'Остановить' }, icon('ic_close'));
+  const sendBtn = h('button', { type: 'button', class: 'icon-btn ai-send', title: 'Отправить', 'aria-label': 'Отправить' }, icon('ic_send'));
+  const stopBtn = h('button', { type: 'button', class: 'icon-btn ai-send', title: 'Остановить', 'aria-label': 'Остановить' }, icon('ic_close'));
   const sub = h('div', { class: 'muted ai-sub' }, configLabel());
   const provBtnLbl = h('span', { class: 'ellipsis' }, getActiveProvider().name);
   const provBtn = h('button', {
+    type: 'button',
     class: 'ai-prov-btn',
     title: 'Сменить провайдера AI',
     onclick: () => quickProviderMenu(() => onProviderSwitched?.()),
@@ -1203,7 +1208,7 @@ function chatView(onProviderSwitched) {
   const hello = () => h('div', { class: 'ai-hello' }, h('div', { class: 'ai-gate-ic' }, icon('ic_ai', 'big')),
     h('div', { class: 'empty-title' }, `Привет${auth.profile?.login ? `, ${auth.profile.login}` : ''}!`),
     h('div', { class: 'muted' }, 'Я вижу ваши списки, историю и оценки в Anixart и помогу выбрать, что посмотреть. Могу сам менять закладки и оценки и собирать коллекции — просто попросите.'),
-    h('div', { class: 'ai-suggest' }, SUGGESTIONS.map((s) => h('button', { class: 'chip', onclick: () => send(s) }, s))));
+    h('div', { class: 'ai-suggest' }, SUGGESTIONS.map((s) => h('button', { type: 'button', class: 'chip', onclick: () => send(s) }, s))));
   const full = () => {
     list.replaceChildren(); els.length = 0;
     if (!state.messages.length) list.append(hello());
@@ -1239,9 +1244,15 @@ function chatView(onProviderSwitched) {
   scroller.addEventListener('scroll', () => { if (scroller.isConnected && scroller.clientHeight) saved = { top: scroller.scrollTop, bottom: atBottom() }; }, { passive: true });
   const restoreScrollPos = () => { if (saved.bottom) scrollDown(); else scroller.scrollTop = saved.top; };
   view.restoreScroll = () => { restoreScrollPos(); requestAnimationFrame(restoreScrollPos); };
-  new ResizeObserver(() => { if (scroller.isConnected && saved.bottom) scrollDown(); }).observe(list);
+  const ro = new ResizeObserver(() => { if (scroller.isConnected && saved.bottom) scrollDown(); });
+  ro.observe(list);
   list.addEventListener('load', () => { if (scroller.isConnected && saved.bottom) scrollDown(); }, true);
-  view.dispose = () => { disposed = true; state.listeners.delete(onState); };
+  view.dispose = () => {
+    disposed = true;
+    cancelAnimationFrame(raf);
+    ro.disconnect();
+    state.listeners.delete(onState);
+  };
   return view;
 }
 
@@ -1255,7 +1266,7 @@ registerScreen('tab:ai', (_p, ctx) => {
     if (!auth.loggedIn) {
       root.replaceChildren(gate('ic_ai', 'Сначала войдите в Anixart',
         'Помощник подбирает аниме по вашим спискам, истории просмотров и оценкам и может менять закладки — для этого нужен аккаунт Anixart.',
-        [h('button', { class: 'btn btn-primary lg', onclick: () => navigate('auth') }, 'Войти в Anixart')]));
+        [h('button', { type: 'button', class: 'btn btn-primary lg', onclick: () => navigate('auth') }, 'Войти в Anixart')]));
       return;
     }
     if (!quiet) root.replaceChildren(h('div', { class: 'empty load-reveal center-gate' }, h('div', { class: 'ai-typing' }, h('span'), h('span'), h('span')), h('div', { class: 'muted' }, 'Подключаем AI-помощника…')));
@@ -1263,7 +1274,7 @@ registerScreen('tab:ai', (_p, ctx) => {
     await skeletonSettled(root);
     if (my !== seq) return;
     if (st.error || !st.available) {
-      root.replaceChildren(gate('ic_error', 'Помощник недоступен', st.error ? `Не удалось связаться с сервером приложения: ${st.error}` : 'AI-модуль недоступен в этой сборке.', [h('button', { class: 'btn btn-tonal', onclick: show }, 'Повторить')]));
+      root.replaceChildren(gate('ic_error', 'Помощник недоступен', st.error ? `Не удалось связаться с сервером приложения: ${st.error}` : 'AI-модуль недоступен в этой сборке.', [h('button', { type: 'button', class: 'btn btn-tonal', onclick: show }, 'Повторить')]));
       return;
     }
     state.serverStatus = st;

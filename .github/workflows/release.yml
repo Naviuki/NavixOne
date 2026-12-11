@@ -7,7 +7,7 @@
 #
 # Автоматический релиз:
 #   При пуше версии в main (auto-release.yml) или пуше тега vX.Y.Z:
-#   git tag -a v1.2.4 -m "NavixOne 1.2.4" && git push origin v1.2.4
+#   git tag -a v1.2.5 -m "NavixOne 1.2.5" && git push origin v1.2.5
 #
 # Ручной запуск (Actions → Build & Release NavixOne → Run workflow):
 #   - platforms: all или через запятую (windows,macos,linux,android,ios)

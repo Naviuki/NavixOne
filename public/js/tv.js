@@ -10,6 +10,7 @@ import { isTvModeActive } from './layout.js';
 import { getSeekStep } from './hotkeys.js';
 import { markHardwareKeyboard } from './platform.js';
 import { prefs } from './store.js';
+import { cssZoom } from './ui.js';
 
 const FOCUSABLE = [
   'button:not(:disabled)',
@@ -47,8 +48,12 @@ const FOCUSABLE = [
   '.op-btn',
   '.qc-body',
   '.qc-play',
+  '.qc-pin',
   '.qc-close',
+  '.qc-handle',
   '.qs-switch',
+  '.qs-pin',
+  '.qs-handle',
   '.qs-item',
   '.ai-hub-card',
   '.ai-prov-row',
@@ -57,7 +62,7 @@ const FOCUSABLE = [
   '.glass-swatch',
 ].join(',');
 
-const HORIZ_STRIP_SEL = '.hscroll, .banners, .screens, .wchips, .tabbar, .scale-presets, .glass-swatches, .qs-topnav .qs-items';
+const HORIZ_STRIP_SEL = '.hscroll, .banners, .screens, .wchips, .tabbar, .scale-presets, .glass-swatches, .qs-topnav .qs-items, .qs-bottom .qs-items, .qs-top .qs-items';
 const CARD_CTX_SEL = '.release-card, .release-row, .comment';
 
 let currentFocus = null;
@@ -197,35 +202,37 @@ function tvScrollIntoView(el) {
   // 1. Горизонтальная прокрутка внутри карусели / полосы вкладок
   const hStrip = el.closest(HORIZ_STRIP_SEL);
   if (hStrip && hStrip.scrollWidth > hStrip.clientWidth + 2) {
+    const hz = cssZoom(hStrip);
     const sr = hStrip.getBoundingClientRect();
     const er = el.getBoundingClientRect();
-    const margin = Math.min(72, sr.width * 0.14);
+    const margin = Math.min(72 * hz, sr.width * 0.14);
     if (er.left < sr.left + margin || er.right > sr.right - margin) {
-      const targetLeft = hStrip.scrollLeft + (er.left + er.width / 2) - (sr.left + sr.width / 2);
+      const targetLeft = hStrip.scrollLeft + ((er.left + er.width / 2) - (sr.left + sr.width / 2)) / hz;
       hStrip.scrollTo({ left: Math.max(0, targetLeft), behavior });
     }
   }
 
   // 2. Вертикальная прокрутка внутри #viewport, .settings-body, .dialog-content, .popover, #rail
-  const scroller = el.closest('.dialog-content, .popover, .player-menu, .qs-rail .qs-items, .qs-left .qs-items, #viewport');
+  const scroller = el.closest('.dialog-content, .popover, .player-menu, .qs-rail .qs-items, .qs-left .qs-items, .qs-right .qs-items, #viewport');
   if (scroller && scroller.scrollHeight > scroller.clientHeight + 2) {
+    const vz = cssZoom(scroller);
     const sr = scroller.getBoundingClientRect();
     const er = el.getBoundingClientRect();
-    let topPad = 24;
-    let botPad = 36;
+    let topPad = 24 * vz;
+    let botPad = 36 * vz;
     if (scroller.id === 'viewport') {
       const appbar = scroller.querySelector('.screen > * > .appbar, .appbar');
       const tabbar = scroller.querySelector('.tabbar:not(.static)');
-      topPad = (appbar?.offsetHeight || 0) + (tabbar?.offsetHeight || 0) + 28;
-      botPad = document.documentElement.classList.contains('no-tv-hints') ? 44 : 84;
+      topPad = ((appbar?.offsetHeight || 0) + (tabbar?.offsetHeight || 0) + 28) * vz;
+      botPad = (document.documentElement.classList.contains('no-tv-hints') ? 44 : 84) * vz;
     }
     const safeTop = sr.top + topPad;
     const safeBot = sr.bottom - botPad;
     if (er.top < safeTop) {
-      const delta = er.top - safeTop - Math.min(48, (safeBot - safeTop) * 0.15);
+      const delta = (er.top - safeTop - Math.min(48 * vz, (safeBot - safeTop) * 0.15)) / vz;
       scroller.scrollTo({ top: Math.max(0, scroller.scrollTop + delta), behavior });
     } else if (er.bottom > safeBot) {
-      const delta = er.bottom - safeBot + Math.min(56, (safeBot - safeTop) * 0.18);
+      const delta = (er.bottom - safeBot + Math.min(56 * vz, (safeBot - safeTop) * 0.18)) / vz;
       scroller.scrollTo({ top: scroller.scrollTop + delta, behavior });
     }
     return;

@@ -4,7 +4,7 @@ import { touch } from '../platform.js';
 import { A } from '../api.js';
 import { t, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
-import { mainToolbar, releaseRow, releaseCard, emptyFilter, backToolbar } from './common.js';
+import { mainToolbar, releaseRow, releaseCard, emptyFilter, backToolbar, openExternal } from './common.js';
 
 export function viewType() { return prefs.get('VIEW_TYPE') || 0; }
 
@@ -84,9 +84,9 @@ export function homeTabTitles() {
     t('tab_title_ongoing'), t('tab_title_upcoming'), t('tab_title_finished'), t('tab_title_movies'), t('tab_title_ova')];
 }
 
-registerScreen('tab:home', () => {
+registerScreen('tab:home', (_p, ctx) => {
   const titles = homeTabTitles();
-  const customName = titles[0];
+  let customName = titles[0];
   const defs = [
     { render: customTab },
     { render: filterTab({ country: t('country_japan') !== 'country_japan' ? t('country_japan') : 'Япония' }, 'japan') },
@@ -98,14 +98,35 @@ registerScreen('tab:home', () => {
     { render: filterTab({ category_id: 2 }, 'movies') },
     { render: filterTab({ category_id: 3 }, 'ova') },
   ].map((d, i) => ({ ...d, title: titles[i] }));
-  const tb = tabs(defs, { initial: prefs.get('HOME_DEFAULT_PAGE') ?? 1 });
-  window.addEventListener('custom-filter-changed', () => tb.refresh(0));
+  const initPage = Math.max(0, Math.min(defs.length - 1, Number(prefs.get('HOME_DEFAULT_PAGE') ?? 1) || 0));
+  const tb = tabs(defs, { initial: initPage });
+  const onCustomChanged = () => tb.refresh(0);
+  const onViewChanged = () => tb.clearCache?.();
+  window.addEventListener('custom-filter-changed', onCustomChanged);
+  window.addEventListener('view-type-changed', onViewChanged);
+  ctx?.setDispose?.(() => {
+    window.removeEventListener('custom-filter-changed', onCustomChanged);
+    window.removeEventListener('view-type-changed', onViewChanged);
+    tb.dispose?.();
+  });
   const bar = tb.querySelector('.tabbar');
   // Кнопка настроек вкладок (ic_tune)
   bar.prepend(iconButton('ic_tune', t('change_default_tab'), () => sheet(null, [
     { label: t('change_default_tab'), icon: 'ic_home', onClick: () => sheet(t('change_default_tab'), defs.map((d, i) => ({ label: d.title, checked: (prefs.get('HOME_DEFAULT_PAGE') ?? 1) === i, onClick: () => { prefs.set('HOME_DEFAULT_PAGE', i); toast(t('change_default_tab_description')); } }))) },
     { label: t('customize_my_tab'), icon: 'ic_custom_filter_tune', onClick: () => navigate('filter', { customTab: true }) },
-    { label: t('menu_rename'), icon: 'ic_custom_filter_pencil', onClick: async () => { const n = await prompt(t('menu_rename'), { value: customName }); if (n != null) { prefs.set('HOME_CUSTOM_FILTER_TAB_NAME', n.trim()); toast('Сохранено', { ok: true }); } } },
+    { label: t('menu_rename'), icon: 'ic_custom_filter_pencil', onClick: async () => {
+      const n = await prompt(t('menu_rename'), { value: customName });
+      if (n != null) {
+        const clean = n.trim();
+        prefs.set('HOME_CUSTOM_FILTER_TAB_NAME', clean);
+        customName = clean || t('my_custom_filter_tab');
+        defs[0].title = customName;
+        const firstTab = bar.querySelector('.tab');
+        if (firstTab) firstTab.textContent = customName;
+        tb.resync?.();
+        toast('Сохранено', { ok: true });
+      }
+    } },
   ]), 'sm'));
   // Долгое нажатие (ПКМ) на вкладку → «Назначить по умолчанию»
   [...bar.querySelectorAll('.tab')].forEach((b, i) => b.addEventListener('contextmenu', (e) => {
@@ -121,7 +142,7 @@ registerScreen('tab:home', () => {
     const safeLink = typeof tg.impMessageLink === 'string' && /^https?:\/\//i.test(tg.impMessageLink) ? tg.impMessageLink : '';
     root.append(h('div', {
       class: 'rel-note', style: { margin: '6px var(--card-inset)', background: tg.impMessageBackgroundColor || '', color: tg.impMessageTextColor || '', cursor: safeLink ? 'pointer' : 'default' },
-      onclick: () => safeLink && window.open(safeLink, '_blank', 'noopener,noreferrer'),
+      onclick: () => safeLink && openExternal(safeLink),
     }, tg.impMessageText));
   }
   root.append(tb);
@@ -129,14 +150,16 @@ registerScreen('tab:home', () => {
 });
 
 // Результаты фильтра
-registerScreen('filtered', ({ form }) => {
+registerScreen('filtered', ({ form }, ctx) => {
   const body = formToRequest(form);
+  const list = releaseList((page) => A.filter(page, body, true));
+  ctx?.setDispose?.(() => list.dispose?.());
   return h('div', null,
     backToolbar(t('filter'), [
-      h('button', { class: 'btn btn-text', onclick: () => history.back() }, t('edit') !== 'edit' ? t('edit') : 'Изменить'),
+      h('button', { type: 'button', class: 'btn btn-text', onclick: () => history.back() }, t('edit') !== 'edit' ? t('edit') : 'Изменить'),
       iconButton('ic_more', 'Ещё', () => sheet(null, [
-        { label: 'Установить для «Моя вкладка»', icon: 'ic_pin', onClick: () => { setCustomFilter(form); toast('Сохранено', { ok: true }); } },
+        { label: 'Установить для «Моя вкладка»', icon: 'ic_pin', onClick: () => { setCustomFilter(form); window.dispatchEvent(new CustomEvent('custom-filter-changed')); toast('Сохранено', { ok: true }); } },
       ])),
     ]),
-    releaseList((page) => A.filter(page, body, true)));
+    list);
 });

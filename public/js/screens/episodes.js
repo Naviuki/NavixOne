@@ -608,6 +608,7 @@ registerScreen('episodes', async (params, ctx) => {
   }
 
   async function toggleWatched(ep) {
+    if (!source || !ep) return;
     const v = !ep.is_watched;
     if (v) {
       if (auth.loggedIn) A.episodeWatch(rid, source.id, ep.position).catch(() => {});
@@ -629,6 +630,7 @@ registerScreen('episodes', async (params, ctx) => {
   }
 
   async function markAll(v) {
+    if (!source || !episodes.length) return;
     if (auth.loggedIn) {
       try { await (v ? A.episodeWatch(rid, source.id) : A.episodeUnwatch(rid, source.id)); } catch { /* ignore */ }
     }
@@ -683,7 +685,7 @@ registerScreen('episodes', async (params, ctx) => {
   // пришла история с другого устройства (sync.js) — тоже
   const onChange = (e) => {
     if (!root.isConnected) { window.removeEventListener('player-closed', onChange); window.removeEventListener('watch-synced', onChange); return; }
-    if (e.detail.releaseId === rid && episodes.length) { paintChips(); paint(); }
+    if (e.detail?.releaseId === rid && episodes.length) { paintChips(); paint(); }
   };
   window.addEventListener('player-closed', onChange);
   window.addEventListener('watch-synced', onChange);
@@ -699,6 +701,7 @@ export function choosePlayer(settingsOnly = false) {
     const cb = h('input', { type: 'checkbox' }); cb.checked = prefs.get('SELECTED_PLAYER') === 0;
     let done = false;
     const list = h('div', { class: 'sheet-list' }, PLAYERS.map((p) => h('button', {
+      type: 'button',
       class: `sheet-item ${prefs.get('LAST_SELECTED_PLAYER') === p.id ? 'checked' : ''}`,
       onclick: () => {
         done = true;

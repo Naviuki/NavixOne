@@ -8,16 +8,19 @@ import { backToolbar, collectionCard, releaseRow, relTime, requireAuth, avatarEl
 
 const SORTS = [[1, 'Лидеры рейтинга'], [2, 'Популярные за год'], [3, 'Популярные за сезон'], [4, 'Популярные за неделю'], [5, 'Недавно добавленные'], [6, 'Случайные']];
 
-registerScreen('collections', ({ sort: initSort }) => {
+registerScreen('collections', ({ sort: initSort }, ctx) => {
   let sort = initSort || (2 + Math.floor(Math.random() * 5));
   const holder = h('div');
+  let curList = null;
   function build() {
+    curList?.dispose?.();
     // Pagination: первая страница 0 (или -1 для случайных), далее (cur+1)%N с пропуском посещённых
     let N = 0; let cur = -1; const visited = new Set(); let first = true;
+    const curSort = SORTS.find((s) => s[0] === sort) || SORTS[0];
     const sortRow = h('div', { class: 'row', style: { padding: '8px var(--gutter)', gap: '10px' } },
-      auth.loggedIn ? h('button', { class: 'chip', onclick: () => navigate('my-collections') }, icon('ic_collection', 'sm'), 'Мои коллекции') : null,
+      auth.loggedIn ? h('button', { type: 'button', class: 'chip', onclick: () => navigate('my-collections') }, icon('ic_collection', 'sm'), 'Мои коллекции') : null,
       h('div', { class: 'grow' }),
-      h('button', { class: 'chip', onclick: () => sheet('Сортировка', SORTS.map(([v, l]) => ({ label: l, checked: v === sort, onClick: () => { sort = v; build(); } }))) }, actionIcon('ic_sort', 'sm'), SORTS.find((s) => s[0] === sort)[1]));
+      h('button', { type: 'button', class: 'chip', onclick: () => sheet('Сортировка', SORTS.map(([v, l]) => ({ label: l, checked: v === sort, onClick: () => { sort = v; build(); } }))) }, actionIcon('ic_sort', 'sm'), curSort[1]));
     const list = pagedList({
       skeleton: 'collections',
       grid: true,
@@ -33,8 +36,10 @@ registerScreen('collections', ({ sort: initSort }) => {
       },
       render: collectionCard,
     });
+    curList = list;
     holder.replaceChildren(sortRow, list);
   }
+  ctx?.setDispose?.(() => curList?.dispose?.());
   build();
   return h('div', null, backToolbar(t('title_collections') !== 'title_collections' ? t('title_collections') : 'Коллекции'), holder);
 });
@@ -45,7 +50,7 @@ registerScreen('my-collections', (params, ctx) => {
   let stale = false;
   const onChanged = () => { if (list.isConnected) list.refresh(); else stale = true; };
   window.addEventListener('collection-changed', onChanged);
-  ctx.setDispose(() => window.removeEventListener('collection-changed', onChanged));
+  ctx.setDispose(() => { window.removeEventListener('collection-changed', onChanged); list.dispose?.(); });
   ctx.setOnShow(() => { if (stale) { stale = false; list.refresh(); } });
   return h('div', null, backToolbar('Мои коллекции'),
     h('div', { class: 'row', style: { padding: '8px var(--gutter)' } },
@@ -53,8 +58,11 @@ registerScreen('my-collections', (params, ctx) => {
     list);
 });
 
-registerScreen('profile-collections', ({ profileId }) => h('div', null, backToolbar('Коллекции'),
-  pagedList({ skeleton: 'collections', grid: true, load: (page) => A.profileCollections(profileId, page), render: collectionCard, empty: () => emptyView('Коллекций нет') })));
+registerScreen('profile-collections', ({ profileId }, ctx) => {
+  const list = pagedList({ skeleton: 'collections', grid: true, load: (page) => A.profileCollections(profileId, page), render: collectionCard, empty: () => emptyView('Коллекций нет') });
+  ctx?.setDispose?.(() => list.dispose?.());
+  return h('div', null, backToolbar('Коллекции'), list);
+});
 
 registerScreen('collection', async ({ id }, ctx) => {
   const root = h('div');
@@ -79,7 +87,10 @@ registerScreen('collection', async ({ id }, ctx) => {
     root.querySelector('.paged')?.refresh?.();
   }
   window.addEventListener('collection-changed', onChanged);
-  ctx.setDispose(() => window.removeEventListener('collection-changed', onChanged));
+  ctx.setDispose(() => {
+    window.removeEventListener('collection-changed', onChanged);
+    root.querySelector('.paged')?.dispose?.();
+  });
   ctx.setOnShow(() => { if (changed) refreshChanged(); });
   return root;
 
@@ -93,7 +104,7 @@ registerScreen('collection', async ({ id }, ctx) => {
   const c = r.collection;
   if (!c) { target.append(backToolbar(''), emptyView('Коллекция не найдена')); return; }
   const mine = auth.profileId && c.creator?.id === auth.profileId;
-  const favBtn = h('button', { class: 'btn list-btn' });
+  const favBtn = h('button', { type: 'button', class: 'btn list-btn' });
   const heart = heartIcon(!!c.is_favorite);
   const favLabel = h('span');
   favBtn.append(heart, favLabel);
@@ -108,7 +119,7 @@ registerScreen('collection', async ({ id }, ctx) => {
     paintFav(!was, true);
     try {
       const res = was ? await A.collectionFavDelete(c.id) : await A.collectionFavAdd(c.id);
-      if (res.code === 0 || res.code === 3) { c.is_favorite = !was; c.favorites_count += c.is_favorite ? 1 : -1; }
+      if (res.code === 0 || res.code === 3) { c.is_favorite = !was; c.favorites_count = Math.max(0, (c.favorites_count || 0) + (c.is_favorite ? 1 : -1)); }
     } catch { toast(t('error_load')); }
     paintFav(!!c.is_favorite, false);
   });
@@ -137,7 +148,7 @@ registerScreen('collection', async ({ id }, ctx) => {
     c.is_private && mine ? h('div', { class: 'rel-note' }, 'Это закрытая коллекция, доступ к ней имеете только Вы.') : null,
     c.description ? h('div', { class: 'desc-text', style: { margin: '12px 0' } }, c.description) : null,
     h('div', { class: 'rel-actions' }, favBtn,
-      h('button', { class: 'btn list-btn', onclick: () => navigate('comments', { kind: 'collection', id: c.id }) }, icon('ic_comment_outline', 'sm'), `Оставить комментарий… ${c.comment_count}`)),
+      h('button', { type: 'button', class: 'btn list-btn', onclick: () => navigate('comments', { kind: 'collection', id: c.id }) }, icon('ic_comment_outline', 'sm'), `Оставить комментарий… ${c.comment_count}`)),
     statsHolder);
   let total = 0;
   // в дереве для morph — заглушка: список релизов обновляется сам (remember)
@@ -152,7 +163,7 @@ registerScreen('collection', async ({ id }, ctx) => {
         h('div', { class: 'card-title' }, `${digits(total)} релизов в коллекции`),
         growBars(h('div', { class: 'progress-multi' }, counts.map(([n, col]) => h('div', { style: { width: `${((n || 0) * 100) / Math.max(total, sum || 1)}%`, background: `var(--${col})` } })))),
         auth.loggedIn ? h('div', { class: 'chips' }, counts.map(([n, col, l]) => h('span', { class: 'badge' }, h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: `var(--${col})` } }), `${l}: ${n || 0}`))) : null,
-        total > 1 ? h('button', { class: 'btn btn-tonal', style: { marginTop: '12px' }, onclick: () => navigate('release', { random: 4, collectionId: c.id }) }, actionIcon('ic_shuffle', 'sm'), 'Открыть случайный') : null));
+        total > 1 ? h('button', { type: 'button', class: 'btn btn-tonal', style: { marginTop: '12px' }, onclick: () => navigate('release', { random: 4, collectionId: c.id }) }, actionIcon('ic_shuffle', 'sm'), 'Открыть случайный') : null));
     },
     render: (rel) => releaseRow(rel),
   });

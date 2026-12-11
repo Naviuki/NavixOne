@@ -7,7 +7,8 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 /* «Картинка в картинке» (MainActivity): в маленьком окне — только видео, без кнопок плеера, тостов и окон */
 .android-pip .player-overlay > :not(.player-stage),
 .android-pip .player-stage > :not(video),
-.android-pip #toast, .android-pip .backdrop { display: none !important; }
+.android-pip #toast, .android-pip .backdrop,
+.android-pip #quick-continue, .android-pip #quick-strip { display: none !important; }
 .android-pip .player-overlay, .android-pip .player-stage { background: #000; }
 
 /* Палец крупнее курсора: у маленьких кнопок (голоса и «Ответить» в комментариях, подвал карточек, значки на странице
@@ -44,7 +45,7 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 
 /* Открыта клавиатура (MainActivity → shim.js __anixIme): нижнего меню нет — как в Anixart, над клавиатурой только экран
    с полем ввода; мини-плеер тоже прячется */
-.kb-open #bottomnav, .kb-open .player-overlay.mini { display: none !important; }
+.kb-open #bottomnav, .kb-open .player-overlay.mini, .kb-open #quick-continue, .kb-open #quick-strip.qs-float { display: none !important; }
 
 /* Планшет и телефон боком (шире 900 px): списки аниме, комментарии, уведомления — колонкой по центру, как в Anixart
    (520–720 dp), а не строками во всю ширину; сетка карточек — по-прежнему на всю ширину */

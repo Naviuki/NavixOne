@@ -2,12 +2,12 @@
 // из-под шапки выезжает кружок (стрелка крутится по мере натяжения); отпустил дальше порога — экран обновляется
 // (router.js refreshCurrent), кружок крутится, пока не готово. Горизонтальный свайп (вкладки), поля ввода, плеер и
 // окна — свои, сюда не попадают
-import { h, toast } from './ui.js';
+import { h, toast, cssZoom } from './ui.js';
 import { canRefresh, refreshCurrent } from './router.js';
 
 const PULL_MAX = 110; // кружок дальше не едет
 const PULL_GO = 72; // отпустил дальше — обновить
-const OWN = 'input, textarea, select, [contenteditable], .player-overlay, .backdrop, .sortable';
+const OWN = 'input, textarea, select, [contenteditable], .player-overlay, .backdrop, .sortable, .quick-strip, .quick-continue';
 
 export function pullToRefresh(viewport) {
   const ring = h('div', { class: 'ptr-ring' });
@@ -25,7 +25,8 @@ export function pullToRefresh(viewport) {
   // кружок — под шапкой экрана (у каждого экрана своя высота шапки)
   const anchor = () => {
     const bar = viewport.querySelector('.screen .appbar');
-    el.style.top = `${(bar || viewport).getBoundingClientRect()[bar ? 'bottom' : 'top']}px`;
+    const z = cssZoom(el);
+    el.style.top = `${(bar || viewport).getBoundingClientRect()[bar ? 'bottom' : 'top'] / z}px`;
   };
 
   viewport.addEventListener('touchstart', (e) => {

@@ -1,11 +1,27 @@
 // Общие элементы интерфейса: релизы, карточки, комментарии и т. п.
-import { h, icon, bump, rollTo, flySend, nudge, iconButton, img, toast, dialog, sheet, prompt, confirmDialog, hintOnce } from '../ui.js';
+import { h, icon, bump, rollTo, flySend, nudge, iconButton, img, toast, dialog, sheet, prompt, confirmDialog, hintOnce, animationsOff, localSize, cssZoom } from '../ui.js';
 import { bellIcon, eyeIcon } from '../lottie.js';
 import { A, auth, prefetchRelease, dropPrefetchedRelease, patchCachedRelease } from '../api.js';
 import { t, tp } from '../store.js';
 import { navigate, switchTab } from '../router.js';
 import { partyEntryButton } from '../party/ui.js';
 import { haptic, touch, APP_NAME } from '../platform.js';
+
+export function openExternal(url) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+  if (window.anixartNative?.openExternal) {
+    window.anixartNative.openExternal(url);
+    return true;
+  }
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  return true;
+}
 
 // ---------- Форматирование ----------
 export function gradeText(g) {
@@ -234,7 +250,7 @@ export function needAuthView() {
     icon('logo', 'big brand'), // фирменный, а не приглушённый, как иконки других пустых экранов
     h('div', { class: 'empty-title', style: { fontSize: '22px' } }, t('need_auth_title')),
     h('div', { class: 'empty-sub', style: { maxWidth: '380px' } }, t('need_auth_desc')),
-    h('button', { class: 'btn btn-primary lg', style: { marginTop: '14px' }, onclick: () => navigate('auth') }, t('log_in')));
+    h('button', { type: 'button', class: 'btn btn-primary lg', style: { marginTop: '14px' }, onclick: () => navigate('auth') }, t('log_in')));
 }
 
 // ---------- Список / избранное ----------
@@ -309,22 +325,34 @@ export function releaseSheet(rel) {
 // Звенит и бейдж выпрыгивает, только когда непрочитанных стало больше, чем видели в прошлый раз, — не при
 // каждой сборке шапки (у каждой вкладки своя) и не при возврате на вкладку
 let notifSeen = 0;
+function paintNotifBtn(btn, bell, count, animate) {
+  const n = Number(count) || 0;
+  btn.querySelector('.notif-badge')?.remove();
+  if (n > 0) {
+    const badge = h('span', { class: 'notif-badge' }, n > 99 ? '99+' : String(n));
+    btn.append(badge);
+    if (animate && n > notifSeen && !animationsOff()) {
+      bell?.ring?.();
+      badge.animate([{ transform: 'scale(0)' }, { transform: 'scale(1.25)', offset: 0.6 }, { transform: 'none' }], { duration: 400, easing: 'cubic-bezier(.2,.8,.2,1)' });
+    }
+  }
+}
+window.addEventListener('notif-count-updated', (e) => {
+  const n = Number(e.detail?.count) || 0;
+  document.querySelectorAll('.appbar-notif-btn').forEach((b) => b.__paintNotif?.(n, true));
+  notifSeen = n;
+});
 function notifButton() {
   const bell = bellIcon(); // звенит при наведении и когда есть непрочитанные
   // первая страница уведомлений — с нажатия кнопки мыши (успевает за ожидание перехода, без мелькания скелетона)
-  const btn = h('button', { class: 'icon-btn', title: 'Уведомления', style: { position: 'relative' }, onclick: () => { if (requireAuth()) navigate('notifications'); },
+  const btn = h('button', { type: 'button', class: 'icon-btn appbar-notif-btn', title: 'Уведомления', 'aria-label': 'Уведомления', style: { position: 'relative' }, onclick: () => { if (requireAuth()) navigate('notifications'); },
     onpointerdown: (e) => { if (e.button === 0 && auth.loggedIn) import('./notifications.js').then((m) => m.prefetchNotifications()).catch(() => {}); } }, bell);
+  btn.__paintNotif = (n, animate) => paintNotifBtn(btn, bell, n, animate);
   if (auth.loggedIn) {
     A.notifCount().then((r) => {
-      if (r.count > 0) {
-        const badge = h('span', { class: 'notif-badge' }, r.count > 99 ? '99+' : String(r.count));
-        btn.append(badge);
-        if (r.count > notifSeen && !document.documentElement.classList.contains('economy')) {
-          bell.ring();
-          badge.animate([{ transform: 'scale(0)' }, { transform: 'scale(1.25)', offset: 0.6 }, { transform: 'none' }], { duration: 400, easing: 'cubic-bezier(.2,.8,.2,1)' });
-        }
-      }
-      notifSeen = r.count || 0;
+      const n = r.count || 0;
+      paintNotifBtn(btn, bell, n, true);
+      notifSeen = n;
     }).catch(() => {});
   }
   return btn;
@@ -333,6 +361,7 @@ function notifButton() {
 // Компактная кнопка аватара для шапки в режиме капсульного дока (переход в Профиль / Вход)
 function headerAvatarButton() {
   const btn = h('button', {
+    type: 'button',
     class: 'appbar-avatar-btn',
     title: auth.loggedIn ? (auth.profile?.login || t('profile')) : 'Войти',
     'aria-label': t('profile'),
@@ -356,9 +385,14 @@ function headerAvatarButton() {
 window.addEventListener('auth-changed', () => {
   document.querySelectorAll('.appbar-avatar-btn').forEach((b) => b.__paintAvatar?.());
 });
+window.addEventListener('notifications-read', () => {
+  notifSeen = 0;
+  document.querySelectorAll('.notif-badge').forEach((b) => b.remove());
+});
 
 // ---------- Тулбар главных вкладок (search_bar + уведомления + настройки; в режиме capsule — бренд + аватар) ----------
 export function mainToolbar({ hint = t('search_bar_text'), onSearch } = {}) {
+  const goSearch = () => (onSearch ? onSearch() : navigate('search', {}));
   const bar = h('div', { class: 'appbar main-appbar' },
     h('button', {
       class: 'appbar-brand',
@@ -366,8 +400,14 @@ export function mainToolbar({ hint = t('search_bar_text'), onSearch } = {}) {
       title: APP_NAME,
       onclick: () => switchTab('home'),
     }, icon('logo', 'appbar-brand-logo'), h('span', { class: 'appbar-brand-name' }, APP_NAME)),
-    h('div', { class: 'searchbar', role: 'button', tabindex: '0', onclick: () => (onSearch ? onSearch() : navigate('search', {})) },
-      icon('ic_search'), h('span', { class: 'placeholder' }, hint)),
+    h('div', {
+      class: 'searchbar',
+      role: 'button',
+      tabindex: '0',
+      onclick: goSearch,
+      onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); goSearch(); } },
+    },
+    icon('ic_search'), h('span', { class: 'placeholder' }, hint)),
     h('div', { class: 'grow' }),
     h('div', { class: 'actions' },
       partyEntryButton(), // «Смотреть вместе» (party/ui.js)
@@ -388,7 +428,7 @@ export function backToolbar(title, actions = [], { bordered = false, party = fal
 export function sectionHead(title, more, sub) {
   return h('div', { class: 'section-head' },
     h('div', { class: 'grow' }, h('div', { class: 'section-title' }, title), sub ? h('div', { class: 'muted', style: { fontSize: '13px' } }, sub) : null),
-    more ? h('button', { class: 'section-more', onclick: more }, t('show_more'), icon('ic_chevron_end', 'sm')) : null);
+    more ? h('button', { type: 'button', class: 'section-more', onclick: more }, t('show_more'), icon('ic_chevron_end', 'sm')) : null);
 }
 
 // ---------- Профиль: аватар + ник ----------
@@ -433,8 +473,8 @@ export function commentItem(c, { kind = 'release', release, onReply, onChanged, 
   } else msg.append(linkify(c.message));
 
   const score = h('span', { class: c.vote_count > 0 ? 'vote-pos' : c.vote_count < 0 ? 'vote-neg' : 'muted3' }, String(c.vote_count ?? 0).replace('-', '–'));
-  const minus = h('button', { class: c.vote === 1 ? 'on' : '', title: 'Минус' }, icon('ic_arrow_downward', 'sm'));
-  const plus = h('button', { class: c.vote === 2 ? 'on' : '', title: 'Плюс' }, icon('ic_arrow_upward', 'sm'));
+  const minus = h('button', { type: 'button', class: c.vote === 1 ? 'on' : '', title: 'Минус', 'aria-label': 'Минус' }, icon('ic_arrow_downward', 'sm'));
+  const plus = h('button', { type: 'button', class: c.vote === 2 ? 'on' : '', title: 'Плюс', 'aria-label': 'Плюс' }, icon('ic_arrow_upward', 'sm'));
   async function vote(v) {
     if (!requireAuth()) return;
     haptic();
@@ -470,7 +510,7 @@ export function commentItem(c, { kind = 'release', release, onReply, onChanged, 
   const canThread = !reply && !c.is_reply && !compact && !showTarget && !!api;
   const canReply = !compact && !showTarget && !c.is_deleted && (reply ? !!onReply : canThread && owner != null);
   let thread = null; let threadOpen = false; let loaded = false; let page = 0; let composerEl = null;
-  const toggleBtn = canThread ? h('button', { class: 'thread-toggle', onclick: (e) => { e.stopPropagation(); if (threadOpen) closeThread(); else openThread(); } }) : null;
+  const toggleBtn = canThread ? h('button', { type: 'button', class: 'thread-toggle', onclick: (e) => { e.stopPropagation(); if (threadOpen) closeThread(); else openThread(); } }) : null;
   const paintToggle = () => {
     if (!toggleBtn) return;
     toggleBtn.style.display = c.reply_count > 0 ? '' : 'none';
@@ -496,7 +536,7 @@ export function commentItem(c, { kind = 'release', release, onReply, onChanged, 
   function ensureThread() {
     if (thread) return;
     const list = h('div', { class: 'thread-list' });
-    const more = h('button', { class: 'thread-more', style: { display: 'none' }, onclick: (e) => { e.stopPropagation(); page += 1; loadReplies(true); } }, 'Ещё ответы');
+    const more = h('button', { type: 'button', class: 'thread-more', style: { display: 'none' }, onclick: (e) => { e.stopPropagation(); page += 1; loadReplies(true); } }, 'Ещё ответы');
     thread = h('div', { class: 'comment-thread' }, list, more);
     thread.list = list; thread.more = more;
     body.append(thread);
@@ -539,7 +579,7 @@ export function commentItem(c, { kind = 'release', release, onReply, onChanged, 
     thread.append(composerEl);
     composerEl.focus();
   }
-  const replyBtn = canReply ? h('button', { onclick: (e) => { e.stopPropagation(); if (reply) onReply(c); else openComposer(null); } }, 'Ответить') : null;
+  const replyBtn = canReply ? h('button', { type: 'button', onclick: (e) => { e.stopPropagation(); if (reply) onReply(c); else openComposer(null); } }, 'Ответить') : null;
   const tools = h('div', { class: 'tools' }, minus, score, plus, replyBtn, toggleBtn);
   paintToggle();
 
@@ -569,7 +609,7 @@ export function commentItem(c, { kind = 'release', release, onReply, onChanged, 
       onRemoved && onRemoved();
       el.dispatchEvent(new CustomEvent('comment-removed', { bubbles: true, detail: { reply } })); // экран комментариев: счётчик
       const done = () => el.remove();
-      const a = nudge(el, [{ opacity: 1, height: `${el.offsetHeight}px` }, { opacity: 0, height: '0px', paddingTop: '0px', paddingBottom: '0px' }], 280);
+      const a = nudge(el, [{ opacity: 1, height: `${localSize(el).h}px` }, { opacity: 0, height: '0px', paddingTop: '0px', paddingBottom: '0px' }], 280);
       if (a) { el.style.overflow = 'hidden'; a.onfinish = done; } else done();
     },
   };
@@ -671,7 +711,7 @@ export function commentComposer({ onSend, placeholder = 'Ваш коммента
   };
   setSpoiler(false);
   spoiler.onclick = () => setSpoiler(!isSpoiler);
-  const send = h('button', { class: 'icon-btn sm accent composer-send', title: 'Отправить (Ctrl+Enter)' }, icon('ic_send'));
+  const send = h('button', { type: 'button', class: 'icon-btn sm accent composer-send', title: 'Отправить (Ctrl+Enter)', 'aria-label': 'Отправить' }, icon('ic_send'));
   const fit = () => { ta.style.height = 'auto'; ta.style.height = `${Math.min(160, ta.scrollHeight)}px`; };
   async function doSend() {
     if (!requireAuth()) return;
@@ -734,8 +774,10 @@ export function imageViewer(src, { images, index = 0, title = '' } = {}) {
   // вписать в сцену: маленькие кадры (у источника 600px) крупнее, но не больше чем вдвое — дальше слишком мыльно
   function fit() {
     if (!pic.naturalWidth) return;
+    const z = cssZoom(stage);
     const r = stage.getBoundingClientRect(); const cs = getComputedStyle(stage);
-    const w = r.width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight); const hh = r.height - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const w = r.width / z - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const hh = r.height / z - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
     const k = Math.min(w / pic.naturalWidth, hh / pic.naturalHeight, 2);
     pic.style.width = `${Math.round(pic.naturalWidth * k)}px`; pic.style.height = `${Math.round(pic.naturalHeight * k)}px`;
   }
@@ -791,17 +833,18 @@ export function imageViewer(src, { images, index = 0, title = '' } = {}) {
   stage.addEventListener('pointerdown', (e) => { if (e.target !== pic) return; drag = { x: e.clientX, y: e.clientY, pan: { ...pan }, moved: false }; pic.setPointerCapture(e.pointerId); });
   stage.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    const dx = e.clientX - drag.x; const dy = e.clientY - drag.y;
+    const z = cssZoom(pic);
+    const dx = (e.clientX - drag.x) / z; const dy = (e.clientY - drag.y) / z;
     if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
     if (zoom) {
-      const r = pic.getBoundingClientRect(); const mx = r.width / 4; const my = r.height / 4; // увеличенная вдвое — сдвиг до четверти
+      const r = pic.getBoundingClientRect(); const mx = (r.width / z) / 4; const my = (r.height / z) / 4; // увеличенная вдвое — сдвиг до четверти
       pan = { x: Math.max(-mx, Math.min(mx, drag.pan.x + dx)), y: Math.max(-my, Math.min(my, drag.pan.y + dy)) };
       paintZoom();
     }
   });
   stage.addEventListener('pointerup', (e) => {
     if (!drag) return;
-    const dx = e.clientX - drag.x;
+    const dx = (e.clientX - drag.x) / cssZoom(pic);
     if (!drag.moved) toggleZoom(e); // клик (без перетаскивания) — увеличить к месту клика или вернуть
     else if (!zoom && many && Math.abs(dx) > 60) go(i + (dx < 0 ? 1 : -1));
     drag = null;
@@ -810,9 +853,10 @@ export function imageViewer(src, { images, index = 0, title = '' } = {}) {
   function toggleZoom(e) {
     zoom = !zoom;
     if (zoom) {
+      const z = cssZoom(pic);
       const r = pic.getBoundingClientRect();
-      const mx = r.width / 2; const my = r.height / 2;
-      pan = { x: Math.max(-mx, Math.min(mx, r.left + mx - e.clientX)), y: Math.max(-my, Math.min(my, r.top + my - e.clientY)) };
+      const mx = (r.width / z) / 2; const my = (r.height / z) / 2;
+      pan = { x: Math.max(-mx, Math.min(mx, (r.left - e.clientX) / z + mx)), y: Math.max(-my, Math.min(my, (r.top - e.clientY) / z + my)) };
     } else pan = { x: 0, y: 0 };
     paintZoom();
   }

@@ -144,7 +144,12 @@ async function cropImage(file, { aspect = 1, round = false, size = 1024, title }
   };
   zoom.oninput = () => zoomAt(min * (max / min) ** (Number(zoom.value) / 100));
   const pts = new Map(); let pinch = null;
-  const pos = (e) => { const r = box.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+  const pos = (e) => {
+    const r = box.getBoundingClientRect();
+    const sx = r.width ? W / r.width : 1;
+    const sy = r.height ? H / r.height : 1;
+    return [(e.clientX - r.left) * sx, (e.clientY - r.top) * sy];
+  };
   const spread = () => { const [a, b] = [...pts.values()]; return { dist: Math.hypot(a[0] - b[0], a[1] - b[1]) || 1, cx: (a[0] + b[0]) / 2, cy: (a[1] + b[1]) / 2 }; };
   box.addEventListener('pointerdown', (e) => {
     box.setPointerCapture(e.pointerId);
@@ -530,22 +535,23 @@ async function unbindService(provider, label) {
 
 // ---------- Никнейм (ChangeLoginPreferenceFragment): проверка на лету, подсказки свободных, история изменений ----------
 
-registerScreen('profile-login', async () => {
+registerScreen('profile-login', async (_p, ctx) => {
   let inf = await P.loginInfo();
   let current = inf.login || auth.profile?.login || '';
   const f = field('Никнейм', 'text', { maxlength: 20, autocomplete: 'off', spellcheck: 'false' });
   f.input.value = current;
   const hint = h('div', { class: 'muted', style: { fontSize: '13px', margin: '-6px 0 12px' } });
   const suggestions = h('div', { class: 'chips', style: { margin: '-4px 0 14px' } });
-  const btn = h('button', { class: 'btn btn-primary' }, 'Изменить');
+  const btn = h('button', { type: 'button', class: 'btn btn-primary' }, 'Изменить');
   let free = false; let timer = 0; let seq = 0;
+  ctx?.setDispose?.(() => { clearTimeout(timer); seq += 1; });
   const paintInfo = () => {
     hint.textContent = inf.is_change_available ? 'Никнейм виден всем — в профиле, комментариях и коллекциях'
       : inf.next_change_available_at ? `Сменить никнейм снова можно будет ${formatDate(inf.next_change_available_at, true)}` : 'Сменить никнейм сейчас нельзя';
     f.input.disabled = !inf.is_change_available;
   };
   const paintBtn = () => { btn.disabled = !inf.is_change_available || !free; };
-  const showSuggestions = (list) => suggestions.replaceChildren(...(list || []).map((s) => h('button', { class: 'chip', onclick: () => { f.input.value = s; check(); } }, s)));
+  const showSuggestions = (list) => suggestions.replaceChildren(...(list || []).map((s) => h('button', { type: 'button', class: 'chip', onclick: () => { f.input.value = s; check(); } }, s)));
   // 3–20 символов, затем auth/checkLogin: свободен ли
   function check() {
     const v = f.input.value.trim();
@@ -569,6 +575,7 @@ registerScreen('profile-login', async () => {
     render: (c) => h('div', { class: 'menu-item' }, icon('ic_history'), h('div', { class: 'grow' }, c.newLogin || c.new_login), h('span', { class: 'muted' }, relTime(c.timestamp))),
     empty: () => emptyView('Изменений нет', null, 'ic_history'),
   });
+  ctx?.setDispose?.(() => { clearTimeout(timer); seq += 1; history.dispose?.(); });
   btn.onclick = async () => {
     const v = f.input.value.trim();
     if (!free || !v) return;
@@ -600,7 +607,7 @@ h('div', { style: LIST_STYLE }, h('div', { class: 'menu-cat' }, skParts.line('14
 
 // ---------- Значок (ProfileBadgeFragment): нажатие ставит значок, повторное — снимает ----------
 
-registerScreen('profile-badges', ({ badgeId = null } = {}) => {
+registerScreen('profile-badges', ({ badgeId = null } = {}, ctx) => {
   let selected = badgeId;
   const marks = new Map(); // id значка → галочка
   const paint = () => marks.forEach((m, id) => { m.style.visibility = id === selected ? '' : 'hidden'; });
@@ -629,12 +636,13 @@ registerScreen('profile-badges', ({ badgeId = null } = {}) => {
     },
     empty: () => emptyView('Значков пока нет :(', 'Вы можете получить значки за определенные действия, участие в событиях и конкурсах', 'ic_stars'),
   });
+  ctx?.setDispose?.(() => list.dispose?.());
   return h('div', null, backToolbar('Установка значка'), h('div', { style: LIST_STYLE }, list));
 });
 
 // ---------- Блоклист (ProfileBlockListFragment) ----------
 
-registerScreen('profile-blocklist', () => {
+registerScreen('profile-blocklist', (_p, ctx) => {
   const empty = () => emptyView('Блоклист пуст', 'Здесь будут пользователи, которым запрещен доступ к Вашей странице', 'ic_lock');
   const list = pagedList({
     skeleton: 'profiles',
@@ -658,6 +666,7 @@ registerScreen('profile-blocklist', () => {
     },
     empty,
   });
+  ctx?.setDispose?.(() => list.dispose?.());
   return h('div', null, backToolbar('Блоклист'), list);
 });
 

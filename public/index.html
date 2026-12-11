@@ -30,9 +30,17 @@
       var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
       document.documentElement.dataset.theme = dark ? 'dark' : 'light';
       try {
+        var isTv = localStorage.getItem('anixart.tv.resolved') === '1';
+        if (isTv) document.documentElement.classList.add('tv-mode');
         var nav = localStorage.getItem('anixart.nav.resolved');
-        if (nav) document.documentElement.dataset.nav = nav;
-        if (localStorage.getItem('anixart.tv.resolved') === '1') document.documentElement.classList.add('tv-mode');
+        if (!nav) {
+          var isMob = !!(window.anixAndroid || window.anixIOS) || (matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth || 999, window.innerHeight || 999) <= 720);
+          nav = isTv ? 'side' : (isMob ? 'bottom' : 'side');
+        } else if (isTv && nav !== 'side' && nav !== 'top') {
+          nav = 'side';
+        }
+        document.documentElement.dataset.nav = nav;
+        if (localStorage.getItem('anixart.pref.ECONOMY_MODE') === 'true') document.documentElement.classList.add('economy');
         if (localStorage.getItem('anixart.reducedfx.resolved') === '1') document.documentElement.classList.add('reduced-fx');
         if (localStorage.getItem('anixart.anim.resolved') === '0') document.documentElement.classList.add('no-animations');
         var ns = localStorage.getItem('anixart.navsize.resolved');
@@ -49,6 +57,10 @@
           csc = cs === 'compact' ? 80 : cs === 'large' ? 125 : 100;
         }
         document.documentElement.style.setProperty('--card-scale', String(csc / 100));
+        var qsc = Number(localStorage.getItem('anixart.qstrip.scale') || 100);
+        if (qsc >= 75 && qsc <= 140) document.documentElement.style.setProperty('--qs-scale', String(qsc / 100));
+        var qcc = Number(localStorage.getItem('anixart.qcont.scale') || 100);
+        if (qcc >= 75 && qcc <= 135) document.documentElement.style.setProperty('--qc-scale', String(qcc / 100));
         var glRaw = localStorage.getItem('anixart.glass.resolved');
         if (glRaw) {
           var gl = JSON.parse(glRaw);
@@ -87,11 +99,13 @@
         var rawW = Math.round(window.innerWidth || 360);
         var rawH = Math.round(window.innerHeight || 640);
         var effW = Math.max(240, Math.floor(rawW / ratio));
+        var effH = Math.max(240, Math.floor(rawH / ratio));
         document.documentElement.style.setProperty('--vw', effW + 'px');
+        document.documentElement.style.setProperty('--vh', effH + 'px');
         if (rawW <= 720) document.documentElement.dataset.narrow = '1';
         if (rawW <= 460) document.documentElement.dataset.compactW = '1';
         if (rawW <= 355) document.documentElement.dataset.tinyW = '1';
-        if (rawH <= 500) document.documentElement.dataset.short = '1';
+        if (rawH <= 520) document.documentElement.dataset.short = '1';
         if (rawW > rawH && rawH <= 500 && rawW <= 1024) document.documentElement.dataset.landscapePhone = '1';
       } catch (e) {}
       // своя шапка окна (electron/main.js, js/titlebar.js): место под кнопки окна — с первого кадра, без сдвига

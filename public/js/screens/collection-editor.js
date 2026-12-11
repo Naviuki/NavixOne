@@ -6,7 +6,7 @@ import { h, icon, iconButton, img, pagedList, emptyView, toast, dialog, confirmD
 import { A } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, replace } from '../router.js';
-import { backToolbar, episodesText } from './common.js';
+import { backToolbar, episodesText, openExternal } from './common.js';
 
 const MAX_RELEASES = 100;
 // ответы create/edit (CollectionCreateEditResponse); 6–8 (не найдена, чужая, удалена) — общее «не удалось»
@@ -64,6 +64,7 @@ registerScreen('collection-editor', async ({ id, releases: initial }, ctx) => {
   function paintCover() {
     const src = coverUrl || c?.image || '';
     const pick = h('button', {
+      type: 'button',
       class: 'btn btn-tonal',
       style: src ? { position: 'absolute', right: '12px', bottom: '12px' } : null,
       onclick: () => fileIn.click(),
@@ -200,9 +201,9 @@ registerScreen('collection-editor', async ({ id, releases: initial }, ctx) => {
         h('div', { class: 'field' }, h('label', null, 'Описание'), descIn),
         h('label', { class: 'menu-item inset' }, icon('ic_lock'), h('div', { class: 'grow' }, 'Доступно только мне'), h('span', { class: 'switch' }, privCb, h('span'))),
         h('div', { class: 'muted', style: { fontSize: '13px', marginTop: '8px' } }, 'Создавая коллекцию, Вы подтверждаете, что ознакомлены с ',
-          h('a', { href: '#', style: { textDecoration: 'underline' }, onclick: (e) => { e.preventDefault(); window.open(`${base}rules`, '_blank'); } }, 'правилами'), '.')),
+          h('a', { href: '#', style: { textDecoration: 'underline' }, onclick: (e) => { e.preventDefault(); openExternal(`${base}rules`); } }, 'правилами'), '.')),
       h('div', { class: 'section-head' }, h('div', { class: 'section-title' }, 'Релизы'), count, h('div', { class: 'grow' }),
-        h('button', { class: 'btn btn-tonal', onclick: addRelease }, icon('ic_plus', 'sm'), 'Добавить релиз')),
+        h('button', { type: 'button', class: 'btn btn-tonal', onclick: addRelease }, icon('ic_plus', 'sm'), 'Добавить релиз')),
       list,
       id ? h('div', { class: 'menu-list', style: { marginTop: '16px' } },
         h('div', { class: 'menu-item', style: { color: 'var(--red)' }, onclick: remove }, trashIcon(), h('div', { class: 'grow' }, 'Удалить коллекцию'))) : null));

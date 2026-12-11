@@ -104,8 +104,14 @@ const DEFAULTS = {
   NAV_TABS_CAPSULE: null, // отдельный список кнопок для капсульного дока (по умолчанию «Профиль» скрыт, т.к. есть в шапке)
   QUICK_CONTINUE: true, // плавающая панель «Продолжить просмотр»
   QUICK_CONTINUE_DISMISSED: '', // ключ скрытой записи (показывается снова при просмотре новой серии)
-  QUICK_STRIP_ENABLED: true, // быстрая лента закладок на широких и горизонтальных экранах
+  QUICK_CONTINUE_POS: 'auto', // 'auto' | 'bottom-right' | 'bottom-center' | 'bottom-left' | 'top-right' | 'top-center' | 'top-left'
+  QUICK_CONTINUE_SCALE: 100, // отдельный размер капсулы в % (75–135), не зависит от масштаба интерфейса
+  QUICK_CONTINUE_PINNED: true, // true — закреплена открытой; false — прячется к краю и выезжает по наведению/тапу/свайпу
+  QUICK_STRIP_ENABLED: true, // быстрая лента закладок (на всех платформах, включая вертикальные телефоны)
   QUICK_STRIP_LIST: '1', // список для быстрой ленты: '1' Смотрю, '2' В планах, '3' Просмотрено, '4' Отложено, '5' Брошено, 'fav' Избранное
+  QUICK_STRIP_POS: 'auto', // 'auto' | 'left' | 'right' | 'bottom' | 'top'
+  QUICK_STRIP_SCALE: 100, // отдельный размер ленты в % (75–140), не зависит от масштаба интерфейса
+  QUICK_STRIP_PINNED: false, // false — выезжающий стеклянный язычок у края; true — закреплена открытой
   GLASS_PRESET: 'auto', // 'auto' | 'off' | 'soft' | 'liquid' | 'custom'
   GLASS_BLUR: 18, // 0..40 px
   GLASS_ALPHA: 42, // 10..90 %

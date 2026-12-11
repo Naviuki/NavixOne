@@ -18,17 +18,19 @@ const SORTS = [[1, 'Сначала новые'], [2, 'Сначала стары�
 const listKey = (kind, id, sort) => `comments:${kind}:${id}:${sort}`;
 export function prefetchComments(kind, id) { return prefetchRead(listKey(kind, id, 1), () => LOADERS[kind].list(id, 0, 1)); }
 
-registerScreen('comments', ({ kind = 'release', id, release }) => {
+registerScreen('comments', ({ kind = 'release', id, release }, ctx) => {
   const L = LOADERS[kind];
   let sort = 1;
   const holder = h('div');
   const countEl = h('span', { class: 'muted' }, h('span', { class: 'sk sk-line', style: { display: 'inline-block', width: '120px', verticalAlign: 'middle' } }));
   let composer;
   let total = 0;
+  let curList = null;
   const paintCount = () => { countEl.textContent = total ? tp('comments', total) : 'Нет комментариев'; };
   // удалили свой комментарий (common.js commentItem) — в счётчике на один меньше
   holder.addEventListener('comment-removed', (e) => { if (!e.detail?.reply) { total = Math.max(0, total - 1); paintCount(); } });
   function build() {
+    curList?.dispose?.();
     const list = pagedList({
       skeleton: 'comments', remember: listKey(kind, id, sort),
       load: (page) => L.list(id, page, sort),
@@ -37,9 +39,12 @@ registerScreen('comments', ({ kind = 'release', id, release }) => {
       render: (c) => commentItem(c, { kind, release, ownerId: id }),
       empty: () => emptyView('Еще никто не оставлял комментарии. Будьте первыми!', null, 'ic_comment_outline'),
     });
+    curList = list;
+    const sortDef = SORTS.find((s) => s[0] === sort) || SORTS[0];
     holder.replaceChildren(h('div', { class: 'row', style: { padding: '8px var(--gutter)' } }, countEl, h('div', { class: 'grow' }),
-      h('button', { class: 'chip', onclick: () => sheet('Сортировка', SORTS.map(([v, l]) => ({ label: l, checked: v === sort, onClick: () => { sort = v; build(); } }))) }, actionIcon('ic_sort', 'sm'), SORTS.find((s) => s[0] === sort)[1])), list);
+      h('button', { type: 'button', class: 'chip', onclick: () => sheet('Сортировка', SORTS.map(([v, l]) => ({ label: l, checked: v === sort, onClick: () => { sort = v; build(); } }))) }, actionIcon('ic_sort', 'sm'), sortDef[1])), list);
   }
+  ctx?.setDispose?.(() => { curList?.dispose?.(); curList = null; });
   composer = commentComposer({
     // над списком и закреплено под шапкой: написать, не листая наверх. Телефон — внизу, под большим пальцем и над
     // клавиатурой (как в Anixart)
@@ -60,12 +65,15 @@ registerScreen('comments', ({ kind = 'release', id, release }) => {
 // что и в списке комментариев (common.js commentItem)
 const repliesSkeletonBody = () => [skeleton('comments', 1), h('div', { style: { paddingLeft: '68px' } }, skeleton('comments', 3))];
 
-registerScreen('replies', async ({ kind = 'release', id, release }) => {
+registerScreen('replies', async ({ kind = 'release', id, release }, ctx) => {
   const L = LOADERS[kind];
+  let disposed = false;
+  ctx?.setDispose?.(() => { disposed = true; });
   const root = h('div', { style: { display: 'flex', flexDirection: 'column', minHeight: '100%' } }, backToolbar('Ответы'));
   const body = h('div', { style: { flex: 1 } }, ...repliesSkeletonBody());
   root.append(body);
   const parent = await L.one(id).catch(() => null);
+  if (disposed) return root;
   const p = parent && (parent.comment || parent);
   if (!p || !p.id) body.replaceChildren(emptyView('Комментарий не найден'));
   else body.replaceChildren(commentItem(p, { kind, release, ownerId: release?.id ?? null, expand: true }));

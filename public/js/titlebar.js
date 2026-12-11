@@ -7,6 +7,7 @@ const isMac = plat === 'darwin';
 
 const STRIP_H = isMac ? 38 : 32; // полоса над плеером, просмотром и в узком окне (--tb-h в app.css)
 const INLINE_H = 63; // в строке шапки экрана: 64 px без её нижней линии (у .appbar.bordered она видна и под кнопками)
+const CAPSULE_H = 55; // в строке шапки при капсульном доке (--appbar-h: 56px)
 const TOPNAV_H = 55; // в строке верхней панели навигации (data-nav="top")
 const NARROW = '(max-width: 720px)'; // как в app.css: узкое окно
 const DIM = 0.45; // затемнение диалога (.backdrop в app.css)
@@ -26,7 +27,9 @@ function controlsWidth() {
 }
 
 let last = '';
+let paintRaf = 0;
 function paint() {
+  paintRaf = 0;
   const root = document.documentElement;
   const over = document.querySelector('.iv:not(.closing)') ? VIEWER_BG
     : document.querySelector('.player-overlay:not(.mini):not(.pip)') ? PLAYER_BG : null;
@@ -47,26 +50,43 @@ function paint() {
     root.style.setProperty('--tb-h', `${STRIP_H}px`);
     return;
   }
-  const height = !inline ? STRIP_H : topNav ? TOPNAV_H : INLINE_H;
+  const height = !inline ? STRIP_H : topNav ? TOPNAV_H : nav === 'capsule' ? CAPSULE_H : INLINE_H;
   const o = { color: dialog ? dim(bg) : bg, symbolColor: dialog ? dim(symbol) : symbol, height };
   const key = `${o.color}${o.symbolColor}${o.height}`;
   if (key === last || !/^#[0-9a-f]{6}$/.test(bg)) return;
   last = key;
   nat.setColors?.(o)?.catch?.(() => {});
 }
+function schedulePaint() {
+  if (!paintRaf) paintRaf = requestAnimationFrame(paint);
+}
 
+const OVERLAY_SEL = '.player-overlay, .backdrop, .iv';
 export function initTitlebar() {
   if (!nat) return;
   const root = document.documentElement;
   root.classList.add('tb'); // index.html ставит его до отрисовки; здесь — на случай, если тот скрипт не сработал
   if (isMac) root.classList.add('tb-mac');
   nat.onFullscreen?.((on) => root.classList.toggle('fs', !!on));
-  // плеер, мини-плеер, диалоги и просмотр картинки появляются и меняют вид где угодно в документе
-  new MutationObserver(paint).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class'] });
-  new MutationObserver(paint).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-nav'] });
-  window.addEventListener('layout-changed', paint);
-  narrow.addEventListener('change', paint);
-  if (navigator.windowControlsOverlay) navigator.windowControlsOverlay.addEventListener('geometrychange', paint);
+  // Следим только за верхнеуровневыми оверлеями (плеер, диалоги, просмотр фото), а не за каждым class в DOM
+  const classObs = new MutationObserver(schedulePaint);
+  const watchOverlay = (node) => {
+    if (node && node.nodeType === 1 && node.matches(OVERLAY_SEL)) {
+      classObs.observe(node, { attributes: true, attributeFilter: ['class'] });
+    }
+  };
+  document.querySelectorAll(OVERLAY_SEL).forEach(watchOverlay);
+  new MutationObserver((list) => {
+    for (const m of list) m.addedNodes.forEach(watchOverlay);
+    schedulePaint();
+  }).observe(document.body, { childList: true });
+  const vp = document.getElementById('viewport');
+  if (vp) new MutationObserver(schedulePaint).observe(vp, { childList: true });
+  new MutationObserver(schedulePaint).observe(root, { attributes: true, attributeFilter: ['data-theme', 'data-nav'] });
+  window.addEventListener('layout-changed', schedulePaint);
+  window.addEventListener('screen-shown', schedulePaint);
+  narrow.addEventListener('change', schedulePaint);
+  if (navigator.windowControlsOverlay) navigator.windowControlsOverlay.addEventListener('geometrychange', schedulePaint);
   paint();
 }
 

@@ -13,7 +13,7 @@ import { initLinks } from './links.js';
 import { initPush } from './push.js';
 import { initSync } from './sync.js'; // история просмотра — общая для ПК и телефона
 import { hideBarOnScroll } from './hidebar.js';
-import { initLayout, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics, getNavLayout } from './layout.js';
+import { initLayout, measureBars, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics, getNavLayout } from './layout.js';
 import { initTvNavigation } from './tv.js';
 import { initWinter } from './winter.js';
 import { initQuickContinue } from './quick-continue.js';
@@ -36,11 +36,14 @@ function buildNav(container, withLogo) {
   }
   for (const n of getVisibleNavTabs()) {
     const label = n.label || t(n.titleKey);
+    const isActive = n.tab === activeTab;
     const btn = h('button', {
-      class: `nav-item${n.tab === activeTab ? ' active' : ''}`,
+      type: 'button',
+      class: `nav-item${isActive ? ' active' : ''}`,
       dataset: { tab: n.tab },
       title: label,
       'aria-label': label,
+      'aria-current': isActive ? 'page' : null,
       onclick: () => switchTab(n.tab),
     },
     h('span', { class: 'pill' }, icon(n.icon, 'off'), navIcon(n.tab, n.iconOn, 'on')), // залитая — с жестом «выбрано» (lottie.js)
@@ -65,6 +68,7 @@ function paintNotifBadge(n) {
   if (lastNotifCount > 0) {
     document.querySelectorAll('.nav-item[data-tab="profile"]').forEach((b) => b.append(h('span', { class: 'dot' }, lastNotifCount > 99 ? '99+' : String(lastNotifCount))));
   }
+  window.dispatchEvent(new CustomEvent('notif-count-updated', { detail: { count: lastNotifCount } }));
 }
 
 function rebuildAllNavs() {
@@ -92,12 +96,13 @@ function onTabChange(tab) {
     if (on && !b.classList.contains('active') && b.dataset.seen) b.querySelector('.lt.on')?.select();
     b.dataset.seen = '1';
     b.classList.toggle('active', on); // иконки переключает CSS (.nav-item.active .ic.on)
+    if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
   });
   syncDockIndicator(true);
   if (document.documentElement.dataset.nav === 'capsule') {
     clearTimeout(capsuleSyncTimer);
     requestAnimationFrame(() => syncDockIndicator(true));
-    capsuleSyncTimer = setTimeout(() => syncDockIndicator(true), 240);
+    capsuleSyncTimer = setTimeout(() => syncDockIndicator(true), 280);
   }
 }
 
@@ -148,13 +153,21 @@ async function main() {
     if (/^(content-in|screen-fade|screen-forward|screen-back)$/.test(e.animationName) && !e.target.classList.contains('screen')) e.target.classList.add('appeared');
   }, true);
   await loadStrings();
+  initLayout(); // стиль панели, Жидкое стекло, масштаб, размер карточек и режим Android TV — до сборки кнопок
+  // Восстановление вкладки после перезапуска WebView (или первая доступная видимая вкладка)
+  const visTabs = getVisibleNavTabs().map((x) => x.tab);
+  let startTab = visTabs[0] || TABS[0];
+  try {
+    const savedTab = sessionStorage.getItem('anixart.lastTab');
+    if (savedTab && visTabs.includes(savedTab)) startTab = savedTab;
+  } catch { /* ignore */ }
+  activeTab = startTab;
   rebuildAllNavs();
   window.addEventListener('nav-tabs-changed', rebuildAllNavs);
   window.addEventListener('layout-changed', (e) => {
     const nextNav = e.detail?.nav || getNavLayout();
     if (nextNav !== lastNavLayout) rebuildAllNavs();
   });
-  initLayout(); // стиль панели, Жидкое стекло, масштаб, размер карточек и режим Android TV
   initTvNavigation(); // пространственная навигация D-pad / пульта и поддержка клавиатуры на Android
   initRouter(document.getElementById('viewport'), onTabChange);
   window.__anixTabBack = backTab; // системная «Назад» на корне вкладки (android/web/shim.js)
@@ -163,20 +176,18 @@ async function main() {
   document.addEventListener('contextmenu', (e) => setTimeout(() => { if (e.defaultPrevented) haptic('long'); }), true);
   centerEmpties(document.getElementById('viewport')); // пустые экраны — по центру окна (ui.js)
 
-  // Восстановление вкладки после перезапуска WebView (или первая доступная видимая вкладка)
-  const visTabs = getVisibleNavTabs().map((x) => x.tab);
-  let startTab = visTabs[0] || TABS[0];
-  try {
-    const savedTab = sessionStorage.getItem('anixart.lastTab');
-    if (savedTab && visTabs.includes(savedTab)) startTab = savedTab;
-  } catch { /* ignore */ }
   switchTab(startTab);
+  requestAnimationFrame(() => {
+    measureBars();
+    syncDockIndicator(false);
+  });
 
   // Мягкое обновление метрик и перерисовка при возврате окна из фона (Web / Desktop / Mobile)
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       requestAnimationFrame(() => {
         syncViewportMetrics();
+        measureBars();
         syncDockIndicator(false);
       });
     }
@@ -239,4 +250,5 @@ function preloadIcons() {
 }
 
 window.addEventListener('auth-changed', () => { resetAllTabs(); refreshNotifBadge(); });
+window.addEventListener('notifications-read', () => paintNotifBadge(0));
 main();

@@ -2,6 +2,7 @@
 // режим «Жидкое стекло» (пресеты + точные ползунки), масштаб интерфейса, размер карточек и панели,
 // анимации и режим Android TV.
 import { prefs } from './store.js';
+import { localBox, localSize } from './ui.js';
 import { ANDROID, MOBILE, APPLE, PLATFORM_ID, has, allowedNavLayouts, defaultNavLayout, resolveTvMode, systemPrefersLiquidGlass, getSystemGlassInfo } from './platform.js';
 
 export const NAV_LABELS = {
@@ -442,17 +443,20 @@ export function syncViewportMetrics(ratio = getUiScale() / 100) {
   const effH = Math.max(240, ch > 0 ? Math.min(ch, scaledH) : scaledH);
   // Адаптивные брейкпоинты считаем по физическим размерам экрана (ширина + высота),
   // чтобы общий масштаб (UI_SCALE) и поворот телефона в ландшафт не раздували панели и карточки.
+  const kbOpen = root.classList.contains('kb-open');
   if (rawW !== lastRawW || rawH !== lastRawH) {
     lastRawW = rawW;
     lastRawH = rawH;
     if (rawW <= 720) root.dataset.narrow = '1'; else delete root.dataset.narrow;
     if (rawW <= 460) root.dataset.compactW = '1'; else delete root.dataset.compactW;
     if (rawW <= 355) root.dataset.tinyW = '1'; else delete root.dataset.tinyW;
-    if (rawH <= 520) root.dataset.short = '1'; else delete root.dataset.short;
-    const isLandPhone = rawH <= 500 && rawW > rawH && (MOBILE || rawW <= 1024);
-    if (isLandPhone !== lastLandscapePhone) {
-      lastLandscapePhone = isLandPhone;
-      if (isLandPhone) root.dataset.landscapePhone = '1'; else delete root.dataset.landscapePhone;
+    if (!kbOpen) {
+      if (rawH <= 520) root.dataset.short = '1'; else delete root.dataset.short;
+      const isLandPhone = rawH <= 500 && rawW > rawH && (MOBILE || rawW <= 1024);
+      if (isLandPhone !== lastLandscapePhone) {
+        lastLandscapePhone = isLandPhone;
+        if (isLandPhone) root.dataset.landscapePhone = '1'; else delete root.dataset.landscapePhone;
+      }
     }
   }
   if (effW !== lastVw) {
@@ -483,12 +487,21 @@ export function applyUiScale(pct = getUiScale()) {
     root.dataset.scaled = '1';
   }
   syncViewportMetrics(ratio);
+  let uiSettleTimer = applyUiScale._t || 0;
+  clearTimeout(uiSettleTimer);
   try { localStorage.setItem('anixart.uiscale.resolved', String(s)); } catch { /* ignore */ }
   requestAnimationFrame(() => {
     syncViewportMetrics(ratio);
     measureBars();
     syncDockIndicator(false);
+    window.dispatchEvent(new CustomEvent('uiscale-changed', { detail: { scale: s, ratio, scaleComp } }));
   });
+  applyUiScale._t = setTimeout(() => {
+    syncViewportMetrics(ratio);
+    measureBars();
+    syncDockIndicator(false);
+    window.dispatchEvent(new CustomEvent('uiscale-changed', { detail: { scale: s, ratio, scaleComp } }));
+  }, 60);
   window.dispatchEvent(new CustomEvent('uiscale-changed', { detail: { scale: s, ratio, scaleComp } }));
   return s;
 }
@@ -526,17 +539,19 @@ export function syncDockIndicator(animate = true) {
   const nav = root.dataset.nav;
   const isDock = nav === 'dock' || nav === 'capsule';
   const active = bn.querySelector('.nav-item.active');
-  if (!isDock || !active || !active.offsetWidth) {
+  const host = ind.offsetParent || (nav === 'capsule' ? bn.querySelector('.dock-pill') : bn) || bn;
+  const box = (isDock && active && host) ? localBox(active, host) : null;
+  if (!isDock || !box || box.w < 1 || box.h < 1) {
     if (ind._vis !== false) {
       ind.style.opacity = '0';
       ind._vis = false;
     }
     return;
   }
-  const x = active.offsetLeft;
-  const y = active.offsetTop;
-  const w = active.offsetWidth;
-  const h = active.offsetHeight;
+  const x = Math.round(box.x * 100) / 100;
+  const y = Math.round(box.y * 100) / 100;
+  const w = Math.round(box.w * 100) / 100;
+  const h = Math.round(box.h * 100) / 100;
   if (ind._vis === true && ind._x === x && ind._y === y && ind._w === w && ind._h === h) return;
   const allowAnim = animate && ind.dataset.ready === '1'
     && !root.classList.contains('no-animations')
@@ -556,12 +571,12 @@ export function syncDockIndicator(animate = true) {
 
 let lastBnH = -1;
 let lastTnH = -1;
-function measureBars() {
+export function measureBars() {
   const root = document.documentElement;
   const nav = root.dataset.nav || 'side';
   const bn = document.getElementById('bottomnav');
   const tn = document.getElementById('topnav');
-  const bnH = bn && bn.offsetHeight ? bn.offsetHeight : 0;
+  const bnH = bn ? Math.round(localSize(bn).h) : 0;
   let dockExtra = 0;
   if ((nav === 'dock' || nav === 'capsule') && bnH > 0) {
     const cs = getComputedStyle(bn);
@@ -573,7 +588,7 @@ function measureBars() {
     lastBnH = totalBn;
     root.style.setProperty('--bottomnav-h', `${totalBn}px`);
   }
-  const tnH = tn && tn.offsetHeight ? tn.offsetHeight : 0;
+  const tnH = tn ? Math.round(localSize(tn).h) : 0;
   if (tnH !== lastTnH) {
     lastTnH = tnH;
     root.style.setProperty('--topnav-h', `${tnH}px`);
@@ -658,6 +673,7 @@ export function initLayout() {
   window.addEventListener('resize', onResize, { passive: true });
   window.visualViewport?.addEventListener('resize', onResize, { passive: true });
   window.addEventListener('orientationchange', onOrientation, { passive: true });
+  window.addEventListener('screen-shown', onBarResize);
   try { window.screen?.orientation?.addEventListener?.('change', onOrientation); } catch { /* ignore */ }
   // Живая синхронизация с системным режимом прозрачности/размытия на всех платформах (Android/Pixel, iOS, macOS, Windows, Linux)
   const syncAutoGlass = () => {
@@ -678,4 +694,19 @@ export function initLayout() {
   applyCardSize();
   applyUiScale();
   applyLayout();
+  // После подгрузки веб-шрифтов (в том числе ленивых кириллических начертаний Google Sans 500/600)
+  // пересчитываем ширину кнопок дока, вкладок и шапки
+  let fontRaf = 0;
+  const onFontsSettled = () => {
+    if (fontRaf) return;
+    fontRaf = requestAnimationFrame(() => {
+      fontRaf = 0;
+      syncViewportMetrics();
+      measureBars();
+      syncDockIndicator(false);
+      window.dispatchEvent(new CustomEvent('fonts-loaded'));
+    });
+  };
+  document.fonts?.ready?.then(onFontsSettled).catch(() => {});
+  try { document.fonts?.addEventListener?.('loadingdone', onFontsSettled); } catch { /* ignore */ }
 }

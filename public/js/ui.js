@@ -61,11 +61,86 @@ export function actionIcon(name, cls = '') { return hoverIcon(name, cls) || icon
 
 export function iconButton(name, title, onClick, cls = '') {
   // колокольчик звенит при наведении, остальные — свой жест, если он есть (lottie.js)
-  return h('button', { class: `icon-btn ${cls}`, title, 'aria-label': title, onclick: onClick }, name === 'ic_bell' ? bellIcon() : actionIcon(name));
+  return h('button', { type: 'button', class: `icon-btn ${cls}`, title, 'aria-label': title, onclick: onClick }, name === 'ic_bell' ? bellIcon() : actionIcon(name));
 }
 
 // Отключены ли анимации (переключатель «Анимации интерфейса» или режим экономии)
 export const animationsOff = () => document.documentElement.classList.contains('economy') || document.documentElement.classList.contains('no-animations');
+
+// --- Геометрия с учётом CSS zoom (Chromium 128+, Electron, Safari/WebKit, Firefox) ---
+export function cssZoom(el) {
+  if (el && typeof el.currentCSSZoom === 'number' && el.currentCSSZoom > 0) return el.currentCSSZoom;
+  if (el?.closest?.('.player-overlay:not(.mini)')) return 1;
+  return parseFloat(document.documentElement.style.zoom) || 1;
+}
+
+function scrollRatioX(container, pr, bl, br, z) {
+  const innerCss = pr.width / z - bl - br;
+  if (innerCss > 1 && container.clientWidth > 0) {
+    const r = container.clientWidth / innerCss;
+    if (r > 0.4 && r < 2.5) return r;
+  }
+  return 1;
+}
+
+function scrollRatioY(container, pr, bt, bb, z) {
+  const innerCss = pr.height / z - bt - bb;
+  if (innerCss > 1 && container.clientHeight > 0) {
+    const r = container.clientHeight / innerCss;
+    if (r > 0.4 && r < 2.5) return r;
+  }
+  return 1;
+}
+
+export function localSize(el) {
+  if (!el) return { w: 0, h: 0 };
+  const z = cssZoom(el);
+  const r = el.getBoundingClientRect();
+  return { w: r.width / z, h: r.height / z };
+}
+
+export function localBox(el, container) {
+  if (!el || !container) return { x: 0, y: 0, w: 0, h: 0, scrollRatioX: 1, innerW: 0 };
+  const z = cssZoom(el);
+  const cr = el.getBoundingClientRect();
+  if (!cr.width && !cr.height) return { x: 0, y: 0, w: 0, h: 0, scrollRatioX: 1, innerW: 0 };
+  const pr = container.getBoundingClientRect();
+  const cs = getComputedStyle(container);
+  const bl = parseFloat(cs.borderLeftWidth) || 0;
+  const br = parseFloat(cs.borderRightWidth) || 0;
+  const bt = parseFloat(cs.borderTopWidth) || 0;
+  const bb = parseFloat(cs.borderBottomWidth) || 0;
+  let sx = 1; let sy = 1;
+  const tf = getComputedStyle(el).transform;
+  if (tf && tf !== 'none') {
+    const m = tf.match(/^matrix\(([^)]+)\)$/);
+    if (m) {
+      const parts = m[1].split(',').map(Number);
+      const a = Math.hypot(parts[0], parts[1]);
+      const d = Math.hypot(parts[2], parts[3]);
+      if (a > 0.5 && a < 1.5) sx = a;
+      if (d > 0.5 && d < 1.5) sy = d;
+    }
+  }
+  const w = (cr.width / sx) / z;
+  const h = (cr.height / sy) / z;
+  const rx = scrollRatioX(container, pr, bl, br, z);
+  const ry = scrollRatioY(container, pr, bt, bb, z);
+  const cx = (cr.left + cr.width / 2 - pr.left) / z - bl + container.scrollLeft / rx;
+  const cy = (cr.top + cr.height / 2 - pr.top) / z - bt + container.scrollTop / ry;
+  return { x: cx - w / 2, y: cy - h / 2, w, h, scrollRatioX: rx, innerW: pr.width / z - bl - br };
+}
+
+export function scrollToX(container, leftCss, smooth = false) {
+  if (!container) return;
+  const z = cssZoom(container);
+  const pr = container.getBoundingClientRect();
+  const cs = getComputedStyle(container);
+  const bl = parseFloat(cs.borderLeftWidth) || 0;
+  const br = parseFloat(cs.borderRightWidth) || 0;
+  const rx = scrollRatioX(container, pr, bl, br, z);
+  container.scrollTo({ left: Math.max(0, leftCss * rx), behavior: smooth ? 'smooth' : 'instant' });
+}
 
 // Короткий отклик на действие: Web Animations (не CSS: CSS-анимация перезапускалась бы при каждой вставке в DOM),
 // поэтому отключение анимаций проверяем сами. nudge(el, кадры, мс) — общий; bump — голос «плюс»/«минус»: иконка
@@ -139,16 +214,17 @@ export function hintOnce(key, target, text, { delay = 600 } = {}) {
     const el = typeof target === 'function' ? target() : target;
     if (!el || !el.isConnected || !el.getClientRects().length || document.querySelector('.backdrop:not(.closing), .player-overlay:not(.mini)')) return;
     try { localStorage.setItem(k, '1'); } catch { /* storage */ }
-    const z = parseFloat(document.documentElement.style.zoom) || 1;
+    const z = cssZoom(el);
     const r = el.getBoundingClientRect();
     const vw = innerWidth / z; const vh = innerHeight / z;
     const rl = r.left / z; const rt = r.top / z; const rb = r.bottom / z; const rw = r.width / z;
     const tip = h('div', { class: 'hint-tip', role: 'status' }, text);
     document.body.append(tip);
+    const ts = localSize(tip);
     const below = rt < vh / 2;
-    const x = Math.min(Math.max(12, rl + rw / 2 - tip.offsetWidth / 2), vw - tip.offsetWidth - 12);
+    const x = Math.min(Math.max(12, rl + rw / 2 - ts.w / 2), vw - ts.w - 12);
     tip.style.left = `${x}px`;
-    tip.style.top = `${below ? rb + 10 : rt - tip.offsetHeight - 10}px`;
+    tip.style.top = `${below ? rb + 10 : rt - ts.h - 10}px`;
     tip.style.setProperty('--arrow-x', `${rl + rw / 2 - x}px`);
     tip.classList.add(below ? 'below' : 'above');
     requestAnimationFrame(() => tip.classList.add('show'));
@@ -192,6 +268,7 @@ export function dialog({ title, content, actions = [], onClose, cls = '', dismis
   if (content) box.append(h('div', { class: 'dialog-content' }, content));
   if (actions.length) {
     box.append(h('div', { class: 'dialog-actions' }, actions.map((a) => h('button', {
+      type: 'button',
       class: `btn ${a.primary ? 'btn-primary' : 'btn-text'}`,
       onclick: async () => { const keep = a.onClick ? await a.onClick() : false; if (keep !== true) close(); },
     }, a.label))));
@@ -215,6 +292,7 @@ export function sheet(title, items) {
   for (const it of items) {
     if (!it) continue;
     const btn = h('button', {
+      type: 'button',
       class: `sheet-item ${it.checked ? 'checked' : ''} ${it.danger ? 'danger' : ''}`, disabled: !!it.disabled,
       onclick: () => { d.close(); it.onClick && it.onClick(); },
     },
@@ -244,13 +322,13 @@ export function popover(anchor, content, { host, align = 'start', cls = '', onCl
   let closed = false;
   const place = () => {
     if (!anchor.isConnected) { close(); return; }
-    const inPlayer = !!host?.closest?.('.player-overlay');
-    const z = inPlayer ? 1 : (parseFloat(document.documentElement.style.zoom) || 1);
+    const z = cssZoom(el);
     const a = anchor.getBoundingClientRect();
     const al = a.left / z; const ar = a.right / z; const at = a.top / z; const ab = a.bottom / z;
     const vw = innerWidth / z; const vh = innerHeight / z;
     el.style.maxHeight = '';
-    const w = el.offsetWidth; const hh = el.offsetHeight;
+    const sz = localSize(el);
+    const w = sz.w; const hh = sz.h;
     const left = Math.max(8, Math.min(align === 'end' ? ar - w : al, vw - w - 8));
     const tb = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--tb-safe')) || 0; // шапка окна: под кнопки окна не заходим
     const below = vh - ab - 14; const above = at - 14 - tb;
@@ -261,6 +339,7 @@ export function popover(anchor, content, { host, align = 'start', cls = '', onCl
   };
   const onDown = (e) => { if (!el.contains(e.target) && !anchor.contains(e.target)) close(); };
   const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); e.preventDefault(); close(); } };
+  const onNav = () => close();
   function close() {
     if (closed) return;
     closed = true;
@@ -268,6 +347,7 @@ export function popover(anchor, content, { host, align = 'start', cls = '', onCl
     document.removeEventListener('pointerdown', onDown, true);
     window.removeEventListener('keydown', onKey, true);
     window.removeEventListener('resize', place);
+    window.removeEventListener('screen-shown', onNav);
     anchor.classList.remove('open'); anchor.setAttribute('aria-expanded', 'false');
     el.classList.add('closing');
     setTimeout(() => el.remove(), 120);
@@ -279,6 +359,7 @@ export function popover(anchor, content, { host, align = 'start', cls = '', onCl
   document.addEventListener('pointerdown', onDown, true);
   window.addEventListener('keydown', onKey, true); // раньше плеера: Esc закрывает меню, а не плеер
   window.addEventListener('resize', place);
+  window.addEventListener('screen-shown', onNav);
   openPop = { anchor, el, close };
   return { el, close, place };
 }
@@ -439,7 +520,7 @@ export function errorView(err, retry) {
     errorIcon(),
     h('div', { class: 'empty-title' }, 'Не удалось загрузить данные'),
     h('div', { class: 'empty-sub' }, 'Проверьте подключение к интернету'),
-    retry ? h('button', { class: 'btn btn-tonal', onclick: retry }, 'Повторить') : null,
+    retry ? h('button', { type: 'button', class: 'btn btn-tonal', onclick: retry }, 'Повторить') : null,
     err ? h('div', { class: 'empty-err' }, String(err.message || err)) : null));
 }
 
@@ -452,16 +533,21 @@ export function centerEmpties(viewport) {
     raf = 0;
     const empties = viewport.querySelectorAll('.empty:not(.inline)');
     if (!empties.length) return;
-    const lift = Math.max(16, Math.min(40, viewport.clientHeight * 0.04));
+    const vz = cssZoom(viewport);
+    const vpH = viewport.getBoundingClientRect().height / vz;
+    const lift = Math.max(16, Math.min(40, vpH * 0.04));
     for (const e of empties) {
       const scr = e.closest('.screen');
       if (!scr || !e.offsetParent) continue;
+      const z = cssZoom(e);
       const kids = [...e.children].map((k) => k.getBoundingClientRect()).filter((b) => b.height);
       if (!kids.length) continue;
-      const content = Math.max(...kids.map((b) => b.bottom)) - Math.min(...kids.map((b) => b.top));
-      const above = e.getBoundingClientRect().top - scr.getBoundingClientRect().top;
+      const content = (Math.max(...kids.map((b) => b.bottom)) - Math.min(...kids.map((b) => b.top))) / z;
+      const er = e.getBoundingClientRect();
+      const above = (er.top - scr.getBoundingClientRect().top) / z;
+      const eh = er.height / z;
       // верхний отступ заглушки 24 px — уравновешиваем снизу, иначе середина ниже на 12 px
-      const pb = Math.round(Math.max(0, Math.min(above + 24 + 2 * lift, e.clientHeight - content - 24)));
+      const pb = Math.round(Math.max(0, Math.min(above + 24 + 2 * lift, eh - content - 24)));
       if (e.style.getPropertyValue('--empty-pb') !== `${pb}px`) e.style.setProperty('--empty-pb', `${pb}px`);
     }
   };
@@ -639,10 +725,11 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
   const sentinel = h('div', { class: 'sentinel' });
   let page = startPage; let loading = false; let ended = false; let count = 0;
   let gen = 0; // поколение загрузки: ответы, пришедшие после reload/refresh, отбрасываются
+  let disposed = false;
   const host = h('div', { class: 'paged' }, list, sentinel);
   const isEnd = (r, items) => (typeof r.hasMore === 'boolean' ? !r.hasMore : items.length < (pageSize || 25));
   async function next() {
-    if (loading || ended) return;
+    if (disposed || loading || ended) return;
     loading = true;
     const my = gen;
     // первая страница — скелетон в раскладке списка, следующие — спиннер внизу
@@ -652,10 +739,11 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
     } else sentinel.replaceChildren(spinner());
     try {
       const r = await load(page);
-      if (my !== gen) return;
+      if (my !== gen || disposed) return;
       const instant = await skeletonSettled(sentinel);
-      if (my !== gen) return;
+      if (my !== gen || disposed) return;
       const items = Array.isArray(r) ? r : (r.content || []);
+      if (my !== gen || disposed) return;
       if (page === startPage && onFirst) onFirst(r);
       list.style.display = '';
       // первая страница во время въезда экрана — подхватывает въезд, строки без своего проявления (одна анимация)
@@ -673,30 +761,31 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
       sentinel.replaceChildren();
       if (ended && count === 0 && empty) sentinel.replaceChildren(empty());
     } catch (e) {
-      if (my !== gen) return;
+      if (my !== gen || disposed) return;
       list.style.display = '';
       sentinel.replaceChildren(errorView(e, () => { loading = false; next(); }));
       loading = false;
       return;
     }
     loading = false;
-    if (!ended) requestAnimationFrame(() => { if (!ended && !loading && my === gen && isVisible(sentinel)) next(); });
+    if (!ended && !disposed) requestAnimationFrame(() => { if (!ended && !loading && !disposed && my === gen && isVisible(sentinel)) next(); });
   }
-  const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) next(); }, { rootMargin: '1000px' });
+  const io = new IntersectionObserver((entries) => { if (!disposed && entries.some((e) => e.isIntersecting)) next(); }, { rootMargin: '1000px' });
   io.observe(sentinel);
   // первую страницу грузим сразу, не дожидаясь появления списка на странице: экран может дождаться
   // данных до показа (router.js) и появиться уже с контентом. Микрозадача — после кода, создавшего список.
-  queueMicrotask(() => next());
-  host.reload = () => { gen += 1; list.replaceChildren(); page = startPage; ended = false; count = 0; loading = false; next(); };
+  queueMicrotask(() => { if (!disposed) next(); });
+  host.reload = () => { if (disposed) return; gen += 1; list.replaceChildren(); page = startPage; ended = false; count = 0; loading = false; next(); };
   // Тихое обновление (возврат на экран): заново запрашивает уже загруженные страницы и подменяет
   // содержимое разом — без скелетона и без скачка прокрутки. При ошибке остаётся прежний вид.
   host.refresh = async () => {
+    if (disposed) return;
     const my = ++gen;
     loading = true;
     const pages = Math.max(1, page - startPage);
     try {
       const rs = await Promise.all(Array.from({ length: pages }, (_, i) => load(startPage + i)));
-      if (my !== gen) return;
+      if (my !== gen || disposed) return;
       const nodes = []; let n = 0; let loaded = 0; let end = false;
       for (const r of rs) {
         const items = Array.isArray(r) ? r : (r.content || []);
@@ -712,12 +801,12 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
       sentinel.replaceChildren();
       if (ended && count === 0 && empty) sentinel.replaceChildren(empty());
     } catch {
-      if (my !== gen) return;
+      if (my !== gen || disposed) return;
     }
     loading = false;
-    if (!ended) requestAnimationFrame(() => { if (!ended && !loading && my === gen && isVisible(sentinel)) next(); });
+    if (!ended && !disposed) requestAnimationFrame(() => { if (!ended && !loading && !disposed && my === gen && isVisible(sentinel)) next(); });
   };
-  host.dispose = () => io.disconnect();
+  host.dispose = () => { disposed = true; gen += 1; io.disconnect(); };
   return host;
 }
 
@@ -739,19 +828,26 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
   const ink = h('span', { class: 'tab-ink', 'aria-hidden': 'true' });
   bar.classList.add('has-ink');
   const placeInk = (animate) => {
+    if (!bar.isConnected) return;
     const t = tabEls()[current];
-    if (!t || !t.offsetWidth) return;
+    if (!t) { ink.style.opacity = '0'; return; }
+    const box = localBox(t, bar);
+    if (box.w < 1) return;
     ink.classList.toggle('ready', !!animate && ink.dataset.placed === '1');
-    ink.style.width = `${t.offsetWidth}px`;
-    ink.style.transform = `translate3d(${t.offsetLeft}px, 0, 0)`;
+    ink.style.width = `${box.w.toFixed(2)}px`;
+    ink.style.transform = `translate3d(${box.x.toFixed(2)}px, 0, 0)`;
+    ink.style.opacity = '1';
     ink.dataset.placed = '1';
   };
   // Выбранная вкладка — по центру полосы: соседние видны с обеих сторон, и понятно, что вкладок больше (у края
   // «Последнее» выглядело последней). Не scrollIntoView: полоса липкая, и он прокручивал ещё и сам экран
   const centerTab = (smooth) => {
+    if (!bar.isConnected) return;
     const t = tabEls()[current];
-    if (!t || !bar.clientWidth || bar.scrollWidth <= bar.clientWidth) return;
-    bar.scrollTo({ left: t.offsetLeft - (bar.clientWidth - t.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'instant' });
+    if (!t || bar.scrollWidth <= bar.clientWidth + 1) return;
+    const box = localBox(t, bar);
+    if (box.w < 1) return;
+    scrollToX(bar, box.x - (box.innerW - box.w) / 2, smooth);
   };
   if (scrollable) {
     bar.addEventListener('wheel', (e) => {
@@ -761,19 +857,38 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
       }
     }, { passive: false });
   }
+  let disposed = false;
+  let syncRaf = 0;
+  const runSync = () => {
+    syncRaf = 0;
+    if (disposed || !bar.isConnected) return;
+    placeInk(false);
+    centerTab(false);
+  };
   const resyncInk = () => {
-    if (!bar.isConnected) {
-      ro.disconnect();
-      window.removeEventListener('viewport-orientation-changed', resyncInk);
-      window.removeEventListener('uiscale-changed', resyncInk);
-      return;
-    }
-    placeInk(false); centerTab(false);
+    if (disposed || !bar.isConnected || syncRaf) return;
+    syncRaf = requestAnimationFrame(runSync);
   };
   const ro = new ResizeObserver(resyncInk);
-  ro.observe(bar);
+  const observeTabs = () => {
+    ro.observe(bar);
+    tabEls().forEach((el) => ro.observe(el));
+  };
+  const mo = new MutationObserver(() => {
+    if (disposed) return;
+    observeTabs();
+    resyncInk();
+  });
+  const onScreenShown = () => {
+    if (disposed || !bar.isConnected) return;
+    resyncInk();
+  };
   window.addEventListener('viewport-orientation-changed', resyncInk);
   window.addEventListener('uiscale-changed', resyncInk);
+  window.addEventListener('layout-changed', resyncInk);
+  window.addEventListener('nav-scale-changed', resyncInk);
+  window.addEventListener('fonts-loaded', resyncInk);
+  window.addEventListener('screen-shown', onScreenShown);
   // Прокрутка экрана — своя у каждой вкладки (как списки во вкладках Anixart): ушли со списка «Аниме» с середины —
   // вернулись туда же, сразу, без анимации прокрутки (и шапка не возвращается: hidebar.js пропускает прыжок, __jump).
   // Пока шапка экрана видна (прокрутили не дальше начала вкладок) — прокрутка общая, как была; новая вкладка —
@@ -783,7 +898,13 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
   const startY = (sc) => {
     const st = getComputedStyle(bar);
     if (st.position !== 'sticky') return null;
-    return body.getBoundingClientRect().top - sc.getBoundingClientRect().top + sc.scrollTop - bar.offsetHeight - (parseFloat(st.top) || 0);
+    const z = cssZoom(bar);
+    const scr = sc.getBoundingClientRect();
+    const scs = getComputedStyle(sc);
+    const ry = scrollRatioY(sc, scr, parseFloat(scs.borderTopWidth) || 0, parseFloat(scs.borderBottomWidth) || 0, z);
+    const barH = bar.getBoundingClientRect().height / z;
+    const deltaCss = (body.getBoundingClientRect().top - scr.top) / z - barH - (parseFloat(st.top) || 0);
+    return sc.scrollTop + deltaCss * ry;
   };
   const targetY = (i) => {
     const sc = scroller(); const a = sc && startY(sc);
@@ -805,8 +926,11 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
     const y = first ? null : targetY(i);
     if (!first && sc) savedY.set(current, sc.scrollTop);
     current = i;
-    tabEls().forEach((b, j) => b.classList.toggle('active', j === i));
-    placeInk(true);
+    tabEls().forEach((b, j) => {
+      b.classList.toggle('active', j === i);
+      b.setAttribute('aria-selected', j === i ? 'true' : 'false');
+    });
+    placeInk(!first);
     body.replaceChildren(build(i, swiped));
     if (y != null && Math.abs(sc.scrollTop - y) > 0.5) { sc.__jump = true; sc.scrollTop = y; }
     // переключили вкладку — содержимое проявляется (разово); при первом показе экрана — нет: там уже идёт въезд
@@ -817,8 +941,10 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
     // Соседние вкладки строятся заранее в свободное время (как ViewPager) — переключение и свайп мгновенны
     if (useCache) (window.requestIdleCallback || setTimeout)(() => { for (const j of [i + 1, i - 1]) if (current === i && j >= 0 && j < defs.length) build(j); }, { timeout: 1200 });
   }
-  defs.forEach((d, i) => bar.append(h('button', { class: 'tab', role: 'tab', onclick: () => select(i) }, d.title)));
+  defs.forEach((d, i) => bar.append(h('button', { type: 'button', class: 'tab', role: 'tab', 'aria-selected': 'false', onclick: () => select(i) }, d.title)));
   bar.append(ink);
+  observeTabs();
+  mo.observe(bar, { childList: true, characterData: true, subtree: true });
   const root = h('div', { class: 'tabs' }, bar, body);
   if (touch && defs.length > 1) {
     swipePages(body, {
@@ -829,10 +955,53 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
       select: (i) => select(i, { swiped: true }),
     });
   }
+  const disposeNode = (n) => {
+    if (!n) return;
+    n.dispose?.();
+    n.querySelectorAll?.('.paged').forEach((p) => p.dispose?.());
+  };
   root.select = select;
   root.current = () => current;
-  root.refresh = (i = current) => { cache.delete(i); const c = current; current = -1; select(c); };
-  select(initial);
+  root.resync = () => { placeInk(false); centerTab(false); };
+  root.refresh = (i = current) => {
+    disposeNode(cache.get(i));
+    cache.delete(i);
+    if (i === current) {
+      const c = current;
+      current = -1;
+      select(c);
+    }
+  };
+  root.clearCache = () => {
+    cache.forEach((n) => disposeNode(n));
+    cache.clear();
+    const c = current;
+    current = -1;
+    select(Math.max(0, c));
+  };
+  root.dispose = () => {
+    disposed = true;
+    if (syncRaf) { cancelAnimationFrame(syncRaf); syncRaf = 0; }
+    ro.disconnect();
+    mo.disconnect();
+    window.removeEventListener('viewport-orientation-changed', resyncInk);
+    window.removeEventListener('uiscale-changed', resyncInk);
+    window.removeEventListener('layout-changed', resyncInk);
+    window.removeEventListener('nav-scale-changed', resyncInk);
+    window.removeEventListener('fonts-loaded', resyncInk);
+    window.removeEventListener('screen-shown', onScreenShown);
+    cache.forEach((n) => disposeNode(n));
+    cache.clear();
+  };
+  const initIdx = Math.max(0, Math.min(defs.length - 1, Number(initial) || 0));
+  select(initIdx);
+  // Дожидаемся монтирования в DOM — ставим полоску-индикатор и центрируем активную вкладку без скачка
+  requestAnimationFrame(() => {
+    if (!disposed && bar.isConnected) {
+      placeInk(false);
+      centerTab(false);
+    }
+  });
   return root;
 }
 
@@ -844,8 +1013,8 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
 // своей анимации проявления.
 // Жест — по всему экрану ниже полосы вкладок, а не только по содержимому: раздел настроек или короткий список ниже
 // себя пуст, и свайп по пустому месту (на телефоне — полэкрана) иначе не делал ничего
-const OWN_SWIPE = 'input, textarea, select, [contenteditable], .sortable, .player-overlay, .iv';
-const NOT_PAGES = '.appbar, .tabbar, .settings-nav, #bottomnav, .backdrop, .player-overlay, .update-dialog';
+const OWN_SWIPE = 'input, textarea, select, [contenteditable], .sortable, .player-overlay, .iv, .quick-strip, .quick-continue';
+const NOT_PAGES = '.appbar, .tabbar, .settings-nav, #bottomnav, .backdrop, .player-overlay, .update-dialog, .quick-strip, .quick-continue';
 function ownsSwipe(target) {
   for (let el = target; el && el !== document.documentElement; el = el.parentElement) {
     if (el.matches(OWN_SWIPE)) return true;
@@ -890,14 +1059,28 @@ export function swipePages(body, { count, current, page, peek, select, offset = 
   const aside = (el) => Object.assign(el.style, { position: 'absolute', inset: '0 auto auto 0', width: '100%', pointerEvents: 'none' });
   const reset = (el) => { if (el) Object.assign(el.style, { transform: '', position: '', inset: '', width: '', pointerEvents: '' }); };
   const shift = (el, x) => { if (el) el.style.transform = `translateX(${x}px)`; };
-  const inkAt = (i) => { const t = tabEls()[i]; if (t && ink) { ink.style.width = `${t.offsetWidth}px`; ink.style.transform = `translate3d(${t.offsetLeft}px, 0, 0)`; } };
+  const inkAt = (i) => {
+    const t = tabEls()[i];
+    const host = ink?.offsetParent || ink?.parentElement;
+    if (!t || !ink || !host) return;
+    const box = localBox(t, host);
+    if (box.w < 1) return;
+    ink.style.width = `${box.w.toFixed(2)}px`;
+    ink.style.transform = `translate3d(${box.x.toFixed(2)}px, 0, 0)`;
+    ink.style.opacity = '1';
+  };
   // полоска между вкладкой i и соседней j: p — доля пути (0…1)
   const inkBetween = (i, j, p) => {
     const a = tabEls()[i]; const b = tabEls()[j];
-    if (!a || !b || !ink) return;
+    const host = ink?.offsetParent || ink?.parentElement;
+    if (!a || !b || !ink || !host) return;
+    const ba = localBox(a, host);
+    const bb = localBox(b, host);
+    if (ba.w < 1 || bb.w < 1) return;
     ink.classList.remove('ready');
-    ink.style.width = `${a.offsetWidth + (b.offsetWidth - a.offsetWidth) * p}px`;
-    ink.style.transform = `translate3d(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * p}px, 0, 0)`;
+    ink.style.width = `${(ba.w + (bb.w - ba.w) * p).toFixed(2)}px`;
+    ink.style.transform = `translate3d(${(ba.x + (bb.x - ba.x) * p).toFixed(2)}px, 0, 0)`;
+    ink.style.opacity = '1';
   };
   // соседняя вкладка i рядом с текущей (null — убрать: палец повернул в другую сторону или к краю)
   const showPeek = (s, i) => {

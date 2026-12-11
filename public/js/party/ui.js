@@ -1,6 +1,6 @@
 // Интерфейс совместного просмотра: кнопка «Смотреть вместе» (тулбар и плеер), вход по коду, панель комнаты —
 // код с копированием, участники, кто управляет, чат. Логика — party/room.js.
-import { h, icon, dialog, confirmDialog, containScroll, flySend, nudge } from '../ui.js';
+import { h, icon, dialog, confirmDialog, containScroll, flySend, nudge, cssZoom } from '../ui.js';
 import { copyIcon } from '../lottie.js';
 import { normCode } from './net.js';
 import { navigate, switchTab } from '../router.js';
@@ -177,6 +177,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
       const rows = [...list.querySelectorAll('.party-item')];
       if (rows.length < 2) return; // одну карточку двигать некуда
       const from = rows.indexOf(row);
+      const z = cssZoom(list);
       const rects = rows.map((x) => x.getBoundingClientRect());
       const step = rects.length > 1 ? rects[1].top - rects[0].top : rects[0].height;
       const startY = e.clientY; let to = from; let moved = false;
@@ -187,7 +188,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
         // ход — строго в пределах очереди: карточка не наезжает на «Предложить следующее» и заголовок
         const lo = rects[0].top - rects[from].top; const hi = rects[rects.length - 1].top - rects[from].top;
         const cy = Math.max(lo, Math.min(hi, dy));
-        row.style.transform = `translateY(${cy}px) scale(1.02)`;
+        row.style.transform = `translateY(${(cy / z).toFixed(2)}px) scale(1.02)`;
         // Сосед уступает место, как только край поднятой карточки пересёк его середину (как в iOS/Android и SortableJS),
         // а не когда до него доехал центр — иначе сдвиг запаздывает почти на высоту карточки
         const top = rects[from].top + cy; const bottom = rects[from].bottom + cy;
@@ -197,7 +198,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
         rows.forEach((x, i) => {
           if (i === from) return;
           const shift = from < to && i > from && i <= to ? -step : from > to && i >= to && i < from ? step : 0;
-          x.style.transform = shift ? `translateY(${shift}px)` : '';
+          x.style.transform = shift ? `translateY(${(shift / z).toFixed(2)}px)` : '';
         });
       };
       const up = () => {
@@ -205,7 +206,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
         if (!moved) return;
         dragEndAt = Date.now();
         row.classList.add('settling');
-        row.style.transform = `translateY(${(to - from) * step}px)`;
+        row.style.transform = `translateY(${(((to - from) * step) / z).toFixed(2)}px)`;
         setTimeout(() => {
           sorting = false;
           if (to !== from) queueMove(row.dataset.id, to); // перерисовка выстроит новый порядок на тех же местах

@@ -171,18 +171,21 @@ function pushBanner(repaint) {
   return h('div', { class: 'rel-note push-off', style: { margin: '8px var(--card-inset) 0', padding: '14px 16px' } },
     h('div', { class: 'row', style: { gap: '10px' } }, icon('ic_bell'), h('b', null, 'Push-уведомления отключены')),
     h('div', { class: 'muted', style: { marginTop: '4px' } }, `Включите их, чтобы ничего не пропускать. ${sub}.`),
-    h('button', { class: 'btn btn-tonal', style: { width: '100%', marginTop: '12px' }, onclick: async () => { await act(); repaint(); } }, label));
+    h('button', { type: 'button', class: 'btn btn-tonal', style: { width: '100%', marginTop: '12px' }, onclick: async () => { await act(); repaint(); } }, label));
 }
 let pushAsked = false; // за запуск спрашиваем разрешение сами один раз — при первом открытии уведомлений
 
 registerScreen('notifications', (_, ctx) => {
   let filter = 1;
   let markedRead = false;
+  let curList = null;
+  let readTimer = 0;
   const holder = h('div');
   const badgeChanged = () => window.dispatchEvent(new CustomEvent('notifications-read'));
 
   function build() {
-    const def = FILTERS.find((f) => f[0] === filter);
+    curList?.dispose?.();
+    const def = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
     const list = pagedList({
       skeleton: 'notifications', remember: `notifications:${filter}`,
       load: (page) => loadNotifs(filter, page),
@@ -190,16 +193,19 @@ registerScreen('notifications', (_, ctx) => {
         // есть новые — через 1 с notification/read
         if (!markedRead && (r.content || []).some((x) => x.is_new)) {
           markedRead = true;
-          setTimeout(() => { api.get('notification/read').then(badgeChanged).catch(() => {}); }, 1000);
+          clearTimeout(readTimer);
+          readTimer = setTimeout(() => { api.get('notification/read').then(badgeChanged).catch(() => {}); }, 1000);
         }
       },
       render: (n) => notificationRow(n, badgeChanged),
       empty: () => emptyView('Уведомлений нет', null, 'ic_bell'),
     });
+    curList = list;
     holder.replaceChildren(
       h('div', { class: 'row', style: { padding: '8px var(--gutter)' } },
         h('div', { class: 'grow' }),
         h('button', {
+          type: 'button',
           class: 'chip',
           onclick: () => sheet('Фильтр', FILTERS.map(([v, l]) => ({ label: l, checked: v === filter, onClick: () => { filter = v; build(); } }))),
         }, actionIcon('ic_tune', 'sm'), def[1])),
@@ -213,7 +219,12 @@ registerScreen('notifications', (_, ctx) => {
   if (!pushAsked && pushSupported() && prefs.get('PHONE_NOTIFY') && pushPermission() === 'ask') { pushAsked = true; askPush().then(paintBanner); }
   ctx.setOnShow?.(() => paintBanner()); // вернулись из настроек Android
   window.addEventListener('focus', paintBanner);
-  ctx.setDispose?.(() => window.removeEventListener('focus', paintBanner));
+  ctx.setDispose?.(() => {
+    window.removeEventListener('focus', paintBanner);
+    clearTimeout(readTimer);
+    curList?.dispose?.();
+    curList = null;
+  });
   return h('div', null,
     backToolbar('Уведомления', [
       iconButton('ic_trash_outline', 'Очистить все', async () => {
@@ -445,6 +456,8 @@ function releaseTypesRow(rel) {
 }
 
 // Уведомления по отдельным релизам (ProfileReleaseNotificationPreferencesFragment) — для режима «По выбранным релизам»
-registerScreen('notification-releases', () => h('div', null,
-  backToolbar('Уведомления по релизам'),
-  pagedList({ load: (page) => notifReleases(page), render: releaseTypesRow, empty: () => emptyView('Релизов нет') })));
+registerScreen('notification-releases', (_p, ctx) => {
+  const list = pagedList({ load: (page) => notifReleases(page), render: releaseTypesRow, empty: () => emptyView('Релизов нет') });
+  ctx?.setDispose?.(() => list.dispose?.());
+  return h('div', null, backToolbar('Уведомления по релизам'), list);
+});

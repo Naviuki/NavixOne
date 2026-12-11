@@ -46,7 +46,18 @@ html {
 
 .ios[data-nav="top"] #topnav {
   padding-top: var(--safe-t);
-  height: calc(48px + var(--safe-t));
+  min-height: calc(48px + var(--safe-t));
+  height: auto;
+}
+.ios[data-nav="top"] #viewport .screen .appbar {
+  padding-top: 0;
+  min-height: var(--appbar-h, 48px);
+}
+.ios[data-nav="top"] #viewport {
+  --stick-top: var(--appbar-h, 48px);
+}
+.ios[data-nav="top"].bar-hidden #viewport {
+  --stick-top: 0px;
 }
 
 .ios #toast {
@@ -87,7 +98,7 @@ html {
 .ios body:is([data-screen="comments"], [data-screen="replies"], [data-screen="watching"], [data-screen="recommendations"], [data-screen="collection-editor"]) #bottomnav { display: none; }
 
 /* Клавиатура открыта — скрыть нижнее меню и мини-плеер */
-.kb-open #bottomnav, .kb-open .player-overlay.mini { display: none !important; }
+.kb-open #bottomnav, .kb-open .player-overlay.mini, .kb-open #quick-continue, .kb-open #quick-strip.qs-float { display: none !important; }
 
 /* iPad / альбомная ориентация */
 @media (min-width: 900px) {

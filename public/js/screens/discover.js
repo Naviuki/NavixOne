@@ -3,7 +3,7 @@ import { h, icon, actionIcon, img, tabs, skeleton, skParts, errorView, dialog, e
 import { A, auth, remembered } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
-import { mainToolbar, releaseRow, releaseCard, sectionHead, commentItem, collectionCard, openRelease, episodesText, gradeText, backToolbar, emptyFilter } from './common.js';
+import { mainToolbar, releaseRow, releaseCard, sectionHead, commentItem, collectionCard, openRelease, episodesText, gradeText, backToolbar, emptyFilter, openExternal } from './common.js';
 import { releaseList } from './home.js';
 
 const TILE_COLORS = {
@@ -12,7 +12,7 @@ const TILE_COLORS = {
 };
 function tile(key, label, ic, onClick) {
   const [bg, fg] = TILE_COLORS[key];
-  return h('button', { class: 'tile', onclick: onClick, style: { '--tile-bg': bg, '--tile-fg': fg } },
+  return h('button', { type: 'button', class: 'tile', onclick: onClick, style: { '--tile-bg': bg, '--tile-fg': fg } },
     h('span', { class: 'tile-ic', style: { background: bg, color: fg, width: '40px', height: '40px', borderRadius: '12px', display: 'grid', placeItems: 'center' } }, actionIcon(ic)),
     h('span', null, label));
 }
@@ -21,7 +21,7 @@ function discussRow(rel) {
   const row = releaseRow(rel);
   const info = row.querySelector('.info');
   info.querySelector('.desc')?.remove();
-  info.append(h('div', { class: 'muted', style: { fontSize: '13px' }, html: t('format_comments_count', `<b>${rel.comment_per_day_count ?? 0}</b>`) }));
+  info.append(h('div', { class: 'muted', style: { fontSize: '13px' }, html: t('format_comments_count', `<b>${Number(rel.comment_per_day_count) || 0}</b>`) }));
   return row;
 }
 
@@ -36,8 +36,11 @@ async function fetchDiscoverBundle() {
     A.collections(-1, colPrev, 2, 4),
     A.commentsWeek(),
   ]);
-  if ([rec, interesting, watching, discussing, cols, comments].every((r) => r.status === 'rejected')) {
-    throw rec.reason;
+  const checks = auth.loggedIn
+    ? [rec, interesting, watching, discussing, cols, comments]
+    : [interesting, watching, discussing, cols, comments];
+  if (checks.every((r) => r.status === 'rejected')) {
+    throw checks[0].reason;
   }
   const v = (r) => (r.status === 'fulfilled' && r.value && Array.isArray(r.value.content) ? r.value : { content: [] });
   return {
@@ -67,7 +70,7 @@ registerScreen('tab:discover', async (_p, ctx) => {
         class: 'banner',
         onclick: () => {
           if (it.type === 1) navigate('release', { id: Number(it.action) });
-          else if (it.type === 2 && typeof it.action === 'string' && /^https?:\/\//i.test(it.action)) window.open(it.action, '_blank', 'noopener,noreferrer');
+          else if (it.type === 2 && typeof it.action === 'string' && /^https?:\/\//i.test(it.action)) openExternal(it.action);
           else if (it.type === 3) navigate('collection', { id: Number(it.action) });
         },
       }, img(it.image), h('div', { class: 'cap' }, h('b', null, it.title), h('span', null, it.description))))));
@@ -87,7 +90,7 @@ registerScreen('tab:discover', async (_p, ctx) => {
       else {
         frag.append(h('div', { class: 'card', style: { margin: '0 var(--card-inset)' } },
           h('div', { class: 'muted' }, t('no_recommendations_hint')),
-          h('button', { class: 'btn btn-text', style: { marginTop: '8px', paddingLeft: 0 }, onclick: () => dialog({ title: t('information'), content: h('p', { style: { whiteSpace: 'pre-line' } }, t('no_recommendation_info')), actions: [{ label: t('understand'), primary: true }] }) }, t('more_details'))));
+          h('button', { type: 'button', class: 'btn btn-text', style: { marginTop: '8px', paddingLeft: 0 }, onclick: () => dialog({ title: t('information'), content: h('p', { style: { whiteSpace: 'pre-line' } }, t('no_recommendation_info')), actions: [{ label: t('understand'), primary: true }] }) }, t('more_details'))));
       }
     }
     // 4. Обсуждаемое сегодня
@@ -141,23 +144,28 @@ registerScreen('tab:discover', async (_p, ctx) => {
 });
 
 // Популярное: 4 вкладки, только страница 0, sort 3
-registerScreen('top', () => {
+registerScreen('top', (_p, ctx) => {
   const tab = (patch) => () => releaseList(async (page) => (page === 0 ? A.filter(0, { ...emptyFilter(), ...patch, sort: 3 }, true) : { content: [] }), { rank: true, remember: `top:${JSON.stringify(patch)}` });
-  return h('div', null, backToolbar(t('title_popular')),
-    tabs([
-      { title: t('tab_title_ongoing'), render: tab({ status_id: 2, episodes_from: 1, episodes_to: 48 }) },
-      { title: t('tab_title_finished'), render: tab({ status_id: 1 }) },
-      { title: t('tab_title_movies'), render: tab({ category_id: 2 }) },
-      { title: t('tab_title_ova'), render: tab({ category_id: 3 }) },
-    ]));
+  const tb = tabs([
+    { title: t('tab_title_ongoing'), render: tab({ status_id: 2, episodes_from: 1, episodes_to: 48 }) },
+    { title: t('tab_title_finished'), render: tab({ status_id: 1 }) },
+    { title: t('tab_title_movies'), render: tab({ category_id: 2 }) },
+    { title: t('tab_title_ova'), render: tab({ category_id: 3 }) },
+  ]);
+  ctx?.setDispose?.(() => tb.dispose?.());
+  return h('div', null, backToolbar(t('title_popular')), tb);
 });
 
-registerScreen('watching', () => h('div', null, backToolbar(t('label_watching_now')), releaseList((page) => A.watching(page), { remember: 'watching:0' })));
+registerScreen('watching', (_p, ctx) => {
+  const list = releaseList((page) => A.watching(page), { remember: 'watching:0' });
+  ctx?.setDispose?.(() => list.dispose?.());
+  return h('div', null, backToolbar(t('label_watching_now')), list);
+});
 
 // Рекомендации (Pagination: случайный старт, previous_page)
-registerScreen('recommendations', () => {
+registerScreen('recommendations', (_p, ctx) => {
   let N = 0; let cur = -1; const visited = new Set(); let first = true;
-  return h('div', null, backToolbar(t('label_recommendations')), releaseList(async () => {
+  const list = releaseList(async () => {
     let page; let prev;
     if (first) { page = -1; prev = -1; first = false; } else {
       prev = cur;
@@ -167,7 +175,9 @@ registerScreen('recommendations', () => {
     const r = await A.recommendations(page, prev);
     N = r.total_page_count || N; cur = r.current_page ?? page; visited.add(cur);
     return r;
-  }));
+  });
+  ctx?.setDispose?.(() => list.dispose?.());
+  return h('div', null, backToolbar(t('label_recommendations')), list);
 });
 
 // Расписание
@@ -188,7 +198,7 @@ registerScreen('schedule', async (_p, ctx) => {
     if (hint) {
       const card = h('div', { class: 'card', style: { margin: '6px var(--card-inset) 10px', display: 'flex', gap: '10px', alignItems: 'flex-start' } },
         icon('ic_info_outline'), h('div', { class: 'grow muted' }, 'В расписании указаны дни недели, в которые выходят новые серии представленных релизов в Японии и Китае. Уже переведенные серии в озвучке и субтитрах появляются позже.'),
-        h('button', { class: 'icon-btn sm', onclick: () => { card.remove(); try { localStorage.setItem('anixart.pref.SCHEDULE_EPISODE', 'false'); } catch { /* ignore */ } } }, icon('ic_close')));
+        h('button', { type: 'button', class: 'icon-btn sm', title: 'Скрыть', 'aria-label': 'Скрыть', onclick: () => { card.remove(); try { localStorage.setItem('anixart.pref.SCHEDULE_EPISODE', 'false'); } catch { /* ignore */ } } }, icon('ic_close')));
       frag.append(card);
     }
     const today = (new Date().getDay() + 6) % 7;
@@ -212,6 +222,7 @@ registerScreen('schedule', async (_p, ctx) => {
   const r = await remembered('schedule', () => A.schedule(), (fresh) => {
     if (!disposed) renderSchedule(fresh, true);
   });
+  if (disposed) return root;
   renderSchedule(r, false);
   void gradeText;
   return root;

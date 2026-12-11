@@ -1,9 +1,9 @@
 // Настройки: разделы в боковом меню (на узком окне — полоса сверху), справа — пункты выбранного раздела
-import { h, icon, toast, sheet, prompt, confirmDialog, dialog, nudge, swipePages } from '../ui.js';
+import { h, icon, toast, sheet, prompt, confirmDialog, dialog, nudge, swipePages, cssZoom, localBox, scrollToX } from '../ui.js';
 import { A, auth } from '../api.js';
 import { t, prefs, theme, setTheme } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
-import { backToolbar } from './common.js';
+import { backToolbar, openExternal } from './common.js';
 import { homeTabTitles } from './home.js';
 import { exportBookmarks, importBookmarks } from './bookmarks-data.js';
 import { AI_MODELS, AI_EFFORTS, AI_GEMINI_MODELS, getProviders, getActiveProvider, setActiveProvider, getCustomProviders, providersDialog } from './ai.js';
@@ -29,7 +29,18 @@ import {
   SEASON_MODES, SEASON_NAMES, SEASON_LABELS, SEASON_SHORT,
   detectSeason, getSeasonMode, getActiveSeason, setSeasonMode,
 } from '../winter.js';
-import { QUICK_STRIP_LISTS } from '../quick-strip.js';
+import {
+  QUICK_STRIP_LISTS, QUICK_STRIP_POSITIONS,
+  QUICK_STRIP_SCALE_MIN, QUICK_STRIP_SCALE_MAX, QUICK_STRIP_SCALE_STEP, QUICK_STRIP_SCALE_PRESETS,
+  getQuickStripPos, setQuickStripPos, getQuickStripScale, setQuickStripScale,
+  isQuickStripPinned, setQuickStripPinned, resetQuickStripSettings,
+} from '../quick-strip.js';
+import {
+  QUICK_CONTINUE_POSITIONS,
+  QUICK_CONTINUE_SCALE_MIN, QUICK_CONTINUE_SCALE_MAX, QUICK_CONTINUE_SCALE_STEP, QUICK_CONTINUE_SCALE_PRESETS,
+  getQuickContinuePos, setQuickContinuePos, getQuickContinueScale, setQuickContinueScale,
+  isQuickContinuePinned, setQuickContinuePinned, resetQuickContinueSettings,
+} from '../quick-continue.js';
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
 import { neuralState, runCheck, NEURAL_HINT, onNeuralChecked } from '../upscale/phone-check.js';
@@ -188,7 +199,8 @@ function navTabsEditorDialog(onDone) {
         const onMove = (me) => {
           if (!dragState || me.pointerId !== dragState.pointerId) return;
           me.preventDefault();
-          const dy = me.clientY - dragState.startY;
+          const z = cssZoom(row);
+          const dy = (me.clientY - dragState.startY) / z;
           row.style.transform = `translate3d(0, ${dy}px, 0) scale(1.02)`;
           const rect = row.getBoundingClientRect();
           const midY = rect.top + rect.height / 2;
@@ -203,7 +215,7 @@ function navTabsEditorDialog(onDone) {
               listWrap.insertBefore(row, prev);
               const afterTop = row.getBoundingClientRect().top;
               dragState.startY += (afterTop - beforeTop);
-              row.style.transform = `translate3d(0, ${me.clientY - dragState.startY}px, 0) scale(1.02)`;
+              row.style.transform = `translate3d(0, ${(me.clientY - dragState.startY) / z}px, 0) scale(1.02)`;
               syncLivePreviewFromDom();
               return;
             }
@@ -216,7 +228,7 @@ function navTabsEditorDialog(onDone) {
               listWrap.insertBefore(next, row);
               const afterTop = row.getBoundingClientRect().top;
               dragState.startY += (afterTop - beforeTop);
-              row.style.transform = `translate3d(0, ${me.clientY - dragState.startY}px, 0) scale(1.02)`;
+              row.style.transform = `translate3d(0, ${(me.clientY - dragState.startY) / z}px, 0) scale(1.02)`;
               syncLivePreviewFromDom();
             }
           }
@@ -269,9 +281,9 @@ function navTabsEditorDialog(onDone) {
   });
 }
 
-function lookSection() {
+function lookSection(onCleanup) {
   // Универсальный сворачиваемый пункт настроек: в свёрнутом виде идентичен обычной строке .menu-item
-  function foldableCard({ cls = '', iconName, title, subEl = null, headEnd = [], body = [], initialOpen = false }) {
+  function foldableCard({ cls = '', iconName, title, subEl = null, headEnd = [], body = [], initialOpen = false, onToggle = null }) {
     const chev = h('span', { class: 'fold-chev', 'aria-hidden': 'true' }, icon('ic_chevron_end', 'sm'));
     const head = h('div', {
       class: 'menu-item scale-head fold-toggle',
@@ -288,6 +300,7 @@ function lookSection() {
     const setOpen = (on) => {
       card.classList.toggle('is-collapsed', !on);
       head.setAttribute('aria-expanded', String(!!on));
+      if (onToggle) onToggle(!!on);
     };
     const isOpen = () => !card.classList.contains('is-collapsed');
     const toggleFold = () => setOpen(!isOpen());
@@ -678,6 +691,193 @@ function lookSection() {
     ],
   });
 
+  // --- 5. Кастомизация панели «Продолжить просмотр» ---
+  const qcSub = h('div', { class: 'sub' });
+  const qcReset = h('button', {
+    class: 'scale-reset', type: 'button', title: 'Сбросить настройки панели «Продолжить просмотр»',
+    onclick: (e) => { e.stopPropagation(); resetQuickContinueSettings(); paintQc(); },
+  }, 'Сброс');
+  const qcEnabledCb = h('input', { type: 'checkbox' });
+  const qcPinCb = h('input', { type: 'checkbox' });
+  const qcPosBtns = QUICK_CONTINUE_POSITIONS.map(([id, lbl]) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pos: id },
+    onclick: () => { setQuickContinuePos(id); paintQc(); },
+  }, lbl));
+  const qcScaleInput = h('input', {
+    type: 'range', class: 'scale-slider',
+    min: QUICK_CONTINUE_SCALE_MIN, max: QUICK_CONTINUE_SCALE_MAX, step: QUICK_CONTINUE_SCALE_STEP,
+    value: getQuickContinueScale(), 'aria-label': 'Размер панели «Продолжить просмотр»',
+  });
+  const qcScaleBtns = QUICK_CONTINUE_SCALE_PRESETS.map(([pct, lbl]) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pct: String(pct) },
+    onclick: () => { setQuickContinueScale(pct); paintQc(); },
+  }, `${lbl} ${pct}%`));
+  const qcScaleLabel = h('div', { class: 'quick-ctrl-label' });
+  const qcOptsWrap = h('div', { class: 'quick-opts-dim' });
+  const paintQc = () => {
+    const on = !!prefs.get('QUICK_CONTINUE');
+    const pos = getQuickContinuePos();
+    const scale = getQuickContinueScale();
+    const pinned = isQuickContinuePinned();
+    const posLbl = (QUICK_CONTINUE_POSITIONS.find(([k]) => k === pos) || QUICK_CONTINUE_POSITIONS[0])[1];
+    qcEnabledCb.checked = on;
+    qcPinCb.checked = pinned;
+    qcScaleInput.value = String(scale);
+    qcScaleLabel.textContent = `Размер капсулы: ${scale}% (не зависит от общего масштаба)`;
+    qcOptsWrap.classList.toggle('off', !on);
+    qcSub.textContent = on ? `${posLbl} · ${scale}% · ${pinned ? 'Закреплена' : 'Выезжает'}` : 'Выключена';
+    qcReset.hidden = pos === 'auto' && scale === 100 && pinned === true;
+    qcPosBtns.forEach((b) => b.classList.toggle('on', b.dataset.pos === pos));
+    qcScaleBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === scale));
+  };
+  qcEnabledCb.onchange = () => {
+    prefs.set('QUICK_CONTINUE', qcEnabledCb.checked);
+    if (qcEnabledCb.checked) prefs.set('QUICK_CONTINUE_DISMISSED', '');
+    window.dispatchEvent(new CustomEvent('quick-continue-changed'));
+    paintQc();
+  };
+  qcPinCb.onchange = () => { setQuickContinuePinned(qcPinCb.checked); paintQc(); };
+  qcScaleInput.addEventListener('input', () => { setQuickContinueScale(Number(qcScaleInput.value)); paintQc(); });
+  qcOptsWrap.append(
+    h('label', { class: 'quick-inline-toggle' },
+      h('div', { class: 'grow' },
+        h('div', { class: 'title' }, 'Закрепить на экране'),
+        h('div', { class: 'sub' }, 'Если выключено — прячется в аккуратный язычок у края и выезжает по наведению, нажатию или свайпу')),
+      h('span', { class: 'switch' }, qcPinCb, h('span'))),
+    h('div', { class: 'quick-ctrl-label' }, 'Положение на экране'),
+    h('div', { class: 'quick-pos-grid' }, ...qcPosBtns),
+    qcScaleLabel,
+    h('div', { class: 'scale-bar' },
+      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить капсулу', onclick: () => { setQuickContinueScale(getQuickContinueScale() - QUICK_CONTINUE_SCALE_STEP); paintQc(); } }, '−'),
+      qcScaleInput,
+      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить капсулу', onclick: () => { setQuickContinueScale(getQuickContinueScale() + QUICK_CONTINUE_SCALE_STEP); paintQc(); } }, '+')),
+    h('div', { class: 'scale-presets nav-scale-presets' }, ...qcScaleBtns),
+  );
+  paintQc();
+  const quickContinueCard = foldableCard({
+    iconName: 'ic_play_circle',
+    title: 'Панель «Продолжить просмотр»',
+    subEl: qcSub,
+    headEnd: [qcReset],
+    initialOpen: false,
+    onToggle: (open) => {
+      window.dispatchEvent(new CustomEvent('quick-continue-preview', { detail: { active: open } }));
+    },
+    body: [
+      h('label', { class: 'quick-inline-toggle' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'title' }, 'Показывать панель'),
+          h('div', { class: 'sub' }, 'Последняя серия и запуск в один клик на всех платформах (крестик скрывает до новой серии)')),
+        h('span', { class: 'switch' }, qcEnabledCb, h('span'))),
+      qcOptsWrap,
+    ],
+  });
+  window.addEventListener('quick-continue-changed', paintQc);
+  onCleanup?.(() => {
+    window.removeEventListener('quick-continue-changed', paintQc);
+    window.dispatchEvent(new CustomEvent('quick-continue-preview', { detail: { active: false } }));
+  });
+
+  // --- 6. Кастомизация быстрой ленты закладок ---
+  const qsSub = h('div', { class: 'sub' });
+  const qsReset = h('button', {
+    class: 'scale-reset', type: 'button', title: 'Сбросить настройки быстрой ленты закладок',
+    onclick: (e) => { e.stopPropagation(); resetQuickStripSettings(); paintQs(); },
+  }, 'Сброс');
+  const qsEnabledCb = h('input', { type: 'checkbox' });
+  const qsPinCb = h('input', { type: 'checkbox' });
+  const qsListBtns = QUICK_STRIP_LISTS.map(([id, lbl, dot]) => h('button', {
+    class: 'scale-chip quick-list-chip', type: 'button', dataset: { list: id },
+    onclick: () => {
+      prefs.set('QUICK_STRIP_LIST', id);
+      window.dispatchEvent(new CustomEvent('quick-strip-changed'));
+      paintQs();
+    },
+  }, h('span', { class: 'dot', style: { background: dot } }), lbl));
+  const qsPosBtns = QUICK_STRIP_POSITIONS.map(([id, lbl]) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pos: id },
+    onclick: () => { setQuickStripPos(id); paintQs(); },
+  }, lbl));
+  const qsScaleInput = h('input', {
+    type: 'range', class: 'scale-slider',
+    min: QUICK_STRIP_SCALE_MIN, max: QUICK_STRIP_SCALE_MAX, step: QUICK_STRIP_SCALE_STEP,
+    value: getQuickStripScale(), 'aria-label': 'Размер быстрой ленты закладок',
+  });
+  const qsScaleBtns = QUICK_STRIP_SCALE_PRESETS.map(([pct, lbl]) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pct: String(pct) },
+    onclick: () => { setQuickStripScale(pct); paintQs(); },
+  }, `${lbl} ${pct}%`));
+  const qsScaleLabel = h('div', { class: 'quick-ctrl-label' });
+  const qsOptsWrap = h('div', { class: 'quick-opts-dim' });
+  const paintQs = () => {
+    const on = !!prefs.get('QUICK_STRIP_ENABLED');
+    const listId = String(prefs.get('QUICK_STRIP_LIST') || '1');
+    const listLbl = (QUICK_STRIP_LISTS.find(([k]) => k === listId) || QUICK_STRIP_LISTS[0])[1];
+    const pos = getQuickStripPos();
+    const scale = getQuickStripScale();
+    const pinned = isQuickStripPinned();
+    const posLbl = (QUICK_STRIP_POSITIONS.find(([k]) => k === pos) || QUICK_STRIP_POSITIONS[0])[1];
+    qsEnabledCb.checked = on;
+    qsPinCb.checked = pinned;
+    qsScaleInput.value = String(scale);
+    qsScaleLabel.textContent = `Размер ленты: ${scale}% (не зависит от общего масштаба)`;
+    qsOptsWrap.classList.toggle('off', !on);
+    qsSub.textContent = on ? `${listLbl} · ${posLbl} · ${scale}%${pinned ? ' · Закреплена' : ''}` : 'Выключена';
+    qsReset.hidden = pos === 'auto' && scale === 100 && pinned === false;
+    qsListBtns.forEach((b) => b.classList.toggle('on', b.dataset.list === listId));
+    qsPosBtns.forEach((b) => b.classList.toggle('on', b.dataset.pos === pos));
+    qsScaleBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === scale));
+  };
+  qsEnabledCb.onchange = () => {
+    prefs.set('QUICK_STRIP_ENABLED', qsEnabledCb.checked);
+    window.dispatchEvent(new CustomEvent('quick-strip-changed'));
+    paintQs();
+  };
+  qsPinCb.onchange = () => { setQuickStripPinned(qsPinCb.checked); paintQs(); };
+  qsScaleInput.addEventListener('input', () => { setQuickStripScale(Number(qsScaleInput.value)); paintQs(); });
+  qsOptsWrap.append(
+    h('div', { class: 'quick-ctrl-label' }, 'Список закладок'),
+    h('div', { class: 'quick-list-grid' }, ...qsListBtns),
+    h('div', { class: 'quick-ctrl-label' }, 'Положение панели'),
+    h('div', { class: 'scale-sub' }, '«Авто» сохраняет стандартное место для каждой панели навигации (боковая / верхняя / выезжающая слева, включая вертикальный телефон)'),
+    h('div', { class: 'quick-pos-grid cols-5' }, ...qsPosBtns),
+    h('label', { class: 'quick-inline-toggle' },
+      h('div', { class: 'grow' },
+        h('div', { class: 'title' }, 'Закрепить открытой'),
+        h('div', { class: 'sub' }, 'Для выезжающей ленты (слева, справа, снизу или сверху); если выключено — скрывается в язычок у края')),
+      h('span', { class: 'switch' }, qsPinCb, h('span'))),
+    qsScaleLabel,
+    h('div', { class: 'scale-bar' },
+      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить ленту закладок', onclick: () => { setQuickStripScale(getQuickStripScale() - QUICK_STRIP_SCALE_STEP); paintQs(); } }, '−'),
+      qsScaleInput,
+      h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить ленту закладок', onclick: () => { setQuickStripScale(getQuickStripScale() + QUICK_STRIP_SCALE_STEP); paintQs(); } }, '+')),
+    h('div', { class: 'scale-presets nav-scale-presets' }, ...qsScaleBtns),
+  );
+  paintQs();
+  const quickStripCard = foldableCard({
+    iconName: 'ic_bookmarks',
+    title: 'Быстрая лента закладок',
+    subEl: qsSub,
+    headEnd: [qsReset],
+    initialOpen: false,
+    onToggle: (open) => {
+      window.dispatchEvent(new CustomEvent('quick-strip-preview', { detail: { active: open } }));
+    },
+    body: [
+      h('label', { class: 'quick-inline-toggle' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'title' }, 'Показывать быструю ленту'),
+          h('div', { class: 'sub' }, 'Стеклянная полоса постеров выбранного списка — на ПК, планшетах и вертикальных телефонах')),
+        h('span', { class: 'switch' }, qsEnabledCb, h('span'))),
+      qsOptsWrap,
+    ],
+  });
+  window.addEventListener('quick-strip-changed', paintQs);
+  onCleanup?.(() => {
+    window.removeEventListener('quick-strip-changed', paintQs);
+    window.dispatchEvent(new CustomEvent('quick-strip-preview', { detail: { active: false } }));
+  });
+
   return [
     cat('Тема и материал'),
     choice('ic_preference_night', 'Тема оформления', [['system', 'Как в системе'], ['light', 'Светлая'], ['dark', 'Тёмная']], theme, setTheme),
@@ -691,27 +891,16 @@ function lookSection() {
       () => applyLayout()),
 
     cat('Быстрый доступ'),
-    toggle('ic_play_circle', 'Панель «Продолжить просмотр»',
-      'Плавающая карточка с последней серией и запуском в один клик (крестик скрывает до новой серии)',
-      'QUICK_CONTINUE', (on) => {
-        if (on) prefs.set('QUICK_CONTINUE_DISMISSED', '');
-        window.dispatchEvent(new CustomEvent('quick-continue-changed'));
-      }),
-    toggle('ic_bookmarks', 'Быстрая лента закладок',
-      'Полоса постеров выбранного списка в боковой/верхней панели или стеклянной полосой слева на широких экранах',
-      'QUICK_STRIP_ENABLED', () => window.dispatchEvent(new CustomEvent('quick-strip-changed'))),
-    choice('ic_collection', 'Список для быстрой ленты',
-      QUICK_STRIP_LISTS.map(([id, label, dot]) => [id, label, { dot }]),
-      () => String(prefs.get('QUICK_STRIP_LIST') || '1'),
-      (v) => {
-        prefs.set('QUICK_STRIP_LIST', String(v));
-        window.dispatchEvent(new CustomEvent('quick-strip-changed'));
-      }),
+    quickContinueCard,
+    quickStripCard,
 
     cat('Масштаб и сетка'),
     scaleCard,
     cardSizeCard,
-    choice('ic_preference_appearance', 'Вид списков', [[0, 'Список'], [1, 'Сетка']], () => prefs.get('VIEW_TYPE') || 0, (v) => prefs.set('VIEW_TYPE', v)),
+    choice('ic_preference_appearance', 'Вид списков', [[0, 'Список'], [1, 'Сетка']], () => prefs.get('VIEW_TYPE') || 0, (v) => {
+      prefs.set('VIEW_TYPE', v);
+      window.dispatchEvent(new CustomEvent('view-type-changed', { detail: { viewType: v } }));
+    }),
 
     cat('Стартовые экраны и профиль'),
     choice('ic_home', 'Вкладка Главной по умолчанию', homeTabTitles().map((l, i) => [i, l]),
@@ -732,7 +921,7 @@ function lookSection() {
       }),
     toggle('ic_tune', 'Режим Android TV',
       'D-pad навигация с пульта и крупные сетки (на Android TV включается автоматически)',
-      { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); } }),
+      { get: () => isTvModeActive(), set: (on) => { setTvMode(on ? 'on' : 'off'); paintNavSub(); paintNavTabsSub(); } }),
     toggle('ic_info_outline', 'Подсказки пульта ТВ',
       'Компактная строка подсказок кнопок пульта внизу экрана в режиме Android TV',
       'TV_HINTS', (on) => {
@@ -801,7 +990,7 @@ function neuralItem() {
     bind: (btn) => onNeuralChecked(btn, (s) => {
       btn.disabled = s !== 'ok';
       const sub = btn.querySelector('.sheet-sub');
-      if (s === 'ok') sub.remove(); else sub.textContent = NEURAL_HINT[s];
+      if (s === 'ok') sub?.remove(); else if (sub) sub.textContent = NEURAL_HINT[s];
     }),
   };
 }
@@ -966,10 +1155,10 @@ function aboutSection() {
     about.querySelector('.sub').textContent = `Версия ${i.appVersion} • неофициальный клиент Anixart`;
   }).catch(() => {});
   return [about, ...updateItems(),
-    item('ic_open_in_new', 'Исходный код', 'github.com/Naviuki/navixone', () => window.open('https://github.com/Naviuki/navixone', '_blank')),
+    item('ic_open_in_new', 'Исходный код', 'github.com/Naviuki/navixone', () => openExternal('https://github.com/Naviuki/navixone')),
     // правила сообщества Anixart (комментарии, коллекции) — страница на сайте, как в его настройках
     item('ic_info_outline', 'Правила сообщества', 'Комментарии, коллекции, профиль — на сайте Anixart',
-      () => window.open(`${(window.__toggles && window.__toggles.baseUrl) || 'https://anixart-app.com/'}rules`, '_blank')),
+      () => openExternal(`${(window.__toggles && window.__toggles.baseUrl) || 'https://anixart-app.com/'}rules`)),
     h('div', { class: 'muted3', style: { fontSize: '12px', padding: '8px var(--page-pad) 16px' } },
       `${APP_NAME} не связан с разработчиками Anixart. Аккаунт, каталог и комментарии — сервис Anixart, видео — сторонние источники.`)];
 }
@@ -988,16 +1177,19 @@ const SECTIONS = [
 let lastSection = 'look'; // повторный заход в настройки — в тот же раздел (до перезапуска)
 
 // params.section — открыть сразу нужный раздел («Редактировать» в профиле → «Аккаунт»)
-registerScreen('settings', ({ section } = {}) => {
+registerScreen('settings', ({ section } = {}, ctx) => {
   const nav = h('div', { class: 'settings-nav', role: 'tablist', 'aria-label': 'Разделы настроек' });
   const ink = h('span', { class: 'settings-ink', 'aria-hidden': 'true' });
   const body = h('div', { class: 'settings-body', role: 'tabpanel' });
   const built = new Map();
   const buttons = new Map();
   let current = null;
+  let disposed = false;
+  const sectionCleanups = [];
+  const registerCleanup = (fn) => { if (typeof fn === 'function') sectionCleanups.push(fn); };
   const visible = () => SECTIONS.filter((s) => buttons.get(s.id)?.isConnected);
   const build = (s) => {
-    if (!built.has(s.id)) built.set(s.id, h('div', { class: 'menu-list', 'data-section': s.id }, h('h2', { class: 'settings-title' }, s.title), ...s.render()));
+    if (!built.has(s.id)) built.set(s.id, h('div', { class: 'menu-list', 'data-section': s.id }, h('h2', { class: 'settings-title' }, s.title), ...s.render(registerCleanup)));
     return built.get(s.id);
   };
   const placeInk = (animate) => {
@@ -1005,20 +1197,28 @@ registerScreen('settings', ({ section } = {}) => {
     const isRow = getComputedStyle(nav).flexDirection === 'row';
     nav.classList.toggle('has-ink', isRow);
     const b = buttons.get(current);
-    if (!isRow || !b || !b.offsetWidth) {
+    if (!isRow || !b) {
+      ink.style.opacity = '0';
+      return;
+    }
+    const box = localBox(b, nav);
+    if (box.w < 1) {
       ink.style.opacity = '0';
       return;
     }
     ink.classList.toggle('ready', !!animate && ink.dataset.placed === '1');
-    ink.style.width = `${b.offsetWidth}px`;
-    ink.style.transform = `translate3d(${b.offsetLeft}px, 0, 0)`;
+    ink.style.width = `${box.w.toFixed(2)}px`;
+    ink.style.transform = `translate3d(${box.x.toFixed(2)}px, 0, 0)`;
     ink.style.opacity = '1';
     ink.dataset.placed = '1';
   };
   const centerActive = (smooth) => {
+    if (!nav.isConnected) return;
     const b = buttons.get(current);
-    if (!b || nav.scrollWidth <= nav.clientWidth) return;
-    nav.scrollTo({ left: b.offsetLeft - (nav.clientWidth - b.offsetWidth) / 2, behavior: smooth ? 'smooth' : 'instant' });
+    if (!b || nav.scrollWidth <= nav.clientWidth + 1) return;
+    const box = localBox(b, nav);
+    if (box.w < 1) return;
+    scrollToX(nav, box.x - (box.innerW - box.w) / 2, smooth);
   };
   // swiped — раздел сменили свайпом (swipePages): новый въезжает сбоку сам, без проявления
   function select(id, byUser, swiped = false) {
@@ -1035,25 +1235,44 @@ registerScreen('settings', ({ section } = {}) => {
     centerActive(true);
   }
   for (const s of SECTIONS) {
-    const b = h('button', { class: 'settings-tab', role: 'tab', 'data-section': s.id, onclick: () => select(s.id, true) }, icon(s.icon), h('span', null, s.title));
+    const b = h('button', { type: 'button', class: 'settings-tab', role: 'tab', 'data-section': s.id, onclick: () => select(s.id, true) }, icon(s.icon), h('span', null, s.title));
     buttons.set(s.id, b);
     nav.append(b);
   }
   nav.append(ink);
-  const resyncNav = () => {
-    if (!nav.isConnected) {
-      ro.disconnect();
-      window.removeEventListener('viewport-orientation-changed', resyncNav);
-      window.removeEventListener('uiscale-changed', resyncNav);
-      return;
-    }
+  let navRaf = 0;
+  const runNavSync = () => {
+    navRaf = 0;
+    if (disposed || !nav.isConnected) return;
     placeInk(false);
     centerActive(false);
   };
+  const resyncNav = () => {
+    if (disposed || !nav.isConnected || navRaf) return;
+    navRaf = requestAnimationFrame(runNavSync);
+  };
+  const cleanup = () => {
+    if (navRaf) { cancelAnimationFrame(navRaf); navRaf = 0; }
+    ro.disconnect();
+    window.removeEventListener('viewport-orientation-changed', resyncNav);
+    window.removeEventListener('uiscale-changed', resyncNav);
+    window.removeEventListener('layout-changed', resyncNav);
+    window.removeEventListener('nav-scale-changed', resyncNav);
+    window.removeEventListener('fonts-loaded', resyncNav);
+    window.removeEventListener('screen-shown', resyncNav);
+    while (sectionCleanups.length) { try { sectionCleanups.pop()(); } catch { /* ignore */ } }
+  };
   const ro = new ResizeObserver(resyncNav);
   ro.observe(nav);
+  buttons.forEach((b) => ro.observe(b));
   window.addEventListener('viewport-orientation-changed', resyncNav);
   window.addEventListener('uiscale-changed', resyncNav);
+  window.addEventListener('layout-changed', resyncNav);
+  window.addEventListener('nav-scale-changed', resyncNav);
+  window.addEventListener('fonts-loaded', resyncNav);
+  window.addEventListener('screen-shown', resyncNav);
+  ctx?.setOnShow?.(() => { resyncNav(); });
+  ctx?.setDispose?.(() => { disposed = true; cleanup(); });
   // палец — свайп по разделу влево-вправо, как по вкладкам; стрелки — по разделам
   if (touch) swipePages(body, {
     count: () => visible().length,
@@ -1074,7 +1293,7 @@ registerScreen('settings', ({ section } = {}) => {
   });
   // нет Discord-приложения в сборке — нет и раздела (флаг из /__features — без проверки, запущен ли Discord)
   fetch('/__features').then((r) => r.json()).then((f) => {
-    if (f.discord !== false || !buttons.has('discord')) return;
+    if (disposed || f.discord !== false || !buttons.has('discord')) return;
     buttons.get('discord').remove();
     if (current === 'discord') select('look');
     else requestAnimationFrame(() => placeInk(false));

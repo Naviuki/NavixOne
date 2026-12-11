@@ -28,23 +28,26 @@ export function bookmarkReleaseTab(def, { profileId = null } = {}) {
   const wrap = h('div');
   let sort = prefs.get(def.sortKey) || 1;
   let filterAnnounce = 0;
+  let curList = null;
   function build() {
+    curList?.dispose?.();
     const grid = viewType() === 1;
     // «6 всего» — одной строкой (на узком экране переносилось «6» / «всего»); не хватает места — сжимается подпись
     // сортировки (многоточие), а не счётчик
     const totalEl = h('span', { class: 'muted bm-total' });
-    const sortLabel = SORTS.find((s) => s[0] === sort);
+    const sortLabel = SORTS.find((s) => s[0] === sort) || SORTS[0];
     const header = h('div', { class: 'row bm-bar' },
       totalEl, h('div', { class: 'grow' }),
-      h('button', { class: 'chip bm-sort', onclick: () => sheet('Сортировка', SORTS.map(([v, g, l]) => ({ label: `${t(g)}: ${t(l)}`, checked: v === sort, onClick: () => { sort = v; prefs.set(def.sortKey, v); build(); } }))) },
+      h('button', { type: 'button', class: 'chip bm-sort', onclick: () => sheet('Сортировка', SORTS.map(([v, g, l]) => ({ label: `${t(g)}: ${t(l)}`, checked: v === sort, onClick: () => { sort = v; prefs.set(def.sortKey, v); build(); } }))) },
         icon(sort % 2 ? 'sort_desc' : 'sort_asc', 'sm'), h('span', { class: 'ellipsis' }, t(sortLabel[1]))),
-      def.filter && !profileId ? h('button', { class: `chip bm-filter${filterAnnounce ? ' on' : ''}`, onclick: () => sheet(t('filter'), [
+      def.filter && !profileId ? h('button', { type: 'button', class: `chip bm-filter${filterAnnounce ? ' on' : ''}`, onclick: () => sheet(t('filter'), [
         { label: t('no_matter'), checked: filterAnnounce === 0, onClick: () => { filterAnnounce = 0; build(); } },
         { label: t('only_announces'), checked: filterAnnounce === 1, onClick: () => { filterAnnounce = 1; build(); } },
         { label: t('exclude_announces'), checked: filterAnnounce === 2, onClick: () => { filterAnnounce = 2; build(); } },
       ]) }, icon('sort_filter', 'sm'), h('span', null, t('filter'))) : null,
       !profileId ? h('button', {
-        class: 'icon-btn sm bm-shuffle', title: t('label_random'),
+        type: 'button',
+        class: 'icon-btn sm bm-shuffle', title: t('label_random'), 'aria-label': t('label_random'),
         onclick: () => navigate('release', def.status ? { random: 2, profileId: auth.profileId, status: def.status } : { random: 3 }),
       }, actionIcon('ic_shuffle')) : null);
     const load = (page) => (def.status
@@ -57,8 +60,10 @@ export function bookmarkReleaseTab(def, { profileId = null } = {}) {
       render: (r) => (grid ? releaseCard(r) : releaseRow(r)),
       empty: () => emptyView(t(def.empty)),
     });
+    curList = list;
     wrap.replaceChildren(header, list);
   }
+  wrap.dispose = () => curList?.dispose?.();
   build();
   return wrap;
 }
@@ -77,7 +82,7 @@ function tabContent(def) {
 
 registerScreen('tab:bookmarks', (_p, ctx) => {
   if (!auth.loggedIn) return needAuthView();
-  let current = prefs.get('BOOKMARKS_DEFAULT_PAGE') ?? 2;
+  let current = Math.max(0, Math.min(BOOKMARK_TABS.length - 1, Number(prefs.get('BOOKMARKS_DEFAULT_PAGE') ?? 2) || 0));
   const hintFor = (i) => t('search_for_something', t(BOOKMARK_TABS[i].title));
   const toolbar = mainToolbar({
     hint: hintFor(current),
@@ -93,6 +98,12 @@ registerScreen('tab:bookmarks', (_p, ctx) => {
       const ph = toolbar.querySelector('.placeholder');
       if (ph) ph.textContent = hintFor(i);
     },
+  });
+  const onViewChanged = () => tb.clearCache?.();
+  window.addEventListener('view-type-changed', onViewChanged);
+  ctx.setDispose(() => {
+    window.removeEventListener('view-type-changed', onViewChanged);
+    tb.dispose?.();
   });
   ctx.setOnShow(({ returning }) => {
     if (!returning) return;

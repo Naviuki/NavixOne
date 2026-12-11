@@ -62,6 +62,7 @@ function makeEntry(name, params) {
     if (instant || !wrap.isConnected) markAppeared(node).classList.add('appeared');
     wrap.replaceChildren(node);
     if (joinEnter(node)) markAppeared(node).classList.add('appeared');
+    if (wrap.isConnected) syncHasTabbar();
   };
   entry.ready = Promise.resolve().then(() => factory(params || {}, ctx)).then(async (node) => {
     put(node, await skeletonSettled(wrap));
@@ -83,6 +84,11 @@ function makeEntry(name, params) {
     }), instant);
   });
   return entry;
+}
+
+function syncHasTabbar() {
+  const has = !!viewport?.querySelector('.screen .tabbar:not(.static)');
+  document.documentElement.dataset.hasTabbar = has ? '1' : '0';
 }
 
 // Переход с коротким ожиданием: пока новый экран грузится, на месте остаётся прежний, и если данные
@@ -150,6 +156,7 @@ function render(direction = 'fade') {
   e.onShow && e.onShow({ returning });
   document.body.dataset.depth = String(state.stacks[state.current].length);
   document.body.dataset.screen = e.name; // какой экран показан (android.css: экраны без нижнего меню)
+  syncHasTabbar();
   window.dispatchEvent(new CustomEvent('screen-shown', {
     detail: { name: e.name, tab: state.current, depth: state.stacks[state.current].length },
   }));
@@ -186,6 +193,7 @@ function popInternal() {
     const cur = st[st.length - 1];
     document.body.dataset.depth = String(st.length);
     document.body.dataset.screen = cur.name;
+    syncHasTabbar();
     window.dispatchEvent(new CustomEvent('screen-shown', {
       detail: { name: cur.name, tab: state.current, depth: st.length },
     }));
@@ -259,6 +267,7 @@ export async function refreshCurrent() {
   viewport.replaceChildren(markAppeared(entry.node));
   viewport.scrollTop = 0;
   entry.shown = true;
+  syncHasTabbar();
   entry.onShow && entry.onShow({ returning: false });
   return true;
 }

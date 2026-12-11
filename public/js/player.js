@@ -1,5 +1,5 @@
 // Плееры: встроенный, веб-плеер и сторонний.
-import { h, icon, toast, dialog, popover, nudge } from './ui.js';
+import { h, icon, toast, dialog, popover, nudge, cssZoom, localSize } from './ui.js';
 import { playPauseIcon, fullscreenIcon } from './lottie.js';
 import { A, auth } from './api.js';
 import { prefs, db, t } from './store.js';
@@ -1292,8 +1292,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     tip.replaceChildren(fmt(sec));
     if (kind) tip.append(h('span', { class: 'mk' }, MARK_LABEL[kind]));
     tip.classList.add('show');
-    const half = Math.max(24, Math.ceil(tip.offsetWidth / 2));
-    const px = Math.max(half, Math.min(Math.max(half, r.width - half), p * r.width));
+    const z = cssZoom(seek);
+    const rw = r.width / z;
+    const half = Math.max(24, Math.ceil(localSize(tip).w / 2));
+    const px = Math.max(half, Math.min(Math.max(half, rw - half), p * rw));
     tip.style.left = `${px}px`;
   }
   seek.addEventListener('pointerdown', (e) => { if (e.button > 0 || !video.duration) return; dragging = true; seek.classList.add('drag'); seek.setPointerCapture(e.pointerId); showTip(e); scrubTo(e); });

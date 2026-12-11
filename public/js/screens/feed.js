@@ -3,7 +3,7 @@ import { h, icon, bump, rollTo, nudge, iconButton, img, toast, tabs, pagedList, 
 import { A, auth } from '../api.js';
 import { t, tp } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
-import { APP_NAME } from '../platform.js';
+import { APP_NAME, touch } from '../platform.js';
 import { mainToolbar, backToolbar, relTime, needAuthView, requireAuth, commentItem, commentComposer, imageViewer, digits } from './common.js';
 
 // Jsoup-санитизация абзацев: разрешены b, i, s, u, a[href]; остальное — текст
@@ -50,11 +50,13 @@ function renderBlocks(blocks) {
         items.slice(0, 4).forEach((m, k) => { const i = img(m.url); i.style.cursor = 'zoom-in'; i.style.width = '100%'; if (m.width && m.height) i.style.aspectRatio = `${m.width} / ${m.height}`; i.onclick = () => imageViewer(m.url, { images: items.map((x) => x.url), index: k }); grid.append(i); });
         box.append(grid); break;
       }
-      case 'embed':
-        box.append(h('a', { class: 'card', href: d.url, target: '_blank', rel: 'noopener', style: { display: 'flex', gap: '12px', alignItems: 'center', padding: '10px' } },
+      case 'embed': {
+        const safeUrl = typeof d.url === 'string' && /^https?:\/\//i.test(d.url) ? d.url : null;
+        box.append(h(safeUrl ? 'a' : 'div', { class: 'card', ...(safeUrl ? { href: safeUrl, target: '_blank', rel: 'noopener noreferrer' } : {}), style: { display: 'flex', gap: '12px', alignItems: 'center', padding: '10px' } },
           d.image ? h('img', { src: d.image, referrerpolicy: 'no-referrer', style: { width: '120px', borderRadius: '8px', objectFit: 'cover', aspectRatio: '16/9' } }) : icon('ic_link'),
           h('div', { class: 'grow' }, h('div', { class: 'muted', style: { fontSize: '12px' } }, d.site_name || d.service || ''), h('b', { class: 'clamp2' }, d.title || d.url), d.description ? h('div', { class: 'muted clamp2', style: { fontSize: '13px' } }, d.description) : null)));
         break;
+      }
       case 'delimiter': box.append(h('hr', { style: { border: 0, borderTop: '1px solid var(--sep)', width: '100%' } })); break;
       default: box.append(h('p', { class: 'muted' }, `Этот тип блока пока не поддерживается в ${APP_NAME}.`));
     }
@@ -82,8 +84,8 @@ function channelHead(ch, date) {
 export function articleCard(a, { full = false } = {}) {
   if (a.is_deleted) return h('div', { class: 'article muted' }, 'Запись удалена');
   const score = h('span', { class: a.vote_count > 0 ? 'vote-pos' : a.vote_count < 0 ? 'vote-neg' : '' }, String(a.vote_count ?? 0).replace('-', '–'));
-  const minus = h('button', { class: a.vote === 1 ? 'on' : '' }, icon('ic_arrow_downward', 'sm'));
-  const plus = h('button', { class: a.vote === 2 ? 'on' : '' }, icon('ic_arrow_upward', 'sm'));
+  const minus = h('button', { type: 'button', class: a.vote === 1 ? 'on' : '', title: 'Минус', 'aria-label': 'Минус' }, icon('ic_arrow_downward', 'sm'));
+  const plus = h('button', { type: 'button', class: a.vote === 2 ? 'on' : '', title: 'Плюс', 'aria-label': 'Плюс' }, icon('ic_arrow_upward', 'sm'));
   async function vote(v) {
     if (!requireAuth()) return;
     const old = a.vote || 0;
@@ -105,10 +107,10 @@ export function articleCard(a, { full = false } = {}) {
     channelHead(a.channel || {}, a.creation_date),
     renderBlocks(a.payload?.blocks),
     a.repost_article ? h('div', { class: 'card', style: { marginTop: '10px' } }, channelHead(a.repost_article.channel || {}, a.repost_article.creation_date), renderBlocks(a.repost_article.payload?.blocks)) : null,
-    !full && expandable(a) ? h('button', { class: 'btn btn-text', style: { paddingLeft: 0 }, onclick: () => navigate('article', { id: a.id, preload: a }) }, 'Показать ещё') : null,
+    !full && expandable(a) ? h('button', { type: 'button', class: 'btn btn-text', style: { paddingLeft: 0 }, onclick: () => navigate('article', { id: a.id, preload: a }) }, 'Показать ещё') : null,
     a.is_signed && a.author ? h('div', { class: 'muted', style: { fontSize: '13px', marginTop: '6px' } }, a.author.login) : null,
     h('div', { class: 'foot' },
-      h('button', { onclick: () => navigate('article', { id: a.id, comments: true, preload: a }) }, icon('ic_comment_outline', 'sm'), String(a.comment_count ?? 0)),
+      h('button', { type: 'button', onclick: () => navigate('article', { id: a.id, comments: true, preload: a }) }, icon('ic_comment_outline', 'sm'), String(a.comment_count ?? 0)),
       h('span', { class: 'row', style: { gap: '4px' } }, icon('ic_repost', 'sm'), String(a.repost_count ?? 0)),
       h('div', { class: 'grow' }), minus, score, plus));
   return el;
@@ -122,31 +124,40 @@ const DATES = [[0, 'Последнее'], [1, '24 часа'], [2, 'Неделя'
 
 function myFeed() {
   const holder = h('div', null, skeleton('articles'));
-  let date = 0; let channelId = null;
+  let date = 0; let channelId = null; let curList = null; let disposed = false;
+  holder.dispose = () => { disposed = true; curList?.dispose?.(); };
   (async () => {
     const cnt = await (await import('../api.js')).api.get('channel/subscription/count').catch(() => ({}));
+    if (disposed) return;
     if (!(cnt.subscription_count > 0)) {
       await skeletonSettled(holder);
-      holder.replaceChildren(h('div', { class: 'empty inline', style: { paddingBottom: '10px' } }, h('div', { class: 'empty-title' }, 'Ой, а подписок-то нет!'), h('div', { class: 'empty-sub' }, 'Но ничего страшного, Вы можете подписаться на популярные каналы из списка ниже')),
-        pagedList({ skeleton: 'channels', load: (page) => A.channelRecommendations(page), render: channelRow, empty: () => emptyView('Похоже, нет ни одного канала') }));
+      if (disposed) return;
+      curList = pagedList({ skeleton: 'channels', load: (page) => A.channelRecommendations(page), render: channelRow, empty: () => emptyView('Похоже, нет ни одного канала') });
+      holder.replaceChildren(h('div', { class: 'empty inline', style: { paddingBottom: '10px' } }, h('div', { class: 'empty-title' }, 'Ой, а подписок-то нет!'), h('div', { class: 'empty-sub' }, 'Но ничего страшного, Вы можете подписаться на популярные каналы из списка ниже')), curList);
       return;
     }
     const subs = await A.subscriptions(0, 1).catch(() => ({ content: [] }));
+    if (disposed) return;
     await skeletonSettled(holder);
+    if (disposed) return;
     const listHolder = h('div');
-    const rebuild = () => listHolder.replaceChildren(feedList((page) => A.feed(page, channelId, date)));
+    const rebuild = () => {
+      curList?.dispose?.();
+      curList = feedList((page) => A.feed(page, channelId, date));
+      listHolder.replaceChildren(curList);
+    };
     const chips = h('div', { class: 'hscroll', style: { padding: '10px var(--gutter)' } },
-      (subs.content || []).map((ch) => { const b = h('button', { class: 'chip', title: ch.title }, img(ch.avatar, '', ''), ch.title); b.querySelector('img').style.cssText = 'width:22px;height:22px;border-radius:50%'; b.onclick = () => { channelId = channelId === ch.id ? null : ch.id; [...chips.children].forEach((x) => x.classList.remove('on')); if (channelId) b.classList.add('on'); rebuild(); }; return b; }));
+      (subs.content || []).map((ch) => { const b = h('button', { type: 'button', class: 'chip', title: ch.title }, img(ch.avatar, '', ''), ch.title); b.querySelector('img').style.cssText = 'width:22px;height:22px;border-radius:50%'; b.onclick = () => { channelId = channelId === ch.id ? null : ch.id; [...chips.children].forEach((x) => x.classList.remove('on')); if (channelId) b.classList.add('on'); rebuild(); }; return b; }));
     const dateSel = h('select', { class: 'input', style: { width: 'auto', height: '36px' } }, DATES.map(([v, l]) => h('option', { value: v }, l)));
     dateSel.onchange = () => { date = Number(dateSel.value); rebuild(); };
-    holder.replaceChildren(h('div', { class: 'row', style: { padding: '10px var(--gutter) 0' } }, dateSel, h('div', { class: 'grow' }), h('button', { class: 'btn btn-text', onclick: () => navigate('channels', { subscribed: true }) }, 'Все')), chips, listHolder);
+    holder.replaceChildren(h('div', { class: 'row', style: { padding: '10px var(--gutter) 0' } }, dateSel, h('div', { class: 'grow' }), h('button', { type: 'button', class: 'btn btn-text', onclick: () => navigate('channels', { subscribed: true }) }, 'Все')), chips, listHolder);
     rebuild();
-  })().catch((e) => holder.replaceChildren(emptyView(String(e.message || e))));
+  })().catch((e) => { if (!disposed) holder.replaceChildren(emptyView(String(e.message || e))); });
   return holder;
 }
 
 function channelRow(ch) {
-  const btn = h('button', { class: `btn ${ch.is_subscribed ? 'btn-tonal' : 'btn-primary'}` }, ch.is_subscribed ? 'Отписаться' : 'Подписаться');
+  const btn = h('button', { type: 'button', class: `btn ${ch.is_subscribed ? 'btn-tonal' : 'btn-primary'}` }, ch.is_subscribed ? 'Отписаться' : 'Подписаться');
   btn.onclick = guardClick(btn, async (e) => {
     e.stopPropagation();
     if (!requireAuth()) return;
@@ -162,22 +173,38 @@ function channelRow(ch) {
       h('div', { class: 'muted', style: { fontSize: '13px' } }, ch.subscriber_count ? tp('subscribers', ch.subscriber_count) : 'Нет подписчиков')), btn);
 }
 
-registerScreen('tab:feed', () => {
+registerScreen('tab:feed', (_p, ctx) => {
   if (!auth.loggedIn) return needAuthView();
-  return h('div', null, mainToolbar({ hint: 'Поиск записей и блогов', onSearch: () => navigate('feed-search') }), tabs([
+  const tb = tabs([
     { title: 'Моя лента', render: myFeed },
     { title: 'Свежее', render: () => feedList((page) => A.latestArticles(page)) },
-  ]));
+  ]);
+  ctx?.setDispose?.(() => tb.dispose?.());
+  return h('div', null, mainToolbar({ hint: 'Поиск записей и блогов', onSearch: () => navigate('feed-search') }), tb);
 });
 
-registerScreen('feed-search', () => {
+registerScreen('feed-search', (_p, ctx) => {
   const input = h('input', { placeholder: 'Поиск записей и блогов' });
   const res = h('div');
-  let timer;
-  const run = () => { const q = input.value.trim(); if (!q) { res.replaceChildren(); return; } res.replaceChildren(feedList((page) => A.searchArticles(page, { query: q, searchBy: 0 }), 'Ничего не найдено')); };
+  let timer = 0;
+  let curList = null;
+  const run = () => {
+    curList?.dispose?.();
+    curList = null;
+    const q = input.value.trim();
+    if (!q) { res.replaceChildren(); return; }
+    curList = feedList((page) => A.searchArticles(page, { query: q, searchBy: 0 }), 'Ничего не найдено');
+    res.replaceChildren(curList);
+  };
   input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 500); });
-  setTimeout(() => input.focus(), 50);
-  return h('div', null, h('div', { class: 'appbar' }, iconButton('ic_back', 'Назад', () => history.back()), h('div', { class: 'searchbar', style: { maxWidth: 'none' } }, icon('ic_search'), input)), res);
+  input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { clearTimeout(timer); run(); } });
+  ctx?.setDispose?.(() => { clearTimeout(timer); curList?.dispose?.(); });
+  if (!touch) setTimeout(() => input.focus(), 50);
+  return h('div', null, h('div', { class: 'appbar' },
+    iconButton('ic_back', 'Назад', () => history.back()),
+    h('div', { class: 'searchbar', style: { maxWidth: 'none' } },
+      icon('ic_search'), input,
+      iconButton('ic_close', 'Очистить', () => { input.value = ''; clearTimeout(timer); run(); input.focus(); }, 'sm'))), res);
 });
 
 // Пока грузится запись: она же из карточки ленты (если открыта оттуда) или скелетон, затем комментарии
@@ -187,19 +214,24 @@ function articleSkeleton({ preload }) {
     h('div', { class: 'section-head' }, skParts.line('150px', 'title')), skeleton('comments', 3))];
 }
 
-registerScreen('article', async ({ id, comments }) => {
+registerScreen('article', async ({ id, comments }, ctx) => {
   const r = await A.article(id);
   const root = h('div', { style: { display: 'flex', flexDirection: 'column', minHeight: '100%' } }, backToolbar('Запись'));
   if (!r.article) { root.append(emptyView('Запись удалена')); return root; }
   import('../api.js').then(({ api }) => api.post('article/event', { type: 'read', entry_point: 'article', articles: [id] }).catch(() => {}));
   // на полной странице записи текст выделяемый, как в мобильном приложении
   const body = h('div', { class: 'container selectable', style: { maxWidth: '820px', padding: 0, flex: 1 } }, articleCard(r.article, { full: true }));
+  let commentTotal = r.article.comment_count || 0;
+  const commentsTitle = h('div', { class: 'section-title' }, `Комментарии ${digits(commentTotal)}`);
+  const paintCount = () => { commentsTitle.textContent = `Комментарии ${digits(commentTotal)}`; };
   const list = pagedList({ skeleton: 'comments', load: (page) => A.articleComments(id, page, 1), render: (c) => commentItem(c, { kind: 'article', ownerId: id }), empty: () => emptyView('Еще никто не оставлял комментарии. Будьте первыми!', null, 'ic_info_outline', { inline: true }) });
-  body.append(h('div', { class: 'section-head' }, h('div', { class: 'section-title' }, `Комментарии ${digits(r.article.comment_count)}`)), list);
+  ctx?.setDispose?.(() => list.dispose?.());
+  list.addEventListener('comment-removed', (e) => { if (!e.detail?.reply) { commentTotal = Math.max(0, commentTotal - 1); paintCount(); } });
+  body.append(h('div', { class: 'section-head' }, commentsTitle), list);
   const composer = r.article.channel?.is_commenting_enabled !== false ? commentComposer({
     onSend: async (b) => {
       const res = await A.articleCommentAdd(id, b);
-      if (res.code === 0) { list.reload(); return true; }
+      if (res.code === 0) { commentTotal += 1; paintCount(); list.reload(); return true; }
       toast(res.code === 8 ? 'Создатель или администратор канала внёс Вас в блоклист. Вы не можете комментировать записи.' : t('error_load'));
       return false;
     },
@@ -211,9 +243,10 @@ registerScreen('article', async ({ id, comments }) => {
 
 // Канал: шапка сразу из данных карточки (обложка, аватар, название, описание уже есть в списке),
 // записи грузятся параллельно; свежий канал (подписка, счётчики) подменяет шапку, когда придёт.
-registerScreen('channel', ({ id, preload }) => {
+registerScreen('channel', ({ id, preload }, ctx) => {
   const bar = backToolbar(preload?.title || 'Канал');
   const head = h('div');
+  let disposed = false;
   const paint = (ch) => {
     bar.querySelector('.title').textContent = ch.title || 'Канал';
     head.replaceChildren(
@@ -227,16 +260,27 @@ registerScreen('channel', ({ id, preload }) => {
     head.append(h('div', { class: 'skeleton sk-root' }, block({ width: '100%', aspectRatio: '3/1', borderRadius: 0 }), skeleton('channels', 1),
       h('div', { style: { padding: '0 var(--gutter) 10px', display: 'flex', flexDirection: 'column', gap: '8px' } }, line('86%'), line('54%'))));
   }
+  const list = feedList((page) => A.channelArticles(id, page));
+  ctx?.setDispose?.(() => { disposed = true; list.dispose?.(); });
   const root = h('div', null, bar, h('div', { class: 'container', style: { maxWidth: '820px', padding: 0 } },
-    head, h('div', { class: 'sep' }), feedList((page) => A.channelArticles(id, page))));
+    head, h('div', { class: 'sep' }), list));
   A.channel(id).then(async (r) => {
+    if (disposed) return;
     const instant = await skeletonSettled(head);
+    if (disposed) return;
     if (!r.channel) { root.replaceChildren(backToolbar('Канал'), emptyView('Канал не найден')); return; }
     paint(r.channel);
     if (instant) markAppeared(head);
-  }).catch(async (e) => { await skeletonSettled(head); if (!preload) head.replaceChildren(errorView(e)); });
+  }).catch(async (e) => {
+    if (disposed) return;
+    await skeletonSettled(head);
+    if (!disposed && !preload) head.replaceChildren(errorView(e));
+  });
   return root;
 });
 
-registerScreen('channels', ({ subscribed }) => h('div', null, backToolbar('Каналы'),
-  pagedList({ skeleton: 'channels', load: (page) => A.channels(page, { permission: null, is_blog: null, is_subscribed: subscribed ? true : null, sort: 1 }), render: channelRow, empty: () => emptyView('Похоже, нет ни одного канала') })));
+registerScreen('channels', ({ subscribed }, ctx) => {
+  const list = pagedList({ skeleton: 'channels', load: (page) => A.channels(page, { permission: null, is_blog: null, is_subscribed: subscribed ? true : null, sort: 1 }), render: channelRow, empty: () => emptyView('Похоже, нет ни одного канала') });
+  ctx?.setDispose?.(() => list.dispose?.());
+  return h('div', null, backToolbar('Каналы'), list);
+});

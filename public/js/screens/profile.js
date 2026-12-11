@@ -3,7 +3,7 @@ import { h, icon, actionIcon, iconButton, img, toast, tabs, pagedList, emptyView
 import { A, api, auth, remembered } from '../api.js';
 import { t, tp, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
-import { mainToolbar, backToolbar, relTime, digits, needAuthView, releaseRow, commentItem, collectionCard, avatarEl, profileName, report, openRelease, imageViewer } from './common.js';
+import { mainToolbar, backToolbar, relTime, digits, needAuthView, releaseRow, commentItem, collectionCard, avatarEl, profileName, report, openRelease, imageViewer, openExternal } from './common.js';
 import { BOOKMARK_TABS, bookmarkReleaseTab } from './bookmarks.js';
 import { articleCard } from './feed.js';
 
@@ -409,6 +409,7 @@ async function profileView(id, { fromMain = false, blog = null, cover = '', anim
     renderCover(coverSlotEl, headEl);
   };
   let blogHolder = blog;
+  let blogList = blog?.__blogList || null;
   const blogSection = () => {
     if (blogHolder) {
       // Если блог уже загружен ранее, всё равно тихо проверим свежую обложку канала
@@ -423,9 +424,10 @@ async function profileView(id, { fromMain = false, blog = null, cover = '', anim
       if (root.isConnected && freshB?.channel?.cover != null) applyCover(freshB.channel.cover);
     }).then((b) => { // блог и первая страница записей — тоже из памяти
       if (b?.channel?.cover) applyCover(b.channel.cover);
-      if (!b?.channel) return;
-      holder.append(h('div', { class: 'section-head', style: { padding: '18px 0 6px' } }, h('div', { class: 'section-title' }, 'Записи')),
-        pagedList({ skeleton: 'articles', load: (page) => A.channelArticles(b.channel.id, page), remember: `channel-articles:${b.channel.id}`, render: (a) => articleCard(a), empty: () => emptyView('Похоже, нет ни одной записи', null, 'ic_info_outline', { inline: true }) }));
+      if (!b?.channel || root.__disposed) return;
+      blogList = pagedList({ skeleton: 'articles', load: (page) => A.channelArticles(b.channel.id, page), remember: `channel-articles:${b.channel.id}`, render: (a) => articleCard(a), empty: () => emptyView('Похоже, нет ни одной записи', null, 'ic_info_outline', { inline: true }) });
+      holder.__blogList = blogList;
+      holder.append(h('div', { class: 'section-head', style: { padding: '18px 0 6px' } }, h('div', { class: 'section-title' }, 'Записи')), blogList);
     }).catch(() => {});
     return holder;
   };
@@ -441,9 +443,9 @@ async function profileView(id, { fromMain = false, blog = null, cover = '', anim
     if (p.is_deleted) { target.append(emptyView('Профиль удалён')); return; }
 
     const socials = !p.is_social_hidden ? [
-      p.vk_page ? iconButton('ic_vk', 'ВКонтакте', () => window.open(`https://vk.com/${p.vk_page}`, '_blank'), 'sm') : null,
-      p.tg_page ? iconButton('ic_telegram', 'Telegram', () => window.open(`https://t.me/${p.tg_page}`, '_blank'), 'sm') : null,
-      p.tt_page ? iconButton('ic_tiktok', 'TikTok', () => window.open(`https://tiktok.com/@${p.tt_page}`, '_blank'), 'sm') : null,
+      p.vk_page ? iconButton('ic_vk', 'ВКонтакте', () => openExternal(`https://vk.com/${encodeURIComponent(p.vk_page)}`), 'sm') : null,
+      p.tg_page ? iconButton('ic_telegram', 'Telegram', () => openExternal(`https://t.me/${encodeURIComponent(p.tg_page)}`), 'sm') : null,
+      p.tt_page ? iconButton('ic_tiktok', 'TikTok', () => openExternal(`https://tiktok.com/@${encodeURIComponent(p.tt_page)}`), 'sm') : null,
       p.discord_page ? iconButton('ic_discord', `Discord: ${p.discord_page}`, () => { navigator.clipboard?.writeText(p.discord_page); toast('Скопировано', { ok: true }); }, 'sm') : null,
     ].filter(Boolean) : [];
 
@@ -506,10 +508,10 @@ async function profileView(id, { fromMain = false, blog = null, cover = '', anim
           h('div', null, h('b', null, 'Просмотрено серий: '), digits(p.watched_episode_count)),
           h('div', null, h('b', null, 'Время просмотра: '), watchedTime(p.watched_time))),
         h('div', { class: 'row', style: { marginTop: '14px', flexWrap: 'wrap' } },
-          h('button', { class: 'btn btn-tonal', onclick: () => (p.is_my_profile ? import('../router.js').then((m) => m.switchTab('bookmarks')) : navigate('profile-lists', { profile: p, status: 1 })) }, 'Списки просмотра'),
-          h('button', { class: 'btn btn-tonal', onclick: () => navigate('profile-votes', { profile: p }) }, 'Оценки'),
-          h('button', { class: 'btn btn-tonal', onclick: () => navigate('profile-comments', { profile: p }) }, `Комментарии ${p.comment_count ?? ''}`),
-          h('button', { class: 'btn btn-tonal', onclick: () => navigate('profile-collections', { profileId: p.id }) }, `Коллекции ${p.collection_count ?? ''}`))));
+          h('button', { type: 'button', class: 'btn btn-tonal', onclick: () => (p.is_my_profile ? import('../router.js').then((m) => m.switchTab('bookmarks')) : navigate('profile-lists', { profile: p, status: 1 })) }, 'Списки просмотра'),
+          h('button', { type: 'button', class: 'btn btn-tonal', onclick: () => navigate('profile-votes', { profile: p }) }, 'Оценки'),
+          h('button', { type: 'button', class: 'btn btn-tonal', onclick: () => navigate('profile-comments', { profile: p }) }, `Комментарии ${p.comment_count ?? ''}`),
+          h('button', { type: 'button', class: 'btn btn-tonal', onclick: () => navigate('profile-collections', { profileId: p.id }) }, `Коллекции ${p.collection_count ?? ''}`))));
     }
 
     // Динамика просмотра серий (гладкий area-график)
@@ -546,6 +548,7 @@ async function profileView(id, { fromMain = false, blog = null, cover = '', anim
   build();
   root.blog = blogHolder;
   root.coverUrl = coverUrl;
+  root.dispose = () => { root.__disposed = true; blogList?.dispose?.(); };
   return root;
 }
 
@@ -568,40 +571,49 @@ registerScreen('tab:profile', async (_p, ctx) => {
   if (!auth.loggedIn) return needAuthView();
   // свой профиль обновляется при возврате на вкладку: «Просмотрено недавно», счётчики списков и т.д.
   const holder = h('div');
+  let disposed = false;
+  ctx.setDispose(() => { disposed = true; holder.firstChild?.dispose?.(); });
   const load = async () => {
     const prev = holder.firstChild;
     const hasProfile = prev && !prev.dataset?.profileError;
     try {
       const view = await profileView(auth.profileId, { fromMain: true, animate: !hasProfile, blog: hasProfile ? (prev?.blog || null) : null, cover: hasProfile ? (prev?.coverUrl || '') : '' });
+      if (disposed) { view.dispose?.(); return; }
       holder.replaceChildren(hasProfile ? markAppeared(view) : view);
     } catch (e) {
+      if (disposed) return;
       if (!hasProfile) {
+        const retryBtn = h('button', { type: 'button', class: 'btn btn-tonal', style: { marginTop: '10px' }, onclick: () => { holder.replaceChildren(mainToolbar({ hint: 'Поиск пользователей' }), skeleton('profile')); load(); } }, 'Повторить');
+        const errEmpty = emptyView('Не удалось загрузить профиль', String(e && e.message || 'Проверьте подключение к интернету'), 'ic_alert');
+        errEmpty.append(retryBtn);
         const errWrap = h('div', { 'data-profile-error': '1' },
           mainToolbar({ hint: 'Поиск пользователей' }),
-          emptyView('Не удалось загрузить профиль', {
-            icon: 'ic_alert',
-            sub: String(e && e.message || 'Проверьте подключение к интернету'),
-            action: { label: 'Повторить', onClick: () => { holder.replaceChildren(mainToolbar({ hint: 'Поиск пользователей' }), skeleton('profile')); load(); } },
-          }),
-        );
+          errEmpty);
         holder.replaceChildren(errWrap);
       }
     }
   };
   await load();
-  ctx.setOnShow(({ returning }) => { if (returning) load(); });
+  ctx.setOnShow(({ returning }) => { if (returning && !disposed) load(); });
   return holder;
 }, () => [auth.loggedIn ? mainToolbar({ hint: 'Поиск пользователей' }) : null, auth.loggedIn ? skeleton('profile') : null]);
-registerScreen('profile', ({ id }) => profileView(id), () => [backToolbar(t('profile')), skeleton('profile')]);
+registerScreen('profile', async ({ id }, ctx) => {
+  const view = await profileView(id);
+  ctx?.setDispose?.(() => view.dispose?.());
+  return view;
+}, () => [backToolbar(t('profile')), skeleton('profile')]);
 
-registerScreen('login-history', ({ profile }) => h('div', null, backToolbar('История никнейма'),
-  pagedList({ skeleton: 'menu', load: (page) => api.get(`profile/login/history/all/${profile.id}/${page}`), render: (c) => h('div', { class: 'menu-item' }, icon('ic_history'), h('div', { class: 'grow' }, c.newLogin || c.new_login), h('span', { class: 'muted' }, relTime(c.timestamp))), empty: () => emptyView('Изменений нет') })));
+registerScreen('login-history', ({ profile }, ctx) => {
+  const list = pagedList({ skeleton: 'menu', load: (page) => api.get(`profile/login/history/all/${profile.id}/${page}`), render: (c) => h('div', { class: 'menu-item' }, icon('ic_history'), h('div', { class: 'grow' }, c.newLogin || c.new_login), h('span', { class: 'muted' }, relTime(c.timestamp))), empty: () => emptyView('Изменений нет') });
+  ctx?.setDispose?.(() => list.dispose?.());
+  return h('div', null, backToolbar('История никнейма'), list);
+});
 
 function profileRow(p) {
   return h('div', { class: 'type-row', onclick: () => navigate('profile', { id: p.id }) }, avatarEl(p), h('div', { class: 'grow' }, profileName(p), p.friend_count != null ? h('div', { class: 'muted', style: { fontSize: '12px' } }, `${p.friend_count} ${tp('friends', p.friend_count)}`) : null));
 }
 
-registerScreen('friends', ({ profile }) => {
+registerScreen('friends', ({ profile }, ctx) => {
   const mine = profile.id === auth.profileId;
   const defs = [{ title: 'Друзья', render: () => pagedList({ skeleton: 'profiles', load: (page) => A.friends(profile.id, page), render: profileRow, empty: () => emptyView('Друзей пока нет') }) }];
   if (mine) {
@@ -610,7 +622,7 @@ registerScreen('friends', ({ profile }) => {
       render: () => pagedList({
         skeleton: 'profiles',
         load: (page) => A.friendRequestsIn(page),
-        render: (p) => { const row = profileRow(p); row.append(h('button', { class: 'btn btn-primary', onclick: async (e) => { e.stopPropagation(); await A.friendRequestSend(p.id); row.remove(); } }, 'Принять'), h('button', { class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); await A.friendRequestHide(p.id); row.remove(); } }, 'Скрыть')); return row; },
+        render: (p) => { const row = profileRow(p); row.append(h('button', { type: 'button', class: 'btn btn-primary', onclick: async (e) => { e.stopPropagation(); await A.friendRequestSend(p.id); row.remove(); } }, 'Принять'), h('button', { type: 'button', class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); await A.friendRequestHide(p.id); row.remove(); } }, 'Скрыть')); return row; },
         empty: () => emptyView('Заявок нет'),
       }),
     }, {
@@ -618,31 +630,46 @@ registerScreen('friends', ({ profile }) => {
       render: () => pagedList({
         skeleton: 'profiles',
         load: (page) => A.friendRequestsOut(page),
-        render: (p) => { const row = profileRow(p); row.append(h('button', { class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); await A.friendRequestRemove(p.id); row.remove(); } }, 'Отменить')); return row; },
+        render: (p) => { const row = profileRow(p); row.append(h('button', { type: 'button', class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); await A.friendRequestRemove(p.id); row.remove(); } }, 'Отменить')); return row; },
         empty: () => emptyView('Заявок нет'),
       }),
     });
   }
-  return h('div', null, backToolbar('Друзья'), tabs(defs));
+  const tb = tabs(defs);
+  ctx?.setDispose?.(() => tb.dispose?.());
+  return h('div', null, backToolbar('Друзья'), tb);
 });
 
-registerScreen('profile-lists', ({ profile, status = 1 }) => h('div', null, backToolbar('Списки просмотра'),
-  tabs(BOOKMARK_TABS.filter((d) => d.status).map((d) => ({ title: t(d.title), render: () => bookmarkReleaseTab(d, { profileId: profile.id }) })), { initial: status - 1 })));
+registerScreen('profile-lists', ({ profile, status = 1 }, ctx) => {
+  const tb = tabs(BOOKMARK_TABS.filter((d) => d.status).map((d) => ({ title: t(d.title), render: () => bookmarkReleaseTab(d, { profileId: profile.id }) })), { initial: Math.max(0, status - 1) });
+  ctx?.setDispose?.(() => tb.dispose?.());
+  return h('div', null, backToolbar('Списки просмотра'), tb);
+});
 
 const VOTE_SORTS = [[1, 'Сначала последние'], [2, 'Сначала старые'], [3, '5 звёзд'], [4, '4 звезды'], [5, '3 звезды'], [6, '2 звезды'], [7, '1 звезда']];
-registerScreen('profile-votes', ({ profile }) => {
-  let sort = 1; const holder = h('div');
-  const build = () => holder.replaceChildren(
-    h('div', { class: 'row', style: { padding: '8px var(--gutter)' } }, h('div', { class: 'grow' }),
-      h('button', { class: 'chip', onclick: () => sheet('Сортировка', VOTE_SORTS.map(([v, l]) => ({ label: l, checked: v === sort, onClick: () => { sort = v; build(); } }))) }, actionIcon('ic_sort', 'sm'), VOTE_SORTS.find((x) => x[0] === sort)[1])),
-    pagedList({ load: (page) => A.votedReleases(profile.id, page, sort), render: (r) => { const row = releaseRow(r); row.querySelector('.info').append(h('div', { style: { color: 'var(--orange)' } }, '★'.repeat(r.my_vote || 0), r.voted_at ? h('span', { class: 'muted', style: { marginLeft: '8px', fontSize: '12px' } }, relTime(r.voted_at)) : null)); return row; }, empty: () => emptyView('Оценённых релизов нет') }));
+registerScreen('profile-votes', ({ profile }, ctx) => {
+  let sort = 1; const holder = h('div'); let curList = null;
+  const build = () => {
+    curList?.dispose?.();
+    const curSort = VOTE_SORTS.find((x) => x[0] === sort) || VOTE_SORTS[0];
+    curList = pagedList({ load: (page) => A.votedReleases(profile.id, page, sort), render: (r) => { const row = releaseRow(r); row.querySelector('.info').append(h('div', { style: { color: 'var(--orange)' } }, '★'.repeat(r.my_vote || 0), r.voted_at ? h('span', { class: 'muted', style: { marginLeft: '8px', fontSize: '12px' } }, relTime(r.voted_at)) : null)); return row; }, empty: () => emptyView('Оценённых релизов нет') });
+    holder.replaceChildren(
+      h('div', { class: 'row', style: { padding: '8px var(--gutter)' } }, h('div', { class: 'grow' }),
+        h('button', { type: 'button', class: 'chip', onclick: () => sheet('Сортировка', VOTE_SORTS.map(([v, l]) => ({ label: l, checked: v === sort, onClick: () => { sort = v; build(); } }))) }, actionIcon('ic_sort', 'sm'), curSort[1])),
+      curList);
+  };
+  ctx?.setDispose?.(() => curList?.dispose?.());
   build();
   return h('div', null, backToolbar('Оценки'), holder);
 });
 
-registerScreen('profile-comments', ({ profile }) => h('div', null, backToolbar('Комментарии'), tabs([
-  { title: 'К релизам', render: () => pagedList({ skeleton: 'comments', load: (page) => A.profileReleaseComments(profile.id, page, 1), render: (c) => commentItem(c, { kind: 'release', showTarget: true }), empty: () => emptyView('Пользователь не оставлял ни одного комментария к релизам') }) },
-  { title: 'К коллекциям', render: () => pagedList({ skeleton: 'comments', load: (page) => api.get(`collection/comment/all/profile/${profile.id}/${page}`, { sort: 1 }), render: (c) => commentItem(c, { kind: 'collection' }), empty: () => emptyView('Пользователь не оставлял ни одного комментария к коллекциям') }) },
-  { title: 'К записям', render: () => pagedList({ skeleton: 'comments', load: (page) => api.get(`article/comment/all/profile/${profile.id}/${page}`, { sort: 1 }), render: (c) => commentItem(c, { kind: 'article' }), empty: () => emptyView('Пользователь не оставлял ни одного комментария к записям') }) },
-])));
+registerScreen('profile-comments', ({ profile }, ctx) => {
+  const tb = tabs([
+    { title: 'К релизам', render: () => pagedList({ skeleton: 'comments', load: (page) => A.profileReleaseComments(profile.id, page, 1), render: (c) => commentItem(c, { kind: 'release', showTarget: true }), empty: () => emptyView('Пользователь не оставлял ни одного комментария к релизам') }) },
+    { title: 'К коллекциям', render: () => pagedList({ skeleton: 'comments', load: (page) => api.get(`collection/comment/all/profile/${profile.id}/${page}`, { sort: 1 }), render: (c) => commentItem(c, { kind: 'collection' }), empty: () => emptyView('Пользователь не оставлял ни одного комментария к коллекциям') }) },
+    { title: 'К записям', render: () => pagedList({ skeleton: 'comments', load: (page) => api.get(`article/comment/all/profile/${profile.id}/${page}`, { sort: 1 }), render: (c) => commentItem(c, { kind: 'article' }), empty: () => emptyView('Пользователь не оставлял ни одного комментария к записям') }) },
+  ]);
+  ctx?.setDispose?.(() => tb.dispose?.());
+  return h('div', null, backToolbar('Комментарии'), tb);
+});
 

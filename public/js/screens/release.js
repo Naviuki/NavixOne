@@ -1,5 +1,5 @@
 // Релиз, связанные, коллекции релиза, видео
-import { h, icon, iconButton, guardClick, growBars, nudge, rollTo, joinEnter, morph, img, toast, dialog, sheet, pagedList, emptyView, spinner, skeleton, errorView, skeletonSettled, markAppeared, skParts } from '../ui.js';
+import { h, icon, iconButton, guardClick, growBars, nudge, rollTo, joinEnter, morph, img, toast, dialog, sheet, pagedList, emptyView, spinner, skeleton, errorView, skeletonSettled, markAppeared, skParts, localBox, scrollToX } from '../ui.js';
 import { A, api, auth, takePrefetchedRelease, recentRelease, rememberRelease, releaseGen } from '../api.js';
 import { t, tp, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
@@ -172,19 +172,38 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
   ], { party: true }); // 👥 «Смотреть вместе» — как в главной шапке
   const titleEl = toolbar.querySelector('.title');
   titleEl.style.opacity = '0';
+  let disposed = false;
+  let curWatch = null;
+  let curOnShow = null;
+  ctx.setOnShow?.((info) => curOnShow?.(info));
+  ctx.setDispose?.(() => {
+    disposed = true;
+    curWatch?.dispose?.();
+    curWatch = null;
+  });
   let scrollHooked = false; // название в шапке проявляется при прокрутке (подписка — при первой сборке страницы)
   async function render() {
     rel = null; titleEl.textContent = '';
+    curWatch?.dispose?.();
+    curWatch = null;
+    curOnShow = null;
     root.replaceChildren(toolbar, ...previewPage(usePreload));
     usePreload = null; // «Случайный» и повторная загрузка — без старых данных
     let r;
-    try { r = await fetchRelease(); } catch (e) { await skeletonSettled(root); root.replaceChildren(toolbar, errorView(e, render)); return; }
+    try { r = await fetchRelease(); } catch (e) {
+      if (disposed) return;
+      await skeletonSettled(root);
+      if (!disposed) root.replaceChildren(toolbar, errorView(e, render));
+      return;
+    }
+    if (disposed) return;
     const instant = await skeletonSettled(root);
+    if (disposed) return;
     rel = r.release;
     if (!rel || r.code !== 0 || rel.is_deleted) {
       // как «Коллекция не найдена» и «Профиль не найден» — пустой экран с привидением, а не своя статичная иконка
       const gone = emptyView('Страница не найдена', 'Возможно, она была удалена и больше недоступна');
-      gone.append(h('button', { class: 'btn btn-tonal', onclick: () => history.back() }, 'Назад'));
+      gone.append(h('button', { type: 'button', class: 'btn btn-tonal', onclick: () => history.back() }, 'Назад'));
       root.replaceChildren(toolbar, gone);
       return;
     }
@@ -195,7 +214,7 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
     // этот въезд с того же места; въезд кончился — контент встаёт сразу (отдельное проявление было второй анимацией)
     markAppeared(root); // строки и карточки внутри — без своего проявления
     joinEnter(root);
-
+    void instant;
   }
 
   // Фоновое обновление страницы, показанной из памяти: обновляются только изменившиеся блоки (livePatch в build) —
@@ -204,11 +223,14 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
   let livePatch = null;
   function refreshFrom(fresh) {
     const f = fresh?.code === 0 && fresh.release;
-    if (!f || !rel || f.id !== rel.id || !root.isConnected || !livePatch) return;
+    if (disposed || !f || !rel || f.id !== rel.id || !root.isConnected || !livePatch) return;
     livePatch(f);
   }
 
   function build() {
+    if (disposed) return;
+    curWatch?.dispose?.();
+    curWatch = null;
     const title = rel.title_ru || rel.title_original || t('unnamed');
     const sub = rel.title_ru && rel.title_original ? rel.title_original : '';
     titleEl.textContent = title;
@@ -221,8 +243,8 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
     }
 
     // --- Панель: список / избранное / комментарии ---
-    const listBtn = h('button', { class: 'btn list-btn' });
-    const favBtn = h('button', { class: 'btn list-btn' });
+    const listBtn = h('button', { type: 'button', class: 'btn list-btn' });
+    const favBtn = h('button', { type: 'button', class: 'btn list-btn' });
     const heart = heartIcon(!!rel.is_favorite); // одно и то же сердце между перерисовками — анимация не обрывается
     const favCount = h('span');
     const paintFav = (on, animate) => {
@@ -272,8 +294,6 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
         if (wb) return wb;
         prefetchWatch(rel);
         wb = watchBlock(rel, partyWatchButton(rel, () => navigate('episodes', { release: rel })));
-        ctx.setOnShow(() => wb?.repaint?.());
-        ctx.setDispose(() => wb?.dispose?.());
         return wb;
       };
       const slot = h('div', { class: 'license-watch-slot' });
@@ -319,24 +339,25 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
       };
       cb.addEventListener('change', syncGate);
       syncGate();
-      ctx.setOnShow(() => {
+      curOnShow = () => {
         if (isGlobalAccepted() && gate.isConnected) {
           gate.remove();
           slot.replaceChildren(mountWatch());
           slot.hidden = false;
         }
         wb?.repaint?.();
-      });
+      };
       const wrap = h('div', { class: 'license-wrap' }, gate, slot);
       wrap.repaint = () => wb?.repaint?.();
       wrap.dispose = () => wb?.dispose?.();
       watch = wrap;
+      curWatch = wrap;
     } else {
       // «Смотреть» / «Продолжить» (episodes.js): озвучки, источники и серии запрашиваем заранее, в фоне
       prefetchWatch(rel);
       watch = watchBlock(rel, partyWatchButton(rel, () => navigate('episodes', { release: rel }))); // «Смотреть вместе» / «Предложить комнате» (party/ui.js)
-      ctx.setOnShow(() => watch.repaint()); // вернулись со своей серии или с экрана серий — кнопка по свежему прогрессу
-      ctx.setDispose(() => watch.dispose());
+      curWatch = watch;
+      curOnShow = () => watch.repaint(); // вернулись со своей серии или с экрана серий — кнопка по свежему прогрессу
     }
 
     let commentsCount = null;
@@ -349,11 +370,11 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
           h('h1', { class: 'rel-title' }, title),
           sub ? h('div', { class: 'rel-orig' }, sub) : null,
           h('div', { class: 'row rel-badges', style: { gap: '6px', marginTop: '4px', flexWrap: 'wrap' } },
-            rel.age_rating > 0 ? h('button', { class: 'badge', onclick: () => dialog({ title: t('information'), content: h('p', { style: { whiteSpace: 'pre-line' } }, t('age_rating_info')), actions: [{ label: t('close'), primary: true }] }) }, AGE[rel.age_rating]) : null,
-            rel.title_alt || rel.title_original ? h('button', { class: 'badge', onclick: () => titleInfo(rel) }, icon('ic_info_outline', 'xs'), 'Названия') : null),
+            rel.age_rating > 0 ? h('button', { type: 'button', class: 'badge', onclick: () => dialog({ title: t('information'), content: h('p', { style: { whiteSpace: 'pre-line' } }, t('age_rating_info')), actions: [{ label: t('close'), primary: true }] }) }, AGE[rel.age_rating]) : null,
+            rel.title_alt || rel.title_original ? h('button', { type: 'button', class: 'badge', onclick: () => titleInfo(rel) }, icon('ic_info_outline', 'xs'), 'Названия') : null),
           rel.note ? h('div', { class: 'rel-note', html: rel.note, style: noteStyle(rel) }) : null,
           h('div', { class: 'rel-actions' }, listBtn, favBtn,
-            h('button', { class: 'btn list-btn', onclick: () => navigate('comments', { kind: 'release', id: rel.id, release: rel }), onpointerdown: preComments }, icon('ic_comment_outline', 'sm'), commentsCount = h('span', null, digits(commentCount(rel))))),
+            h('button', { type: 'button', class: 'btn list-btn', onclick: () => navigate('comments', { kind: 'release', id: rel.id, release: rel }), onpointerdown: preComments }, icon('ic_comment_outline', 'sm'), commentsCount = h('span', null, digits(commentCount(rel))))),
           h('div', { style: { marginTop: '14px' } }, watch))));
 
     // --- Информация --- (функцией: при фоновом обновлении — новые серии/статус — блок пересобирается отдельно)
@@ -363,7 +384,7 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
     // Длинное описание свёрнуто: раскрывается и кнопкой, и нажатием на сам текст, сворачивается только кнопкой
     const longDesc = (rel.description || '').length > 300;
     const desc = h('div', { class: `desc-text collapsed ${longDesc ? 'expandable' : ''}` }, rel.description || t('description_not_specified'));
-    const descToggle = h('button', { class: 'btn btn-text', style: { paddingLeft: 0 } }, 'Подробнее…');
+    const descToggle = h('button', { type: 'button', class: 'btn btn-text', style: { paddingLeft: 0 } }, 'Подробнее…');
     const setCollapsed = (c) => { desc.classList.toggle('collapsed', c); descToggle.textContent = c ? 'Подробнее…' : 'Скрыть'; };
     descToggle.onclick = () => setCollapsed(!desc.classList.contains('collapsed'));
     if (longDesc) desc.onclick = () => { if (desc.classList.contains('collapsed')) setCollapsed(false); };
@@ -665,16 +686,17 @@ function relatedBlock(rel) {
       const cur = strip.querySelector('.here');
       if (!cur) return;
       if (!strip.isConnected || !strip.clientWidth) { if (tries-- > 0) requestAnimationFrame(center); return; }
-      strip.scrollLeft += cur.getBoundingClientRect().left - strip.getBoundingClientRect().left - (strip.clientWidth - cur.offsetWidth) / 2;
+      const box = localBox(cur, strip);
+      if (box.w > 0) scrollToX(strip, box.x - (box.innerW - box.w) / 2, false);
     };
     requestAnimationFrame(center);
   };
   paint(first, false);
   // полный список — на место первых трёх, без повторного проявления уже видных карточек
-  if (rel.related) loadRelated(rel.related.id).then((all) => { if (all.length > first.length) paint(all, true); }).catch(() => {});
+  if (rel.related) loadRelated(rel.related.id).then((all) => { if (strip.isConnected && all.length > first.length) paint(all, true); }).catch(() => {});
   return h('div', { class: 'card' },
     h('div', { class: 'card-title' }, h('span', { class: 'grow' }, 'Связанные релизы'),
-      rel.related ? h('button', { class: 'section-more', onclick: () => navigate('related', { related: rel.related, currentId: rel.id }) }, 'Показать все', icon('ic_chevron_end', 'sm')) : null),
+      rel.related ? h('button', { type: 'button', class: 'section-more', onclick: () => navigate('related', { related: rel.related, currentId: rel.id }) }, 'Показать все', icon('ic_chevron_end', 'sm')) : null),
     strip);
 }
 
@@ -705,7 +727,7 @@ function commentsBlock(rel, rebuild) {
   const preComments = preCommentsOf(rel);
   const card = h('div', { class: 'card', style: { padding: '16px 0 0' } },
     h('div', { class: 'card-title', style: { padding: '0 16px' } }, h('div', { class: 'grow' }, 'Комментарии', h('div', { class: 'muted', style: { fontSize: '13px', fontWeight: 400 } }, 'Популярные и актуальные')),
-      h('button', { class: 'section-more', onclick: () => navigate('comments', { kind: 'release', id: rel.id, release: rel }), onpointerdown: preComments }, 'Показать все', icon('ic_chevron_end', 'sm'))));
+      h('button', { type: 'button', class: 'section-more', onclick: () => navigate('comments', { kind: 'release', id: rel.id, release: rel }), onpointerdown: preComments }, 'Показать все', icon('ic_chevron_end', 'sm'))));
   // написать — сразу под заголовком, над комментариями
   card.append(commentComposer({
     top: true,
@@ -725,12 +747,14 @@ function commentsBlock(rel, rebuild) {
 // Связанные релизы (франшиза)
 // Вся франшиза хронологией: номер по порядку выхода и год на линии слева, текущий релиз выделен,
 // список открывается на нём
-registerScreen('related', ({ related, currentId }) => {
+registerScreen('related', ({ related, currentId }, ctx) => {
   let tries = 60;
+  let disposed = false;
   const toCurrent = () => {
+    if (disposed) return;
     const cur = list.querySelector('.chain-row.current');
     // кадр спустя после показа: роутер в первом кадре выставляет прокрутку экрана
-    if (cur?.isConnected) requestAnimationFrame(() => requestAnimationFrame(() => cur.scrollIntoView({ block: 'center' })));
+    if (cur?.isConnected) requestAnimationFrame(() => requestAnimationFrame(() => { if (!disposed) cur.scrollIntoView({ block: 'center' }); }));
     else if (tries-- > 0) requestAnimationFrame(toCurrent);
   };
   const list = pagedList({
@@ -742,6 +766,7 @@ registerScreen('related', ({ related, currentId }) => {
         r.year ? h('span', { class: 'chain-year' }, String(r.year)) : null)),
       releaseRow(r)),
   });
+  ctx?.setDispose?.(() => { disposed = true; list.dispose?.(); });
   return h('div', null,
     backToolbar(related.name_ru || related.name || 'Связанные релизы'),
     related.description ? h('div', { class: 'muted', style: { padding: '0 var(--gutter) 10px' } }, related.description) : null,
@@ -749,14 +774,20 @@ registerScreen('related', ({ related, currentId }) => {
 });
 
 // Коллекции с релизом
-registerScreen('release-collections', ({ release }) => {
+registerScreen('release-collections', ({ release }, ctx) => {
   let sort = 1;
+  let curList = null;
   const holder = h('div');
-  const mk = () => pagedList({ skeleton: 'collections', load: (page) => A.releaseCollections(release.id, page, sort), render: (c) => collectionCard(c), grid: true, empty: () => emptyView('Коллекций пока нет') });
-  holder.append(mk());
+  const build = () => {
+    curList?.dispose?.();
+    curList = pagedList({ skeleton: 'collections', load: (page) => A.releaseCollections(release.id, page, sort), render: (c) => collectionCard(c), grid: true, empty: () => emptyView('Коллекций пока нет') });
+    holder.replaceChildren(curList);
+  };
+  ctx?.setDispose?.(() => curList?.dispose?.());
+  build();
   return h('div', null, backToolbar('Коллекции', [iconButton('ic_sort', 'Сортировка', () => sheet('Сортировка', [
-    { label: 'Сначала популярные', checked: sort === 1, onClick: () => { sort = 1; holder.replaceChildren(mk()); } },
-    { label: 'Недавно добавленные', checked: sort === 5, onClick: () => { sort = 5; holder.replaceChildren(mk()); } },
+    { label: 'Сначала популярные', checked: sort === 1, onClick: () => { sort = 1; build(); } },
+    { label: 'Недавно добавленные', checked: sort === 5, onClick: () => { sort = 5; build(); } },
   ]))]), holder);
 });
 
@@ -788,10 +819,12 @@ async function playVideo(v) {
   const { openWebPlayer } = await import('../player.js');
   openWebPlayer({ url, iframe: false, name: v.title }, { title_ru: v.release?.title_ru || v.title });
 }
-registerScreen('release-videos', async ({ release, categoryId, categoryName }) => {
+registerScreen('release-videos', async ({ release, categoryId, categoryName }, ctx) => {
   const root = h('div', null, backToolbar(categoryName || 'Видео'));
   if (categoryId) {
-    root.append(pagedList({ skeleton: 'collections', load: (page) => A.videoCategory(release.id, categoryId, page), render: gridVideoCard, grid: true }));
+    const list = pagedList({ skeleton: 'collections', load: (page) => A.videoCategory(release.id, categoryId, page), render: gridVideoCard, grid: true });
+    ctx?.setDispose?.(() => list.dispose?.());
+    root.append(list);
     return root;
   }
   const r = await A.videoMain(release.id);
@@ -800,7 +833,9 @@ registerScreen('release-videos', async ({ release, categoryId, categoryName }) =
     root.append(h('div', { class: 'hscroll' }, (b.videos || []).map((v) => videoCard(v))));
   }
   root.append(sectionHead('Последние видео'));
-  root.append(pagedList({ skeleton: 'collections', load: (page) => A.videos(release.id, page), render: gridVideoCard, grid: true, empty: () => emptyView('Видео пока нет') }));
+  const list = pagedList({ skeleton: 'collections', load: (page) => A.videos(release.id, page), render: gridVideoCard, grid: true, empty: () => emptyView('Видео пока нет') });
+  ctx?.setDispose?.(() => list.dispose?.());
+  root.append(list);
   return root;
 }, ({ categoryName, categoryId }) => [backToolbar(categoryName || 'Видео'), categoryId ? skeleton('collections') : skeleton('videos')]);
 
