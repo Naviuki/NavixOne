@@ -109,12 +109,18 @@ async function afterPack(context) {
   }
 
   // 3. На Windows копируем ONNX-модели TensorRT только если собран и присутствует anix-trt.exe
-  if (plat === 'win32' && fs.existsSync(path.join(resDir, 'anix-trt.exe'))) {
-    const srcOnnx = path.join(__dirname, '..', 'public', 'models', 'upscale-onnx');
-    const dstOnnx = path.join(resDir, 'models', 'upscale-onnx');
-    if (fs.existsSync(srcOnnx)) {
-      fs.mkdirSync(path.dirname(dstOnnx), { recursive: true });
-      fs.cpSync(srcOnnx, dstOnnx, { recursive: true });
+  if (plat === 'win32') {
+    const trtExe = path.join(resDir, 'anix-trt.exe');
+    if (fs.existsSync(trtExe)) {
+      const srcOnnx = path.join(__dirname, '..', 'public', 'models', 'upscale-onnx');
+      const dstOnnx = path.join(resDir, 'models', 'upscale-onnx');
+      if (fs.existsSync(srcOnnx)) {
+        fs.mkdirSync(path.dirname(dstOnnx), { recursive: true });
+        fs.cpSync(srcOnnx, dstOnnx, { recursive: true });
+        console.log(`afterPack (${plat}-${arch}): упакованы anix-trt.exe и ONNX-модели TensorRT`);
+      }
+    } else {
+      console.warn(`afterPack (${plat}-${arch}): предупреждение — anix-trt.exe отсутствует в resources/`);
     }
   }
 

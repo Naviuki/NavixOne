@@ -123,9 +123,9 @@ function testTexture(device, w, h) {
   return { tex: t, close: () => t.destroy() };
 }
 
-async function benchGpu(device, id, w, h) {
-  const up = await createUpscaler(await loadModel(id), MOBILE ? { input: 'texture' } : {});
-  const src = MOBILE ? testTexture(device, w, h) : null;
+async function benchGpuOnce(device, id, w, h, useTex) {
+  const up = await createUpscaler(await loadModel(id), useTex ? { input: 'texture' } : {});
+  const src = useTex ? testTexture(device, w, h) : null;
   const frame = src ? src.tex : testFrame(w, h);
   try {
     up.setSize(w, h);
@@ -137,11 +137,30 @@ async function benchGpu(device, id, w, h) {
     };
     const breathe = () => (MOBILE ? new Promise((ok) => setTimeout(ok, 120)) : null);
     if (MOBILE) { await once(); await breathe(); }
+    const hasScope = typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function';
+    if (hasScope) device.pushErrorScope('validation');
     const first = await once();
+    if (hasScope) {
+      const valErr = await device.popErrorScope().catch(() => null);
+      if (valErr) throw new Error(valErr.message || 'WebGPU validation error');
+    }
     if (first > (MOBILE ? TOO_SLOW : TOO_SLOW * 3)) return -1;
     const ts = []; for (let i = 0; i < RUNS; i++) { await breathe(); ts.push(await once()); }
     return median(ts);
   } finally { if (src) src.close(); else frame.close(); up.destroy(); }
+}
+
+let preferTexInput = MOBILE;
+async function benchGpu(device, id, w, h) {
+  if (preferTexInput) return benchGpuOnce(device, id, w, h, true);
+  try {
+    return await benchGpuOnce(device, id, w, h, false);
+  } catch (e) {
+    // На Linux/некоторых драйверах importExternalTexture(VideoFrame) из OffscreenCanvas не поддерживается — откатываемся на текстуру
+    console.warn('[upscale] VideoFrame bench fallback -> texture:', e && e.message);
+    preferTexInput = true;
+    return benchGpuOnce(device, id, w, h, true);
+  }
 }
 
 async function benchTrt(id, w, h) {
@@ -215,7 +234,15 @@ export function benchRunDialog() {
         fill.style.width = `${pct}%`;
         label.textContent = n > 0 ? `${text} (${Math.min(i + 1, n)} из ${n})` : text;
       },
-    }).then((r) => { d.close(); done(r); }, (e) => { console.warn('[upscale] бенчмарк', e); d.close(); done(null); });
+    }).then(
+      (r) => { d.close(); done(r); },
+      (e) => {
+        const wasCancelled = cancel;
+        console.warn('[upscale] бенчмарк', e);
+        d.close();
+        done(wasCancelled ? null : { error: (e && e.message) ? String(e.message) : 'Видеокарта не поддерживает WebGPU' });
+      },
+    );
   });
   return benchRunning;
 }

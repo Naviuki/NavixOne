@@ -10,6 +10,7 @@ import { h, icon, img, sheet, cssZoom, localSize, animationsOff } from './ui.js'
 import { A, auth } from './api.js';
 import { prefs } from './store.js';
 import { openRelease } from './screens/common.js';
+import { getCustomFilter, formToRequest } from './screens/home.js';
 import { touch } from './platform.js';
 
 export const QUICK_STRIP_LISTS = [
@@ -19,7 +20,15 @@ export const QUICK_STRIP_LISTS = [
   ['4', 'Отложено', 'var(--yellow)'],
   ['5', 'Брошено', 'var(--red)'],
   ['fav', 'Избранное', 'var(--carmine)'],
+  ['history', 'История', '#f59e0b'],
+  ['custom', 'Моя вкладка', '#38bdf8'],
 ];
+
+export function quickStripListLabel(id) {
+  if (id === 'custom') return prefs.get('HOME_CUSTOM_FILTER_TAB_NAME') || 'Моя вкладка';
+  const entry = QUICK_STRIP_LISTS.find((x) => x[0] === id);
+  return entry ? entry[1] : QUICK_STRIP_LISTS[0][1];
+}
 
 export const QUICK_STRIP_POSITIONS = [
   ['auto', 'Авто'],
@@ -127,7 +136,8 @@ function activeListId() {
 
 function activeListMeta() {
   const id = activeListId();
-  return QUICK_STRIP_LISTS.find((x) => x[0] === id) || QUICK_STRIP_LISTS[0];
+  const entry = QUICK_STRIP_LISTS.find((x) => x[0] === id) || QUICK_STRIP_LISTS[0];
+  return [entry[0], quickStripListLabel(entry[0]), entry[2]];
 }
 
 function isFloating(mode) {
@@ -136,7 +146,8 @@ function isFloating(mode) {
 
 function computeMode() {
   if (!prefs.get('QUICK_STRIP_ENABLED')) return 'hidden';
-  if (!auth.loggedIn) return 'hidden';
+  const listId = activeListId();
+  if (!auth.loggedIn && listId !== 'custom') return 'hidden';
   if (currentScreen === 'auth') return 'hidden';
   if (document.querySelector('.player-overlay:not(.mini)')) return 'hidden';
   const pos = getQuickStripPos();
@@ -357,15 +368,20 @@ function placeStrip(mode) {
 function openListPicker() {
   hidePopover();
   const cur = activeListId();
-  sheet('Быстрая лента закладок', QUICK_STRIP_LISTS.map(([id, label, dot]) => ({
-    label,
-    dot,
-    checked: id === cur,
-    onClick: () => {
-      prefs.set('QUICK_STRIP_LIST', id);
-      window.dispatchEvent(new CustomEvent('quick-strip-changed'));
-    },
-  })));
+  sheet('Быстрая лента закладок', QUICK_STRIP_LISTS.map(([id, , dot]) => {
+    const locked = !auth.loggedIn && id !== 'custom';
+    return {
+      label: quickStripListLabel(id),
+      sub: locked ? 'Доступно после входа в аккаунт' : undefined,
+      disabled: locked,
+      dot,
+      checked: id === cur,
+      onClick: () => {
+        prefs.set('QUICK_STRIP_LIST', id);
+        window.dispatchEvent(new CustomEvent('quick-strip-changed'));
+      },
+    };
+  }));
 }
 
 function render() {
@@ -489,7 +505,9 @@ async function loadList(force = false) {
   }
   const uid = auth.profileId || 'me';
   const listId = activeListId();
-  const key = `${uid}:${listId}`;
+  const customFilter = listId === 'custom' ? getCustomFilter() : null;
+  const cfSig = listId === 'custom' ? `:${customFilter ? JSON.stringify(customFilter) : 'default'}` : '';
+  const key = `${uid}:${listId}${cfSig}`;
   const cached = listCache.get(key);
   if (!force && cached && !cached.inflight && Date.now() - cached.at < CACHE_TTL) {
     currentItems = cached.items;
@@ -502,7 +520,13 @@ async function loadList(force = false) {
     return;
   }
 
-  const req = (listId === 'fav' ? A.favorites(0, 1, 0) : A.profileList(Number(listId), 0, 1, 0))
+  let promise;
+  if (listId === 'fav') promise = A.favorites(0, 1, 0);
+  else if (listId === 'history') promise = A.history(0);
+  else if (listId === 'custom') promise = A.filter(0, formToRequest(customFilter), true);
+  else promise = A.profileList(Number(listId), 0, 1, 0);
+
+  const req = promise
     .then((r) => {
       const items = (r?.content || []).filter((x) => x && x.id).slice(0, 24);
       listCache.set(key, { at: Date.now(), items, inflight: null });
@@ -597,6 +621,18 @@ export function initQuickStrip() {
     listCache.clear();
     if (computeMode() !== 'hidden') loadList(true);
   });
+  window.addEventListener('custom-filter-changed', () => {
+    for (const k of [...listCache.keys()]) if (k.includes(':custom')) listCache.delete(k);
+    if (activeListId() === 'custom' && computeMode() !== 'hidden') loadList(true);
+  });
+  const onHistoryEvent = () => {
+    if (activeListId() !== 'history') return;
+    for (const k of [...listCache.keys()]) if (k.endsWith(':history')) listCache.delete(k);
+    if (computeMode() !== 'hidden') loadList(true);
+  };
+  for (const ev of ['watch-updated', 'watch-changed', 'watch-synced', 'player-closed']) {
+    window.addEventListener(ev, onHistoryEvent);
+  }
   window.addEventListener('auth-changed', () => {
     listCache.clear();
     currentItems = [];

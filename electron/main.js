@@ -19,9 +19,13 @@ if (IS_WIN && app.getPath('userData') === path.join(app.getPath('appData'), app.
   app.setPath('userData', path.join(app.getPath('appData'), 'Anix Desktop'));
 }
 
-// На Linux включаем аппаратное ускорение видео / WebGL / WebGPU (Vulkan/EGL при наличии)
+// На Linux НЕ форсируем Skia Vulkan: на X11 (Linux Mint / Cinnamon / XFCE / MATE) он ломает композитор
+// и сбрасывает рендер в софтовый SwiftShader с дикими лагами. Вместо этого включаем безопасный WebGPU
+// (Dawn), автоопределение X11/Wayland и аппаратное декодирование видео через GL.
 if (IS_LINUX) {
-  app.commandLine.appendSwitch('enable-features', 'VaapiVideoDecoder,Vulkan');
+  app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
+  app.commandLine.appendSwitch('enable-unsafe-webgpu');
+  app.commandLine.appendSwitch('enable-features', 'VaapiVideoDecodeLinuxGL,VaapiIgnoreDriverChecks');
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
 }
 
@@ -40,15 +44,18 @@ ipcMain.handle('titlebar-colors', (e, { color, symbolColor, height = TITLEBAR_H 
   return true;
 });
 
-// Системная прозрачность/стекло ОС: Windows (EnableTransparency в Personalize), macOS (Reduce Transparency), Linux (prefers-reduced-transparency)
+// Системная прозрачность/стекло ОС:
+// - Windows: EnableTransparency в Personalize (0 -> выкл, 1 -> вкл)
+// - macOS: Reduce Transparency (false -> вкл, true -> выкл)
+// - Linux: только окружения с реальным системным размытием композитора (Hyprland или KDE Plasma KWin с включённым blur);
+//   Cinnamon (Linux Mint), XFCE, MATE, GNOME и прочие без системного стекла -> явно false.
 function readDesktopSystemGlass() {
   try {
     if (nativeTheme && nativeTheme.shouldUseHighContrastColors) return false;
     if (IS_WIN) {
       const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize', '/v', 'EnableTransparency'], { encoding: 'utf8', timeout: 800, windowsHide: true });
       const m = /EnableTransparency\s+REG_DWORD\s+0x([0-9a-f]+)/i.exec(out);
-      if (m) return parseInt(m[1], 16) !== 0;
-      return true;
+      return m ? parseInt(m[1], 16) !== 0 : false;
     }
     if (IS_MAC) {
       if (systemPreferences && typeof systemPreferences.getUserDefault === 'function') {
@@ -56,8 +63,22 @@ function readDesktopSystemGlass() {
       }
       return true;
     }
-  } catch { /* fallback to CSS media query */ }
-  return null;
+    if (IS_LINUX) {
+      if (process.env.HYPRLAND_INSTANCE_SIGNATURE) return true;
+      const de = `${process.env.XDG_CURRENT_DESKTOP || ''} ${process.env.DESKTOP_SESSION || ''}`.toLowerCase();
+      if (de.includes('kde') || de.includes('plasma')) {
+        const home = process.env.HOME || '';
+        const kwinrc = path.join(home, '.config', 'kwinrc');
+        if (home && fs.existsSync(kwinrc)) {
+          const txt = fs.readFileSync(kwinrc, 'utf8');
+          if (/blurEnabled\s*=\s*false/i.test(txt)) return false;
+          if (/blurEnabled\s*=\s*true/i.test(txt)) return true;
+        }
+      }
+      return false;
+    }
+  } catch { /* fallback below */ }
+  return false;
 }
 
 let lastSystemGlass = readDesktopSystemGlass();

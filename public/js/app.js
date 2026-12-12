@@ -210,7 +210,9 @@ async function main() {
     try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
   });
   idle(() => {
-    preloadLottie(); // анимации интерфейса — заранее, в простое
+    if (!prefs.get('ECONOMY_MODE') && !prefs.get('REDUCED_FX') && prefs.get('UI_ANIMATIONS') !== false) {
+      preloadLottie(); // анимации интерфейса — заранее, в простое
+    }
     preloadIcons(); // иконки страницы аниме и шапок — заранее
   });
   setTimeout(startupUpdateCheck, 2200); // вышла ли новая версия — когда первый экран загрузился (update.js)

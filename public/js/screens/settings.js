@@ -30,7 +30,7 @@ import {
   detectSeason, getSeasonMode, getActiveSeason, setSeasonMode,
 } from '../winter.js';
 import {
-  QUICK_STRIP_LISTS, QUICK_STRIP_POSITIONS,
+  QUICK_STRIP_LISTS, QUICK_STRIP_POSITIONS, quickStripListLabel,
   QUICK_STRIP_SCALE_MIN, QUICK_STRIP_SCALE_MAX, QUICK_STRIP_SCALE_STEP, QUICK_STRIP_SCALE_PRESETS,
   getQuickStripPos, setQuickStripPos, getQuickStripScale, setQuickStripScale,
   isQuickStripPinned, setQuickStripPinned, resetQuickStripSettings,
@@ -95,14 +95,71 @@ function navTabsEditorDialog(onDone) {
 
   const paintPreview = (items) => {
     const visible = items.filter((x) => !x.hidden);
+    const nav = getNavLayout();
+    const compact = !!prefs.get('COMPACT_NAV');
+    previewWrap.dataset.previewNav = nav;
+    previewWrap.classList.toggle('is-compact', compact);
+
+    const makeItem = (entry, i) => {
+      const label = entry.label || t(entry.titleKey);
+      const isAct = i === 0;
+      const ic = icon(isAct ? (entry.iconOn || entry.icon) : entry.icon, 'sm');
+      if (nav === 'bottom') {
+        return h('div', { class: `nav-ed-preview-item${isAct ? ' active' : ''}` },
+          h('span', { class: 'nav-ed-pill' }, ic),
+          compact ? null : h('span', { class: 'nav-ed-lbl' }, label));
+      }
+      if (nav === 'capsule') {
+        return h('div', { class: `nav-ed-preview-item${isAct ? ' active' : ''}` },
+          ic,
+          (!compact && isAct) ? h('span', { class: 'nav-ed-lbl' }, label) : null);
+      }
+      return h('div', { class: `nav-ed-preview-item${isAct ? ' active' : ''}` },
+        ic,
+        compact ? null : h('span', { class: 'nav-ed-lbl' }, label));
+    };
+
+    const navLabel = NAV_LABELS[nav] || nav;
+    const head = h('div', { class: 'nav-ed-preview-cap' }, `Стиль: ${navLabel}${compact ? ' · только значки' : ''}`);
+
+    if (nav === 'capsule') {
+      previewWrap.replaceChildren(
+        head,
+        h('div', { class: 'nav-ed-preview-capsule-wrap' },
+          h('div', { class: 'nav-ed-preview-bar' }, ...visible.map(makeItem)),
+          h('div', { class: 'nav-ed-preview-search', 'aria-hidden': 'true' }, icon('ic_search', 'sm'))),
+      );
+      return;
+    }
+
+    if (nav === 'side') {
+      previewWrap.replaceChildren(
+        head,
+        h('div', { class: 'nav-ed-preview-side-frame' },
+          h('div', { class: 'nav-ed-preview-bar is-side' },
+            h('span', { class: 'nav-ed-preview-dot', 'aria-hidden': 'true' }),
+            ...visible.map(makeItem)),
+          h('div', { class: 'nav-ed-preview-mock', 'aria-hidden': 'true' },
+            h('div', { class: 'nav-ed-mock-bar' }),
+            h('div', { class: 'nav-ed-mock-grid' }, h('i'), h('i'), h('i'), h('i')))),
+      );
+      return;
+    }
+
+    if (nav === 'top') {
+      previewWrap.replaceChildren(
+        head,
+        h('div', { class: 'nav-ed-preview-bar' },
+          h('span', { class: 'nav-ed-preview-dot', 'aria-hidden': 'true' }),
+          ...visible.map(makeItem)),
+      );
+      return;
+    }
+
+    // bottom и dock
     previewWrap.replaceChildren(
-      h('div', { class: 'nav-ed-preview-bar' },
-        ...visible.map((entry, i) => {
-          const label = entry.label || t(entry.titleKey);
-          return h('div', { class: `nav-ed-preview-item${i === 0 ? ' active' : ''}` },
-            icon(i === 0 ? (entry.iconOn || entry.icon) : entry.icon, 'sm'),
-            h('span', null, label));
-        })),
+      head,
+      h('div', { class: 'nav-ed-preview-bar' }, ...visible.map(makeItem)),
     );
   };
 
@@ -449,6 +506,10 @@ function lookSection(onCleanup) {
         glassAutoHint.textContent = 'На Android TV в режиме «Авто» стекло отключено для максимальной плавности; его можно включить вручную выше.';
       } else if (g.systemReason === 'unsupported') {
         glassAutoHint.textContent = 'Текущий браузер или устройство не поддерживает аппаратное размытие фона.';
+      } else if (g.systemReason === 'low-end') {
+        glassAutoHint.textContent = 'На устройстве с ограниченными ресурсами стекло в режиме «Авто» выключено для высокой плавности; при желании выберите «Мягкое» или «Жидкое» вручную.';
+      } else if (g.systemReason === 'no-system-glass') {
+        glassAutoHint.textContent = 'Текущая ОС или браузер не сообщает о системном стекле — по умолчанию выключено. Можно включить «Мягкое» или «Жидкое» вручную выше.';
       } else if (g.systemReason === 'android-legacy') {
         glassAutoHint.textContent = 'На Android ниже 12 в режиме «Авто» стекло выключено; при желании выберите «Мягкое» или «Жидкое» вручную.';
       } else {
@@ -456,7 +517,9 @@ function lookSection(onCleanup) {
           ? 'В системе Android выключено размытие окон (или активна экономия заряда) — стекло автоматически отключено.'
           : g.platform === 'windows'
             ? 'В Windows отключены «Эффекты прозрачности» — стекло автоматически выключено.'
-            : `В системе ${platName} включено понижение прозрачности или высокая контрастность — стекло автоматически отключено.`;
+            : g.platform === 'linux'
+              ? 'В текущем окружении Linux не активно системное размытие композитора — стекло автоматически выключено (можно включить вручную выше).'
+              : `В системе ${platName} включено понижение прозрачности или высокая контрастность — стекло автоматически отключено.`;
       }
     } else {
       glassAutoHint.hidden = true;
@@ -786,14 +849,14 @@ function lookSection(onCleanup) {
   }, 'Сброс');
   const qsEnabledCb = h('input', { type: 'checkbox' });
   const qsPinCb = h('input', { type: 'checkbox' });
-  const qsListBtns = QUICK_STRIP_LISTS.map(([id, lbl, dot]) => h('button', {
+  const qsListBtns = QUICK_STRIP_LISTS.map(([id, , dot]) => h('button', {
     class: 'scale-chip quick-list-chip', type: 'button', dataset: { list: id },
     onclick: () => {
       prefs.set('QUICK_STRIP_LIST', id);
       window.dispatchEvent(new CustomEvent('quick-strip-changed'));
       paintQs();
     },
-  }, h('span', { class: 'dot', style: { background: dot } }), lbl));
+  }, h('span', { class: 'dot', style: { background: dot } }), h('span', { class: 'ql-lbl' }, quickStripListLabel(id))));
   const qsPosBtns = QUICK_STRIP_POSITIONS.map(([id, lbl]) => h('button', {
     class: 'scale-chip', type: 'button', dataset: { pos: id },
     onclick: () => { setQuickStripPos(id); paintQs(); },
@@ -812,7 +875,7 @@ function lookSection(onCleanup) {
   const paintQs = () => {
     const on = !!prefs.get('QUICK_STRIP_ENABLED');
     const listId = String(prefs.get('QUICK_STRIP_LIST') || '1');
-    const listLbl = (QUICK_STRIP_LISTS.find(([k]) => k === listId) || QUICK_STRIP_LISTS[0])[1];
+    const listLbl = quickStripListLabel(listId);
     const pos = getQuickStripPos();
     const scale = getQuickStripScale();
     const pinned = isQuickStripPinned();
@@ -824,7 +887,11 @@ function lookSection(onCleanup) {
     qsOptsWrap.classList.toggle('off', !on);
     qsSub.textContent = on ? `${listLbl} · ${posLbl} · ${scale}%${pinned ? ' · Закреплена' : ''}` : 'Выключена';
     qsReset.hidden = pos === 'auto' && scale === 100 && pinned === false;
-    qsListBtns.forEach((b) => b.classList.toggle('on', b.dataset.list === listId));
+    qsListBtns.forEach((b) => {
+      b.classList.toggle('on', b.dataset.list === listId);
+      const l = b.querySelector('.ql-lbl');
+      if (l) l.textContent = quickStripListLabel(b.dataset.list);
+    });
     qsPosBtns.forEach((b) => b.classList.toggle('on', b.dataset.pos === pos));
     qsScaleBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === scale));
   };
@@ -1030,11 +1097,25 @@ function upscaleItems() {
     trtSetting(),
     choice('ic_tune_variant', 'Резкость на ручном уровне', SHARPNESS.map((v) => [v, SHARP_LABEL[v]]), () => prefs.get('UPSCALE_SHARP') || 'normal', (v) => prefs.set('UPSCALE_SHARP', v)),
     // бенчмарк: каждая модель на 480p / 720p / 1080p (WebGPU и TensorRT) — по нему «Авто» берёт лучшую, что успевает
-    item('ic_play_speed', 'Проверить видеокарту', benchInfo() && !benchInfo().partial ? `Проверено ${new Date(benchInfo().at).toLocaleDateString('ru-RU')} — нажмите, чтобы повторить` : 'Подобрать модели улучшения под видеокарту · несколько секунд', async () => {
-      const r = await benchRunDialog();
-      toast(r ? 'Готово — «Авто» будет брать лучшую модель, которая успевает' : 'Проверка остановлена');
-      if (r) benchResultsDialog();
-    }),
+    (() => {
+      const benchSubText = () => (benchInfo() && !benchInfo().partial
+        ? `Проверено ${new Date(benchInfo().at).toLocaleDateString('ru-RU')} — нажмите, чтобы повторить`
+        : 'Подобрать модели улучшения под видеокарту · несколько секунд');
+      const benchBtn = item('ic_play_speed', 'Проверить видеокарту', benchSubText(), async () => {
+        const r = await benchRunDialog();
+        if (r && r.error) {
+          toast(`Не удалось проверить видеокарту: ${r.error}`);
+          return;
+        }
+        toast(r ? 'Готово — «Авто» будет брать лучшую модель, которая успевает' : 'Проверка остановлена');
+        if (r) {
+          const sub = benchBtn.querySelector('.sub');
+          if (sub) sub.textContent = benchSubText();
+          benchResultsDialog();
+        }
+      });
+      return benchBtn;
+    })(),
     item('ic_info_outline', 'Результаты проверки', 'Сколько мс на кадр занимает каждая модель', () => benchResultsDialog()),
   ];
 }

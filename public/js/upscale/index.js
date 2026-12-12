@@ -49,31 +49,35 @@ function calibrate(device) {
   if (!calibrating) {
     calibrating = (async () => {
       const spec = await loadModel('janai-v31-perf');
-      // телефон — кадр текстурой: VideoFrame из холста там как внешняя текстура не принимается (bench.js testTexture)
-      const up = await createUpscaler(spec, ANDROID ? { input: 'texture' } : {});
       const W = 640; const H = 360;
-      up.setSize(W, H);
       const cv = new OffscreenCanvas(W, H); const cx = cv.getContext('2d');
       cx.fillStyle = '#7a5'; cx.fillRect(0, 0, W, H); cx.fillStyle = '#123'; cx.fillRect(W / 4, H / 4, W / 2, H / 2);
-      let frame;
-      if (ANDROID) {
-        frame = device.createTexture({ size: [W, H], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
-        device.queue.copyExternalImageToTexture({ source: cv }, { texture: frame }, [W, H]);
-        frame.close = () => frame.destroy();
-      } else frame = new VideoFrame(cv, { timestamp: 0 });
-      const run = async () => {
-        const e = device.createCommandEncoder(); up.encode(e, frame);
-        const t0 = performance.now(); device.queue.submit([e.finish()]);
-        await device.queue.onSubmittedWorkDone();
-        return performance.now() - t0;
+      const runWith = async (useTex) => {
+        const up = await createUpscaler(spec, useTex ? { input: 'texture' } : {});
+        up.setSize(W, H);
+        let frame;
+        if (useTex) {
+          frame = device.createTexture({ size: [W, H], format: 'rgba8unorm', usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+          device.queue.copyExternalImageToTexture({ source: cv }, { texture: frame }, [W, H]);
+          frame.close = () => frame.destroy();
+        } else {
+          frame = new VideoFrame(cv, { timestamp: 0 });
+        }
+        const run = async () => {
+          const e = device.createCommandEncoder(); up.encode(e, frame);
+          const t0 = performance.now(); device.queue.submit([e.finish()]);
+          await device.queue.onSubmittedWorkDone();
+          return performance.now() - t0;
+        };
+        try {
+          await run();
+          const ts = []; for (let i = 0; i < 4; i++) { if (ANDROID) await new Promise((ok) => setTimeout(ok, 100)); ts.push(await run()); }
+          ts.sort((a, b) => a - b);
+          return (spec.macs * W * H) / (((ts[1] + ts[2]) / 2) / 1000);
+        } finally { frame.close(); up.destroy(); }
       };
-      try {
-        await run();
-        // телефон: между прогонами — кадр экрану (видеокарта не прерывает работу ради него)
-        const ts = []; for (let i = 0; i < 4; i++) { if (ANDROID) await new Promise((ok) => setTimeout(ok, 100)); ts.push(await run()); }
-        ts.sort((a, b) => a - b);
-        return (spec.macs * W * H) / (((ts[1] + ts[2]) / 2) / 1000);
-      } finally { frame.close(); up.destroy(); }
+      if (ANDROID) return runWith(true);
+      try { return await runWith(false); } catch { return runWith(true); }
     })();
     calibrating.catch(() => { calibrating = null; });
   }

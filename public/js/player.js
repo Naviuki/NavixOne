@@ -1078,7 +1078,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     up.benchStart();
     const r = await benchRunDialog();
     up.benchFinished();
-    toast(r ? 'Готово — «Авто» будет брать лучшую модель, которая успевает' : 'Проверка остановлена');
+    if (r && r.error) toast(`Не удалось проверить видеокарту: ${r.error}`);
+    else toast(r ? 'Готово — «Авто» будет брать лучшую модель, которая успевает' : 'Проверка остановлена');
     if (playing && ov.isConnected) video.play().catch(() => {});
   }
   function targetRows() {

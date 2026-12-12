@@ -7,7 +7,7 @@
 #
 # Автоматический релиз:
 #   При пуше версии в main (auto-release.yml) или пуше тега vX.Y.Z:
-#   git tag -a v1.2.5 -m "NavixOne 1.2.5" && git push origin v1.2.5
+#   git tag -a v1.2.6 -m "NavixOne 1.2.6" && git push origin v1.2.6
 #
 # Ручной запуск (Actions → Build & Release NavixOne → Run workflow):
 #   - platforms: all или через запятую (windows,macos,linux,android,ios)
@@ -125,6 +125,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Кэш Electron и electron-builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~\AppData\Local\electron\Cache
+            ~\AppData\Local\electron-builder\Cache
+          key: win-electron-${{ hashFiles('package.json', 'package-lock.json') }}
+          restore-keys: |
+            win-electron-
       - name: Установка зависимостей
         shell: pwsh
         run: |
@@ -148,6 +157,33 @@ jobs:
             Write-Warning "Повтор загрузки Electron ($i/3)..."
             Start-Sleep -Seconds (5 * $i)
           }
+      - name: Кэш модуля NVIDIA TensorRT (anix-trt.exe)
+        id: trt_cache
+        uses: actions/cache@v4
+        with:
+          path: trt/bin/anix-trt.exe
+          key: win-trt-v2-${{ hashFiles('trt/anix-trt.cu', 'trt/build.js') }}
+      - name: Сборка модуля NVIDIA TensorRT (anix-trt.exe)
+        if: steps.trt_cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          for ($i = 1; $i -le 2; $i++) {
+            node trt/build.js
+            if ($LASTEXITCODE -eq 0 -and (Test-Path trt/bin/anix-trt.exe)) { break }
+            if ($i -eq 2) { Write-Error "Не удалось собрать trt/bin/anix-trt.exe"; exit 1 }
+            Write-Warning "Повтор сборки anix-trt.exe ($i/2)..."
+            Start-Sleep -Seconds 10
+          }
+      - name: Проверка наличия anix-trt.exe
+        shell: pwsh
+        run: |
+          if (-not (Test-Path trt/bin/anix-trt.exe)) {
+            Write-Error "Отсутствует trt/bin/anix-trt.exe — Windows-сборка не может быть упакована без модуля TensorRT"
+            exit 1
+          }
+          $sz = [Math]::Round((Get-Item trt/bin/anix-trt.exe).Length / 1MB, 2)
+          Write-Host "anix-trt.exe готов ($sz МБ)"
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         shell: pwsh
         env:
@@ -201,6 +237,15 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Кэш Electron и electron-builder
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/electron
+            ~/.cache/electron-builder
+          key: linux-electron-${{ hashFiles('package.json', 'package-lock.json') }}
+          restore-keys: |
+            linux-electron-
       - name: Установка зависимостей
         run: |
           for i in 1 2 3; do

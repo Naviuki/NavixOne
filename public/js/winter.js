@@ -527,8 +527,9 @@ class SeasonCanvasEngine {
   resize() {
     const w = Math.max(320, window.innerWidth || 1024);
     const h = Math.max(320, window.innerHeight || 768);
-    // Ограничение DPR до 1.5 экономит 4× fill-rate на экранах 3x–4x при сохранении чёткости частиц
-    const dpr = Math.min(window.devicePixelRatio || 1, 1.5);
+    // Ограничение DPR экономит fill-rate на HiDPI и слабых GPU при сохранении чёткости частиц
+    const lowEnd = (navigator.hardwareConcurrency || 4) <= 4 || w <= 680;
+    const dpr = Math.min(window.devicePixelRatio || 1, lowEnd ? 1 : 1.25);
     if (w === this.w && h === this.h && dpr === this.dpr) return;
     this.w = w;
     this.h = h;
@@ -752,15 +753,21 @@ function removeLayers() {
   cachedInPlayer = null;
 }
 
+function isFxDisabled() {
+  const root = document.documentElement;
+  return root.classList.contains('reduced-fx') || root.classList.contains('economy');
+}
+
 export function applySeason() {
   const season = getActiveSeason();
   const root = document.documentElement;
-  root.classList.toggle('seasonal-theme', !!season);
-  root.classList.toggle('winter-theme', season === 'winter');
-  if (season) root.dataset.season = season;
+  const fxOff = isFxDisabled();
+  root.classList.toggle('seasonal-theme', !!season && !fxOff);
+  root.classList.toggle('winter-theme', season === 'winter' && !fxOff);
+  if (season && !fxOff) root.dataset.season = season;
   else delete root.dataset.season;
 
-  if (!season) {
+  if (!season || fxOff) {
     removeLayers();
     root.classList.remove('winter-paused', 'season-paused');
     return null;
@@ -824,9 +831,23 @@ export function initWinter() {
     const mq = matchMedia('(prefers-reduced-motion: reduce)');
     if (mq.addEventListener) mq.addEventListener('change', syncPauseState);
   } catch { /* ignore */ }
-  // При смене светлой/тёмной темы обновляем палитру кэшированных спрайтов
-  new MutationObserver(() => { engine?.refreshSprites(); })
-    .observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+  // При смене светлой/тёмной темы обновляем спрайты; при переключении economy / reduced-fx монтируем или полностью выгружаем сезонные слои
+  let lastFxOff = isFxDisabled();
+  new MutationObserver((records) => {
+    for (let i = 0; i < records.length; i++) {
+      const attr = records[i].attributeName;
+      if (attr === 'data-theme') engine?.refreshSprites();
+      if (attr === 'class') {
+        const nowOff = isFxDisabled();
+        if (nowOff !== lastFxOff) {
+          lastFxOff = nowOff;
+          applySeason();
+        } else {
+          syncPauseState();
+        }
+      }
+    }
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'class'] });
   // Реагируем только на появление/скрытие оверлея плеера
   const hasPlayerNode = (list) => {
     for (let i = 0; i < list.length; i++) {

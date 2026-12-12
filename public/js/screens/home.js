@@ -20,7 +20,13 @@ export function releaseList(load, { empty, rank = false, remember = null } = {})
 // --- Своя вкладка (localStorage) ---
 const CF_KEY = 'anixart.db.customFilter';
 export function getCustomFilter() { try { return JSON.parse(localStorage.getItem(CF_KEY) || 'null'); } catch { return null; } }
-export function setCustomFilter(f) { try { if (f) localStorage.setItem(CF_KEY, JSON.stringify(f)); else localStorage.removeItem(CF_KEY); } catch { /* ignore */ } }
+export function setCustomFilter(f) {
+  try {
+    if (f) localStorage.setItem(CF_KEY, JSON.stringify(f));
+    else localStorage.removeItem(CF_KEY);
+    window.dispatchEvent(new CustomEvent('custom-filter-changed'));
+  } catch { /* ignore */ }
+}
 
 // Поля формы фильтра → тело запроса filter
 export function formToRequest(f) {
@@ -124,6 +130,7 @@ registerScreen('tab:home', (_p, ctx) => {
         const firstTab = bar.querySelector('.tab');
         if (firstTab) firstTab.textContent = customName;
         tb.resync?.();
+        window.dispatchEvent(new CustomEvent('custom-filter-changed'));
         toast('Сохранено', { ok: true });
       }
     } },

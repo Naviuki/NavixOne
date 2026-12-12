@@ -25,6 +25,9 @@ final class WebViewController: UIViewController,
   private var exportTempURL: URL?
   private var lastResumeCheck: TimeInterval = 0
   private var isRecovering = false
+  private var wasBackgrounded = false
+  private var needsReloadOnForeground = false
+  private var recoveryRetries = 0
 
   override var preferredStatusBarStyle: UIStatusBarStyle {
     isDarkTheme ? .lightContent : .darkContent
@@ -134,8 +137,9 @@ final class WebViewController: UIViewController,
     wv.navigationDelegate = self
     wv.uiDelegate = self
     let bg = UIColor(red: 18/255, green: 18/255, blue: 18/255, alpha: 1)
-    wv.isOpaque = true
-    wv.backgroundColor = bg
+    // isOpaque = false убирает системный белый фон WebKit при сбросе WebContent-процесса в фоне
+    wv.isOpaque = false
+    wv.backgroundColor = .clear
     wv.scrollView.backgroundColor = bg
     wv.scrollView.contentInsetAdjustmentBehavior = .never
     wv.scrollView.bounces = false
@@ -163,6 +167,16 @@ final class WebViewController: UIViewController,
       name: UIAccessibility.reduceTransparencyStatusDidChangeNotification,
       object: nil
     )
+    NotificationCenter.default.addObserver(
+      self,
+      selector: #selector(onAppDidEnterBackground),
+      name: UIApplication.didEnterBackgroundNotification,
+      object: nil
+    )
+  }
+
+  @objc private func onAppDidEnterBackground() {
+    handleDidEnterBackground()
   }
 
   @objc private func onReduceTransparencyChanged() {
@@ -191,23 +205,38 @@ final class WebViewController: UIViewController,
 
   // MARK: - Foreground Resume Recovery
 
-  /// Вызывается при возврате из фона: проверяет локальный сервер и живость WKWebView,
-  /// чтобы приложение никогда не оставалось на пустом сером/белом экране.
-  func handleForegroundResume() {
+  func handleDidEnterBackground() {
+    DispatchQueue.main.async { [weak self] in
+      self?.wasBackgrounded = true
+    }
+  }
+
+  /// Вызывается при возврате из фона: проверяет локальный сервер (реальным /__ping) и живость WKWebView,
+  /// чтобы приложение никогда не оставалось на пустом белом/сером экране.
+  func handleForegroundResume(force: Bool = false) {
     DispatchQueue.main.async { [weak self] in
       guard let self = self, let srv = self.server, self.webView != nil else { return }
+      let urgent = force || self.needsReloadOnForeground || !self.webLoaded
       let now = ProcessInfo.processInfo.systemUptime
-      if now - self.lastResumeCheck < 0.8 || self.isRecovering { return }
+      if !urgent && (now - self.lastResumeCheck < 0.6 || self.isRecovering) { return }
       self.lastResumeCheck = now
+      let shouldProbe = self.wasBackgrounded || urgent
+      self.wasBackgrounded = false
 
-      srv.ensureRunning { [weak self] port in
-        guard let self = self, let wv = self.webView, port > 0 else { return }
+      srv.ensureRunning(forceProbe: shouldProbe) { [weak self] port in
+        guard let self = self, let wv = self.webView else { return }
+        guard port > 0 else {
+          self.scheduleRetryRecovery()
+          return
+        }
         let currentURL = wv.url
-        let needsLoad = !self.webLoaded
+        let needsLoad = self.needsReloadOnForeground
+          || !self.webLoaded
           || currentURL == nil
           || currentURL?.absoluteString == "about:blank"
           || currentURL?.port != Int(port)
         if needsLoad {
+          self.needsReloadOnForeground = false
           self.reloadLocalApp(port: port)
           return
         }
@@ -220,18 +249,41 @@ final class WebViewController: UIViewController,
           self.reloadLocalApp(port: port)
         }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
           if !settled { triggerRecover() }
         }
 
-        wv.evaluateJavaScript("window.__anixAlive ? window.__anixAlive() : false") { result, error in
+        let healthCheck = "Boolean(window.__anixAlive && window.__anixAlive() && document.readyState === 'complete' && document.body && document.body.childElementCount > 0)"
+        wv.evaluateJavaScript(healthCheck) { result, error in
           if settled { return }
           if error != nil || (result as? Bool) != true {
             triggerRecover()
           } else {
             settled = true
+            self.recoveryRetries = 0
           }
         }
+      }
+    }
+  }
+
+  private func scheduleRetryRecovery() {
+    guard recoveryRetries < 4 else {
+      isRecovering = false
+      return
+    }
+    recoveryRetries += 1
+    let delay = Double(recoveryRetries) * 0.45
+    DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+      guard let self = self else { return }
+      if UIApplication.shared.applicationState == .background {
+        self.needsReloadOnForeground = true
+        self.isRecovering = false
+        return
+      }
+      self.server?.ensureRunning(forceProbe: true) { [weak self] p in
+        if p > 0 { self?.reloadLocalApp(port: p) }
+        else { self?.scheduleRetryRecovery() }
       }
     }
   }
@@ -240,9 +292,15 @@ final class WebViewController: UIViewController,
     guard let url = URL(string: "http://127.0.0.1:\(port)/") else { return }
     isRecovering = true
     webLoaded = false
-    webView?.load(URLRequest(url: url))
-    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-      self?.isRecovering = false
+    needsReloadOnForeground = false
+    let req = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 15)
+    webView?.load(req)
+    DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
+      guard let self = self else { return }
+      if self.isRecovering && !self.webLoaded {
+        self.isRecovering = false
+        self.scheduleRetryRecovery()
+      }
     }
   }
 
@@ -251,6 +309,8 @@ final class WebViewController: UIViewController,
   func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
     webLoaded = true
     isRecovering = false
+    needsReloadOnForeground = false
+    recoveryRetries = 0
     if let link = pendingDeepLink {
       let escaped = jsString(link)
       evalJS("window.__anixPendingLink = \(escaped); window.__anixDeepLink && window.__anixDeepLink(\(escaped));")
@@ -262,29 +322,29 @@ final class WebViewController: UIViewController,
     if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
     logger.warning("Provisional navigation failed (\(nsErr.localizedDescription)) — retrying after server check")
     webLoaded = false
-    DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
-      guard let self = self else { return }
-      self.server?.ensureRunning { [weak self] p in
-        if p > 0 { self?.reloadLocalApp(port: p) }
-      }
-    }
+    isRecovering = false
+    scheduleRetryRecovery()
+  }
+
+  func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    let nsErr = error as NSError
+    if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled { return }
+    logger.warning("Navigation failed (\(nsErr.localizedDescription)) — retrying after server check")
+    webLoaded = false
+    isRecovering = false
+    scheduleRetryRecovery()
   }
 
   func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    logger.warning("WKWebView content process terminated — ensuring server & reloading")
+    logger.warning("WKWebView content process terminated")
     webLoaded = false
-    if let srv = server {
-      srv.ensureRunning { [weak self] p in
-        guard let self = self else { return }
-        if p > 0 {
-          self.reloadLocalApp(port: p)
-        } else {
-          self.webView?.reload()
-        }
-      }
-    } else {
-      webView.reload()
+    isRecovering = false
+    needsReloadOnForeground = true
+    // Если процесс убит iOS в фоне — НЕ перезагружаем до возврата на экран (в фоне сокет и WebKit заморожены)
+    if UIApplication.shared.applicationState == .background {
+      return
     }
+    handleForegroundResume(force: true)
   }
 
   func webView(
@@ -369,7 +429,7 @@ final class WebViewController: UIViewController,
         ? UIColor(red: 18/255, green: 18/255, blue: 18/255, alpha: 1)
         : UIColor(red: 245/255, green: 245/255, blue: 245/255, alpha: 1)
       view.backgroundColor = bg
-      webView?.backgroundColor = bg
+      webView?.backgroundColor = .clear
       webView?.scrollView.backgroundColor = bg
       setNeedsStatusBarAppearanceUpdate()
     case "consumeDeepLink":

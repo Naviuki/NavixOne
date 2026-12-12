@@ -38,8 +38,12 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   }
 
+  func sceneDidEnterBackground(_ scene: UIScene) {
+    webVC?.handleDidEnterBackground()
+  }
+
   func sceneWillEnterForeground(_ scene: UIScene) {
-    webVC?.handleForegroundResume()
+    webVC?.handleForegroundResume(force: true)
   }
 
   func sceneDidBecomeActive(_ scene: UIScene) {

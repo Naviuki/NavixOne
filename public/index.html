@@ -77,10 +77,11 @@
           }
         } else {
           var reducedT = matchMedia('(prefers-reduced-transparency: reduce)').matches || matchMedia('(prefers-contrast: more)').matches || window.__ANIX_REDUCE_TRANSPARENCY__ === true;
+          var lowEnd = ((navigator.hardwareConcurrency || 0) > 0 && navigator.hardwareConcurrency <= 2) || ((navigator.deviceMemory || 0) > 0 && navigator.deviceMemory <= 2);
           var nativeG = typeof window.__ANIX_SYSTEM_GLASS__ === 'boolean'
             ? window.__ANIX_SYSTEM_GLASS__
             : (window.anixartNative && typeof window.anixartNative.systemGlass === 'function' ? window.anixartNative.systemGlass() : null);
-          if (!reducedT && nativeG === true) {
+          if (!reducedT && !lowEnd && nativeG === true) {
             document.documentElement.dataset.glass = 'liquid';
           }
         }

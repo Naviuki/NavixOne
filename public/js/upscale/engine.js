@@ -12,20 +12,35 @@ let gpu = null; // { adapter, device, f16 }
 
 export async function getGpu() {
   if (gpu) return gpu;
-  if (!navigator.gpu) throw new Error('WebGPU недоступен');
-  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
-  if (!adapter) throw new Error('Видеокарта не поддерживает WebGPU');
-  const f16 = adapter.features.has('shader-f16');
-  const L = adapter.limits;
-  const device = await adapter.requestDevice({
-    requiredFeatures: f16 ? ['shader-f16'] : [],
-    requiredLimits: {
-      maxStorageBufferBindingSize: L.maxStorageBufferBindingSize,
-      maxBufferSize: L.maxBufferSize,
-      maxComputeWorkgroupStorageSize: L.maxComputeWorkgroupStorageSize,
-      maxStorageBuffersPerShaderStage: L.maxStorageBuffersPerShaderStage,
-    },
-  });
+  if (!navigator.gpu) throw new Error('WebGPU недоступен в этом окружении');
+  let adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }).catch(() => null);
+  if (!adapter) adapter = await navigator.gpu.requestAdapter().catch(() => null);
+  if (!adapter) throw new Error('Видеокарта или драйвер не поддерживают WebGPU');
+  const wantsF16 = adapter.features && adapter.features.has('shader-f16');
+  const L = adapter.limits || {};
+  const pickLimits = () => {
+    const out = {};
+    for (const k of ['maxStorageBufferBindingSize', 'maxBufferSize', 'maxComputeWorkgroupStorageSize', 'maxStorageBuffersPerShaderStage']) {
+      if (typeof L[k] === 'number' && Number.isFinite(L[k]) && L[k] > 0) out[k] = L[k];
+    }
+    return out;
+  };
+  let device = null;
+  const attempts = [
+    ...(wantsF16 ? [{ requiredFeatures: ['shader-f16'], requiredLimits: pickLimits() }] : []),
+    { requiredLimits: pickLimits() },
+    ...(wantsF16 ? [{ requiredFeatures: ['shader-f16'] }] : []),
+    {},
+  ];
+  let lastErr = null;
+  for (const desc of attempts) {
+    try {
+      device = await adapter.requestDevice(desc);
+      if (device) break;
+    } catch (e) { lastErr = e; }
+  }
+  if (!device) throw new Error((lastErr && lastErr.message) || 'Не удалось инициализировать WebGPU-устройство');
+  const f16 = !!(device.features && device.features.has('shader-f16'));
   const info = adapter.info || {};
   gpu = { adapter, device, f16, info: { vendor: info.vendor || '', architecture: info.architecture || '', description: info.description || '' } };
   device.lost.then(() => { if (gpu && gpu.device === device) gpu = null; });

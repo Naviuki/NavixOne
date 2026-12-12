@@ -53,27 +53,21 @@ export function readNativeSystemGlass() {
 // Определение поддержки и системного статуса «Жидкого стекла» на всех платформах:
 // — Android 12+ (Google Pixel, One UI, HyperOS и др.): читает системный флаг размытия окон (isCrossWindowBlurEnabled)
 // — iOS / iPadOS / macOS: активно, пока не включено «Понижение прозрачности»
-// — Windows 10/11: читает системный переключатель «Эффекты прозрачности» (EnableTransparency)
-// — Linux / Браузер: активно при поддержке backdrop-filter, если не включено понижение прозрачности / контраст / экономия
+// — Windows 10/11 (десктоп): читает системный переключатель «Эффекты прозрачности» (EnableTransparency)
+// — Linux (десктоп): только при реальном размытии композитора (Hyprland / KDE Plasma blur); Cinnamon/Mint/XFCE/GNOME -> выкл
+// — Браузер без сигнала ОС и слабые устройства (<=2 ядра или <=2 ГБ ОЗУ): по умолчанию выкл (включается вручную в настройках)
 export function getSystemGlassInfo() {
   if (!supportsBackdropBlur()) return { enabled: false, reason: 'unsupported' };
   if (isSystemReduceTransparency()) return { enabled: false, reason: 'reduced' };
   if (isTvDevice()) return { enabled: false, reason: 'tv' };
+  const cores = typeof navigator !== 'undefined' ? Number(navigator.hardwareConcurrency || 0) : 0;
+  const mem = typeof navigator !== 'undefined' ? Number(navigator.deviceMemory || 0) : 0;
+  if ((cores > 0 && cores <= 2) || (mem > 0 && mem <= 2)) return { enabled: false, reason: 'low-end' };
   const nativeSignal = readNativeSystemGlass();
   if (nativeSignal === true) return { enabled: true, reason: 'native-on' };
   if (nativeSignal === false) return { enabled: false, reason: 'native-off' };
   if (APPLE) return { enabled: true, reason: 'apple' };
-  // Мобильный браузер / Android <12: проверяем версию Android (12+) и объём памяти, чтобы не нагружать слабые устройства
-  if (ANDROID || /Android/i.test(_ua)) {
-    const m = /Android\s+(\d+)/i.exec(_ua);
-    const ver = m ? Number(m[1]) : 0;
-    const mem = typeof navigator !== 'undefined' ? Number(navigator.deviceMemory || 0) : 0;
-    if (ver >= 12 && (!mem || mem >= 3)) return { enabled: true, reason: 'android' };
-    return { enabled: false, reason: 'android-legacy' };
-  }
-  if (WINDOWS) return { enabled: true, reason: 'windows' };
-  if (LINUX) return { enabled: true, reason: 'linux' };
-  return { enabled: true, reason: 'web' };
+  return { enabled: false, reason: 'no-system-glass' };
 }
 
 export function systemPrefersLiquidGlass() {

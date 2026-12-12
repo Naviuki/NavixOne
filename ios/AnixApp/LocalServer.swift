@@ -108,8 +108,8 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     }
   }
 
-  /// Проверяет, что локальный сервер активен после выхода из фона; если iOS закрыла сокет — переподнимает на том же порту.
-  func ensureRunning(completion: @escaping (UInt16) -> Void) {
+  /// Проверяет, что локальный сервер активен после выхода из фона; если iOS закрыла или подвесила сокет — переподнимает на том же порту.
+  func ensureRunning(forceProbe: Bool = false, completion: @escaping (UInt16) -> Void) {
     queue.async {
       if self.isStopped {
         DispatchQueue.main.async { completion(0) }
@@ -117,35 +117,74 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       }
       if self.isReady, self.listener != nil, self.port > 0 {
         let p = self.port
-        DispatchQueue.main.async { completion(p) }
-        return
-      }
-      self.pendingWaiters.append(completion)
-      if self.isBinding { return }
-      self.isBinding = true
-      self.isReady = false
-      self.listener?.cancel()
-      self.listener = nil
-      var candidates: [UInt16] = []
-      if self.port > 0 { candidates.append(self.port) }
-      for p in LocalServer.preferredPorts where !candidates.contains(p) {
-        candidates.append(p)
-      }
-      self.tryBindPort(candidates: candidates, index: 0) { [weak self] result in
-        guard let self = self else { return }
-        self.queue.async {
-          self.isBinding = false
-          let resolvedPort: UInt16
-          switch result {
-          case .success(let p): resolvedPort = p
-          case .failure: resolvedPort = 0
-          }
-          let waiters = self.pendingWaiters
-          self.pendingWaiters.removeAll()
-          DispatchQueue.main.async {
-            for cb in waiters { cb(resolvedPort) }
+        if !forceProbe {
+          DispatchQueue.main.async { completion(p) }
+          return
+        }
+        // После сворачивания iOS может молча закрыть TCP-сокет, пока NWListener ещё считает себя .ready.
+        // Делаем быстрый loopback-запрос /__ping и переподнимаем слушатель, если он не отвечает.
+        self.probeLoopback(port: p) { [weak self] alive in
+          guard let self = self else { return }
+          if alive {
+            DispatchQueue.main.async { completion(p) }
+          } else {
+            self.queue.async {
+              self.rebindLocked(completion: completion)
+            }
           }
         }
+        return
+      }
+      self.rebindLocked(completion: completion)
+    }
+  }
+
+  private func probeLoopback(port: UInt16, completion: @escaping (Bool) -> Void) {
+    guard let url = URL(string: "http://127.0.0.1:\(port)/__ping") else {
+      completion(false)
+      return
+    }
+    let cfg = URLSessionConfiguration.ephemeral
+    cfg.timeoutIntervalForRequest = 0.7
+    cfg.timeoutIntervalForResource = 0.9
+    cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
+    let session = URLSession(configuration: cfg)
+    let task = session.dataTask(with: url) { data, response, error in
+      let ok = error == nil
+        && (response as? HTTPURLResponse)?.statusCode == 200
+        && data != nil
+      session.invalidateAndCancel()
+      completion(ok)
+    }
+    task.resume()
+  }
+
+  private func rebindLocked(completion: @escaping (UInt16) -> Void) {
+    if isStopped {
+      DispatchQueue.main.async { completion(0) }
+      return
+    }
+    pendingWaiters.append(completion)
+    if isBinding { return }
+    isBinding = true
+    isReady = false
+    listener?.cancel()
+    listener = nil
+    var candidates: [UInt16] = []
+    if port > 0 { candidates.append(port) }
+    for p in LocalServer.preferredPorts where !candidates.contains(p) {
+      candidates.append(p)
+    }
+    tryBindPort(candidates: candidates, index: 0) { [weak self] result in
+      guard let self = self else { return }
+      self.queue.async {
+        self.isBinding = false
+        let resolvedPort: UInt16
+        switch result {
+        case .success(let p): resolvedPort = p
+        case .failure: resolvedPort = 0
+        }
+        self.flushWaiters(port: resolvedPort)
       }
     }
   }
@@ -172,6 +211,26 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       self.listener = listener
 
       var settled = false
+      let advanceOnError: (Error) -> Void = { [weak self] err in
+        guard let self = self, !settled else { return }
+        settled = true
+        listener.cancel()
+        if self.listener === listener { self.listener = nil }
+        if index < candidates.count {
+          self.tryBindPort(candidates: candidates, index: index + 1, completion: completion)
+        } else {
+          self.isReady = false
+          self.isBinding = false
+          self.flushWaiters(port: 0)
+          DispatchQueue.main.async { completion(.failure(err)) }
+        }
+      }
+
+      self.queue.asyncAfter(deadline: .now() + 2.0) { [weak self] in
+        guard let self = self, !settled, self.listener === listener else { return }
+        advanceOnError(NSError(domain: "LocalServer", code: -2, userInfo: [NSLocalizedDescriptionKey: "Bind timeout"]))
+      }
+
       listener.stateUpdateHandler = { [weak self] state in
         guard let self = self else { return }
         switch state {
@@ -185,19 +244,14 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
             settled = true
             DispatchQueue.main.async { completion(.success(p)) }
           }
+        case .waiting:
+          if settled && self.listener === listener {
+            // Сокет приостановлен ОС (фон) — заставим ensureRunning переподнять его при возврате
+            self.isReady = false
+          }
         case .failed(let err):
           if !settled {
-            settled = true
-            listener.cancel()
-            if self.listener === listener { self.listener = nil }
-            if index < candidates.count {
-              self.tryBindPort(candidates: candidates, index: index + 1, completion: completion)
-            } else {
-              self.isReady = false
-              self.isBinding = false
-              self.flushWaiters(port: 0)
-              DispatchQueue.main.async { completion(.failure(err)) }
-            }
+            advanceOnError(err)
           } else if self.listener === listener {
             // Слушатель оборвался в фоне (iOS приостановила сокет) — сбрасываем флаг, чтобы ensureRunning поднял заново
             self.isReady = false
