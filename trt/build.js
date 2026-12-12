@@ -12,8 +12,24 @@ const path = require('path');
 const TRT_VERSION = '1.7.1.116';
 const SDK_URL = `https://developer.nvidia.com/downloads/trt/rtx_sdk/secure/1.7/tensorrt-rtx-${TRT_VERSION}-windows-amd64-cuda-13.4-release-external.zip`;
 const CUDA_REDIST_BASE = 'https://developer.download.nvidia.com/compute/cuda/redist';
-const CUDA_MANIFESTS = ['redistrib_13.2.0.json', 'redistrib_13.1.0.json', 'redistrib_13.0.2.json', 'redistrib_13.0.0.json'];
-const CUDA_PACKAGES = ['cuda_nvcc', 'cuda_cudart', 'cuda_cccl', 'cuda_crt'];
+// CUDA 13.3+ — первая ветка, чей nvcc поддерживает Visual Studio 2026 (MSVC 19.5x): более старый nvcc падает
+// на её заголовках STL («cudafe++ died with status 0xC0000005»). 13.4.x — та же ветка, что у SDK TensorRT-RTX.
+const CUDA_MANIFESTS = [
+  'redistrib_13.4.3.json',
+  'redistrib_13.4.2.json',
+  'redistrib_13.4.1.json',
+  'redistrib_13.5.1.json',
+  'redistrib_13.5.0.json',
+  'redistrib_13.3.1.json',
+  'redistrib_13.3.0.json',
+  'redistrib_13.2.0.json',
+  'redistrib_13.1.0.json',
+  'redistrib_13.0.2.json',
+  'redistrib_13.0.0.json',
+];
+// с CUDA 13.3 пакет cccl в манифесте называется без префикса cuda_ (скрипт ниже пробует оба имени);
+// libnvvm обязателен: из него nvcc берёт cicc.exe и libdevice.10.bc (nvcc.profile: nvvm/bin, nvvm/libdevice)
+const CUDA_PACKAGES = ['cuda_nvcc', 'libnvvm', 'cuda_cudart', 'cuda_cccl', 'cuda_crt'];
 
 const DIR = __dirname;
 const SDK = process.env.TRT_RTX_DIR || path.join(DIR, 'sdk', `TensorRT-RTX-${TRT_VERSION}`);
@@ -62,7 +78,10 @@ function findInstalledCuda() {
   }
   candidates.push(PORTABLE_CUDA);
   for (const dir of candidates) {
-    if (dir && fs.existsSync(path.join(dir, 'bin', 'nvcc.exe'))) return dir;
+    if (!dir || !fs.existsSync(path.join(dir, 'bin', 'nvcc.exe'))) continue;
+    // у портативного набора cicc.exe/libdevice берутся из пакета libnvvm: набор без них не соберёт
+    if (path.resolve(dir) === path.resolve(PORTABLE_CUDA) && !fs.existsSync(path.join(dir, 'nvvm', 'bin', 'cicc.exe'))) continue;
+    return dir;
   }
   return null;
 }
@@ -75,6 +94,8 @@ function ensurePortableCuda() {
   const tmpDir = path.join(DIR, 'cuda-tmp');
   fs.rmSync(tmpDir, { recursive: true, force: true });
   fs.mkdirSync(tmpDir, { recursive: true });
+  // прошлый неполный набор (например, без libnvvm) не смешиваем с новым
+  fs.rmSync(PORTABLE_CUDA, { recursive: true, force: true });
   fs.mkdirSync(PORTABLE_CUDA, { recursive: true });
 
   let manifest = null;
@@ -90,7 +111,9 @@ function ensurePortableCuda() {
   if (!manifest) throw new Error('Не удалось загрузить манифест CUDA 13.x redist');
 
   for (const pkg of CUDA_PACKAGES) {
-    const rel = manifest[pkg] && manifest[pkg]['windows-x86_64'] && manifest[pkg]['windows-x86_64'].relative_path;
+    // до 13.3 пакет назывался cuda_cccl, начиная с 13.3 — cccl
+    const entry = manifest[pkg] || manifest[pkg.replace(/^cuda_/, '')];
+    const rel = entry && entry['windows-x86_64'] && entry['windows-x86_64'].relative_path;
     if (!rel) continue;
     const zip = path.join(tmpDir, `${pkg}.zip`);
     const ext = path.join(tmpDir, pkg);
@@ -117,7 +140,8 @@ if (!fs.existsSync(path.join(SDK, 'include', 'NvInfer.h'))) {
 }
 
 const vswhere = path.join(process.env['ProgramFiles(x86)'], 'Microsoft Visual Studio', 'Installer', 'vswhere.exe');
-// nvcc CUDA 13.x принимает Visual Studio 2019–2022; если установлена более новая, добавляем -allow-unsupported-compiler
+// nvcc CUDA 13.3+ принимает Visual Studio 2019–2026; на совсем свежих компиляторах -allow-unsupported-compiler
+// снимает проверку версии (с VS 2026 нужный nvcc приходит портативным набором, см. CUDA_MANIFESTS)
 const findVs = (range) => {
   try {
     return execSync(`"${vswhere}" -latest -products * ${range} -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`).toString().trim();
