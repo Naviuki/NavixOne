@@ -152,7 +152,7 @@ const MARK_LABEL = { opening: 'Опенинг', ending: 'Эндинг' };
 // Выбор «пропускать / смотреть» — общий для всех релизов, отдельно для опенинга и эндинга:
 // 'auto' — пропуск сам после короткого отсчёта, 'watch' или не выбрано — кнопки, которые прячутся через 10 с
 const SKIP_PREF = { opening: 'SKIP_OPENING', ending: 'SKIP_ENDING' };
-const SKIP_AUTO_MS = 7000; const WATCH_AUTO_MS = 10000;
+const SKIP_AUTO_MS = 3500; const WATCH_AUTO_MS = 10000;
 const PLAY_HIDE_MS = 1200; // после «плей» и автозапуска панель прячется быстрее обычного
 
 // Веб-плеер: iframe → IFRAME_EMBED_URL + urlencode(url), иначе прямая загрузка с Referer
@@ -351,8 +351,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
 
   // --- Улучшение картинки (апскейл нейросетью, upscale/index.js) и шторка сравнения ---
   const splitKnob = h('div', { class: 'knob' }, icon('ic_compare', 'sm'));
+  const splitLblL = h('span', { class: 'lbl l' }, 'Оригинал');
+  const splitLblR = h('span', { class: 'lbl r' }, 'Улучшено');
   const splitEl = h('div', { class: 'up-split', hidden: true },
-    h('div', { class: 'line' }), splitKnob, h('span', { class: 'lbl l' }, 'Оригинал'), h('span', { class: 'lbl r' }, 'Улучшено'));
+    h('div', { class: 'line' }), splitKnob, splitLblL, splitLblR);
   stage.append(splitEl);
   let upLogged = '';
   let splitVal = 0;
@@ -368,6 +370,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       fg.setSplit(0);
       up.setSplit(v);
     } else {
+      splitVal = 0;
       up.setSplit(0);
       fg.setSplit(0);
     }
@@ -569,8 +572,19 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     paintCenter();
     if (!on) return;
     const sr = stage.getBoundingClientRect(); const cr = cv.getBoundingClientRect();
-    Object.assign(splitEl.style, { left: `${cr.left - sr.left + activeSplit * cr.width}px`, top: `${cr.top - sr.top}px`, height: `${cr.height}px` });
+    const z = cssZoom(stage) || 1;
+    Object.assign(splitEl.style, {
+      left: `${(cr.left - sr.left + activeSplit * cr.width) / z}px`,
+      top: `${(cr.top - sr.top) / z}px`,
+      height: `${cr.height / z}px`,
+    });
+    const rightTag = up.mode !== 'off' && up.activeModelName ? `Улучшено · ${shortName(up.activeModelName)}` : fg.mode !== 'off' ? 'Улучшено · Кадры' : 'Улучшено';
+    if (splitLblR.textContent !== rightTag) splitLblR.textContent = rightTag;
+    splitLblL.style.visibility = activeSplit < 0.12 ? 'hidden' : '';
+    splitLblR.style.visibility = activeSplit > 0.88 ? 'hidden' : '';
   }
+  const splitRo = new ResizeObserver(placeSplit);
+  splitRo.observe(stage);
   splitEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation(); splitEl.setPointerCapture(e.pointerId); splitEl.classList.add('drag');
     const move = (ev) => {
@@ -620,14 +634,42 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     db.putEpisode(cur.ep.releaseId, cur.ep.sourceId, cur.ep.position, { playbackPosition: val, isWatched: true, duration: dur, endingStart, savedAt: Date.now() });
   }
 
+  let hlsLoadPromise = null;
+  function ensureHls() {
+    if (window.Hls) return Promise.resolve(window.Hls);
+    if (!window.MediaSource && !window.ManagedMediaSource) return Promise.resolve(null);
+    if (!hlsLoadPromise) {
+      hlsLoadPromise = new Promise((resolve) => {
+        const s = document.createElement('script');
+        s.src = '/vendor/hls.min.js';
+        s.async = true;
+        s.onload = () => resolve(window.Hls || null);
+        s.onerror = () => { hlsLoadPromise = null; resolve(null); };
+        document.head.appendChild(s);
+      });
+    }
+    return hlsLoadPromise;
+  }
+
   function attach(src) {
     if (hls) { hls.destroy(); hls = null; }
     const isHls = /\.m3u8|:hls:/i.test(decodeURIComponent(src));
-    if (isHls && window.Hls && window.Hls.isSupported()) {
-      hls = new window.Hls({ maxBufferLength: 60, enableWorker: true });
-      hls.on(window.Hls.Events.ERROR, (_e, data) => { if (data.fatal) onFatal(data); });
-      hls.loadSource(src);
-      hls.attachMedia(video);
+    if (isHls && (window.Hls || window.MediaSource || window.ManagedMediaSource)) {
+      const seq = loadSeq;
+      const startHls = (HlsCtor) => {
+        if (seq !== loadSeq || !ov.isConnected) return;
+        if (HlsCtor && HlsCtor.isSupported()) {
+          if (hls) { hls.destroy(); hls = null; }
+          hls = new HlsCtor({ maxBufferLength: 60, enableWorker: true });
+          hls.on(HlsCtor.Events.ERROR, (_e, data) => { if (data.fatal) onFatal(data); });
+          hls.loadSource(src);
+          hls.attachMedia(video);
+        } else {
+          video.src = src;
+        }
+      };
+      if (window.Hls) startHls(window.Hls);
+      else ensureHls().then(startHls);
     } else {
       video.src = src;
     }
@@ -667,6 +709,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     onNextMetadata(() => {
       if (seq !== loadSeq || !ov.isConnected) return;
       recovering = false;
+      scheduleEnrichSkipMarks(seq, cur.ep, res);
       if (pc) { loading = false; pc.sync(true); return; }
       video.currentTime = pos; video.play().catch(() => {});
     });
@@ -757,9 +800,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
 
   // Фоновый добор таймкодов OP/ED (AniList -> AniSkip + строгий AniLibria) с точной подстройкой под длительность и преролл
   function scheduleEnrichSkipMarks(seq, ep, res) {
-    if (res._skipScheduled) return;
-    res._skipScheduled = true;
-    const run = (dur) => enrichSkipMarks(seq, ep, res, dur);
+    if (!res || res._skipEnriched || res._skipInflight) return;
+    const run = (dur) => enrichSkipMarks(ep, res, dur);
     if (Number.isFinite(video.duration) && video.duration > 60) {
       run(video.duration);
       return;
@@ -778,13 +820,13 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const timer = setTimeout(fire, 2500);
   }
 
-  async function enrichSkipMarks(seq, ep, res, duration) {
+  async function enrichSkipMarks(ep, res, duration) {
     const valid = clampMarks(res.skip, duration);
-    if (valid && valid.opening && valid.ending) return;
-    if (res._skipEnriched) return;
-    res._skipEnriched = true;
+    if (valid && valid.opening && valid.ending) { res._skipEnriched = true; return; }
+    if (res._skipEnriched || res._skipInflight) return;
     const epNum = parseEpisodeNumber(ep);
     if (!Number.isFinite(epNum) || epNum <= 0) return;
+    res._skipInflight = true;
     try {
       const q = new URLSearchParams();
       if (release.title_ru) q.set('title', release.title_ru);
@@ -799,17 +841,26 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       if (!r.ok) return;
       const data = await r.json();
       const ext = data && data.skip;
+      // Помечаем завершённым только когда запрашивали с реальной длительностью (или уже нашли оба интервала)
+      if ((Number.isFinite(duration) && duration > 60) || (ext?.opening && ext?.ending)) res._skipEnriched = true;
       if (!ext || (!ext.opening && !ext.ending)) return;
-      if (seq !== loadSeq || !ov.isConnected || !cur || cur.ep !== ep) return;
-      const prev = clampMarks(cur.res.skip, Number.isFinite(video.duration) ? video.duration : duration) || {};
-      cur.res.skip = {
+      const curDur = (ov.isConnected && cur && cur.res === res && Number.isFinite(video.duration) && video.duration > 60) ? video.duration : duration;
+      const prev = clampMarks(res.skip, curDur) || {};
+      res.skip = {
         opening: prev.opening || ext.opening || null,
         ending: prev.ending || ext.ending || null,
       };
-      segKey = '';
-      paintTime();
-      updateSkip();
-    } catch { /* сеть/таймаут — не мешаем воспроизведению */ }
+      if (ov.isConnected && cur && cur.res === res) {
+        segKey = '';
+        paintTime();
+        updateSkip();
+        refreshMenu();
+      }
+    } catch { /* сеть/таймаут — не мешаем воспроизведению и не блокируем повторную попытку */ }
+    finally {
+      res._skipInflight = false;
+      if (ov.isConnected && cur && cur.res === res) refreshMenu();
+    }
   }
 
   // Список-диалог «Воспроизведение» [«Начать с начала», «Продолжить»],
@@ -937,32 +988,37 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   function menuShow(title, build, keepScroll) {
     const top = menu.scrollTop;
     menuPage(title, build());
-    menuCur = { title, build, live: build === mainRows || build === upscaleRows || build === framegenRows, key: upMenuKey() };
+    menuCur = { title, build, live: build === mainRows || build === upscaleRows || build === framegenRows || build === skipRows, key: upMenuKey() };
     if (keepScroll) menu.scrollTop = top;
   }
   // Статус улучшения меняется на каждом замере (мс на кадр) — тогда обновляем только текст строки состояния.
   // Меню перестраиваем, лишь когда поменялось то, что в нём показано (режим, уровень, модель): иначе строки
   // пересоздаются под курсором (мигает hover) и открытая страница сбрасывается. Подписи «тяжело / не потянет»
   // считаются при открытии страницы — у границы они бы переключались от каждого замера.
-  const upMenuKey = () => { const ti = up.trtInfo(); return [up.mode, up.tier, up.status.state, up.debug.stages.join('+'), ti.supported, ti.installed, ti.enabled, ti.failed, !!trtInstalling, fg.mode, fg.smoothness, fg.status.state].join('|'); };
+  const upMenuKey = () => {
+    const ti = up.trtInfo();
+    const m = marksNow();
+    const mk = m ? `${m.opening ? `${Math.round(m.opening.start)}-${Math.round(m.opening.end)}` : ''}/${m.ending ? `${Math.round(m.ending.start)}-${Math.round(m.ending.end)}` : ''}` : '';
+    return [up.mode, up.tier, up.sharpness, up.target, up.status.state, up.debug.stages.join('+'), upCanvas.hidden ? 0 : 1, fg.canvas.hidden ? 0 : 1, ti.supported, ti.installed, ti.enabled, ti.active, ti.failed, !!trtInstalling, fg.mode, fg.smoothness, fg.status.state, splitVal > 0 ? 1 : 0, cur?.res?._skipInflight ? 1 : 0, mk].join('|');
+  };
   function refreshMenu() {
     if (!menu || !menuCur || !menuCur.live) return;
     const k = upMenuKey();
     if (k !== menuCur.key) { menuShow(menuCur.title, menuCur.build, true); return; }
     const b = menu.querySelector('.pm-note b');
-    const txt = menuCur.build === framegenRows ? fg.status.text : up.status.text;
-    if (b && txt) b.textContent = txt;
+    const txt = menuCur.build === framegenRows ? fg.status.text : menuCur.build === skipRows ? null : up.status.text;
+    if (b && txt !== null) { b.textContent = txt || ''; b.style.display = txt ? '' : 'none'; }
   }
   // В комнате переключатели — настройка комнаты: меняет хост, у гостей они неактивны (личная настройка в комнате не действует)
   function skipSwitch(kind, label) {
     const cb = h('input', { type: 'checkbox' });
     if (pc) {
       cb.checked = roomSkip(kind); cb.disabled = !partyIsHost();
-      cb.onchange = () => { setRoomSkip(kind, cb.checked); skipState.countKind = null; updateSkip(); };
+      cb.onchange = () => { setRoomSkip(kind, cb.checked); if (cb.checked && skipState.dismissed === kind) skipState.dismissed = null; skipState.countKind = null; updateSkip(); };
       return h('label', { class: 'pm-row' }, icon('ic_player_rewind_fast', 'sm'), h('span', { class: 'grow' }, label, h('small', null, partyIsHost() ? 'Для всей комнаты' : 'В комнате решает хост')), h('span', { class: 'switch' }, cb, h('span')));
     }
     cb.checked = prefs.get(SKIP_PREF[kind]) === 'auto';
-    cb.onchange = () => { prefs.set(SKIP_PREF[kind], cb.checked ? 'auto' : 'watch'); skipState.countKind = null; updateSkip(); };
+    cb.onchange = () => { prefs.set(SKIP_PREF[kind], cb.checked ? 'auto' : 'watch'); if (cb.checked && skipState.dismissed === kind) skipState.dismissed = null; skipState.countKind = null; updateSkip(); };
     return h('label', { class: 'pm-row' }, icon('ic_player_rewind_fast', 'sm'), h('span', { class: 'grow' }, label), h('span', { class: 'switch' }, cb, h('span')));
   }
   // «Пропускать филлеры»: вне комнаты — личная настройка (та же, что в настройках), в комнате — настройка комнаты
@@ -990,10 +1046,21 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       const warn = i.load === 'no' ? `Не потянет видеокарта на ${i.srcH}p` : i.load === 'heavy' ? `Тяжело для видеокарты на ${i.srcH}p` : null;
       return opt(tr, TIER_LABEL[tr], warn || sub, !!warn);
     };
-    const cmp = h('input', { type: 'checkbox' });
-    cmp.checked = splitVal > 0 && (up.mode !== 'off' || fg.mode !== 'off');
-    cmp.onchange = () => { syncSplit(cmp.checked ? 0.5 : 0); };
     const st = up.status;
+    const cmpReady = !upCanvas.hidden || !fg.canvas.hidden;
+    const cmpSub = cmpReady
+      ? ''
+      : st.state === 'idle'
+        ? 'Серия уже в целевом разрешении — выберите выше в «Разрешение»'
+        : st.state === 'loading'
+          ? 'Подождите, улучшение готовится…'
+          : st.state === 'error'
+            ? 'Улучшение недоступно'
+            : 'Ожидание кадра видео…';
+    const cmp = h('input', { type: 'checkbox' });
+    cmp.disabled = !cmpReady;
+    cmp.checked = cmpReady && splitVal > 0 && (up.mode !== 'off' || fg.mode !== 'off');
+    cmp.onchange = () => { syncSplit(cmp.checked ? 0.5 : 0); };
     // Ускорение NVIDIA (TensorRT): только на видеокартах RTX; библиотеки (93 МБ) скачиваются по кнопке
     const ti = up.trtInfo();
     let trtRow = null;
@@ -1029,9 +1096,9 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       trtRow,
       up.benchNeeded() ? h('button', { class: 'pm-row', onclick: () => askBench(true) }, icon('ic_play_speed', 'sm'),
         h('span', { class: 'grow' }, 'Проверить видеокарту', h('small', null, '«Авто» точнее подберёт модели · несколько секунд'))) : null,
-      up.mode !== 'off' ? h('label', { class: 'pm-row' }, icon('ic_compare', 'sm'), h('span', { class: 'grow' }, 'Сравнить с оригиналом'), h('span', { class: 'switch' }, cmp, h('span'))) : null,
+      up.mode !== 'off' ? h('label', { class: `pm-row ${cmpReady ? '' : 'weak'}` }, icon('ic_compare', 'sm'), h('span', { class: 'grow' }, 'Сравнить с оригиналом', cmpSub ? h('small', null, cmpSub) : null), h('span', { class: 'switch' }, cmp, h('span'))) : null,
       h('div', { class: `pm-note ${st.state === 'error' ? 'err' : ''}` },
-        st.text ? h('b', null, st.text) : null,
+        h('b', { style: st.text ? undefined : { display: 'none' } }, st.text || ''),
         h('span', null, up.mode === 'off' ? 'Нейросеть делает линии и детали чётче при увеличении серии до размера экрана.' : MOBILE ? 'Нейросеть считает на видеокарте телефона — немного больше расход батареи.' : 'Удерживайте C — оригинал, U — включить или выключить.')),
     ];
   }
@@ -1115,17 +1182,20 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       class: `pm-row pm-opt ${fg.mode === m ? 'on' : ''}`,
       onclick: () => { fg.setMode(m); menuShow(menuCur.title, framegenRows, true); },
     }, icon('ic_check', 'sm'), h('span', { class: 'grow' }, FG_MODE_LABEL[m], subOf[m] ? h('small', null, subOf[m]) : null));
-    const cmp = h('input', { type: 'checkbox' });
-    cmp.checked = splitVal > 0 && (fg.mode !== 'off' || up.mode !== 'off');
-    cmp.onchange = () => { syncSplit(cmp.checked ? 0.5 : 0); };
     const st = fg.status;
+    const cmpReady = !fg.canvas.hidden || !upCanvas.hidden;
+    const cmpSub = cmpReady ? '' : st.state === 'loading' ? 'Подождите, генерация готовится…' : st.state === 'error' ? 'Генерация недоступна' : 'Ожидание кадра видео…';
+    const cmp = h('input', { type: 'checkbox' });
+    cmp.disabled = !cmpReady;
+    cmp.checked = cmpReady && splitVal > 0 && (fg.mode !== 'off' || up.mode !== 'off');
+    cmp.onchange = () => { syncSplit(cmp.checked ? 0.5 : 0); };
     return [
       ...FG_MODES.map(opt),
       h('div', { class: 'pm-sep' }),
       row('ic_tune_variant', 'Плавность', FG_SMOOTH_LABEL[fg.smoothness], () => menuShow('Плавность генерации', fgSmoothRows)),
-      fg.mode !== 'off' && !MOBILE ? h('label', { class: 'pm-row' }, icon('ic_compare', 'sm'), h('span', { class: 'grow' }, 'Сравнить с оригиналом'), h('span', { class: 'switch' }, cmp, h('span'))) : null,
+      fg.mode !== 'off' && !MOBILE ? h('label', { class: `pm-row ${cmpReady ? '' : 'weak'}` }, icon('ic_compare', 'sm'), h('span', { class: 'grow' }, 'Сравнить с оригиналом', cmpSub ? h('small', null, cmpSub) : null), h('span', { class: 'switch' }, cmp, h('span'))) : null,
       h('div', { class: `pm-note ${st.state === 'error' ? 'err' : ''}` },
-        st.text ? h('b', null, st.text) : null,
+        h('b', { style: st.text ? undefined : { display: 'none' } }, st.text || ''),
         h('span', null, fg.mode === 'off'
           ? 'Работает отдельно или вместе с апскейлером. Чистые контуры, защита субтитров и смен сцен.'
           : MOBILE
@@ -1183,12 +1253,23 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     return s[0].toUpperCase() + s.slice(1);
   }
   function skipRows() {
+    const m = marksNow();
+    const found = [];
+    if (m?.opening) found.push(`опенинг ${fmt(m.opening.start)}–${fmt(m.opening.end)}`);
+    if (m?.ending) found.push(`эндинг ${fmt(m.ending.start)}–${fmt(m.ending.end)}`);
+    const statusText = found.length
+      ? `В этой серии: ${found.join(' · ')}`
+      : cur?.res?._skipInflight
+        ? 'Ищем таймкоды опенинга и эндинга…'
+        : `Для этой серии меток OP/ED пока нет — внизу доступна кнопка +${prefs.get('PLAYER_REWIND_TIME') || 85} с`;
     return [
       fillerSwitch(),
       h('div', { class: 'pm-sep' }),
       skipSwitch('opening', 'Пропускать опенинг'),
       skipSwitch('ending', 'Пропускать эндинг'),
-      h('div', { class: 'pm-note' }, 'Где источник отметил опенинг и эндинг. Выключено — кнопка «Пропустить», когда начинается.'),
+      h('div', { class: 'pm-note' },
+        h('b', null, statusText),
+        h('span', null, 'Когда включено — автопропуск сработает сам через 3,5 с. Выключено — появится кнопка «Пропустить».')),
     ];
   }
   gearBtn.onclick = (e) => {
@@ -1640,6 +1721,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   function setHoldOriginalBoth(v) {
     if (up.mode !== 'off') up.setHoldOriginal(v);
     if (fg.mode !== 'off') fg.setHoldOriginal(v);
+    placeSplit();
   }
 
   function onKey(e) {
@@ -1708,6 +1790,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     document.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', placeSplit);
+    splitRo.disconnect();
     fg.destroy();
     up.destroy();
     sharpen?.dispose(); a4k?.dispose(); clearInterval(a4kWatch);

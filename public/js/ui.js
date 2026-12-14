@@ -66,6 +66,7 @@ export function iconButton(name, title, onClick, cls = '') {
 
 // Отключены ли анимации (переключатель «Анимации интерфейса» или режим экономии)
 export const animationsOff = () => document.documentElement.classList.contains('economy') || document.documentElement.classList.contains('no-animations');
+const LOW_END = ((navigator.hardwareConcurrency || 4) <= 2) || ((navigator.deviceMemory || 4) <= 2);
 
 // --- Геометрия с учётом CSS zoom (Chromium 128+, Electron, Safari/WebKit, Firefox) ---
 export function cssZoom(el) {
@@ -770,7 +771,7 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
     loading = false;
     if (!ended && !disposed) requestAnimationFrame(() => { if (!ended && !loading && !disposed && my === gen && isVisible(sentinel)) next(); });
   }
-  const io = new IntersectionObserver((entries) => { if (!disposed && entries.some((e) => e.isIntersecting)) next(); }, { rootMargin: '1000px' });
+  const io = new IntersectionObserver((entries) => { if (!disposed && entries.some((e) => e.isIntersecting)) next(); }, { rootMargin: (LOW_END || animationsOff()) ? '500px' : '1000px' });
   io.observe(sentinel);
   // первую страницу грузим сразу, не дожидаясь появления списка на странице: экран может дождаться
   // данных до показа (router.js) и появиться уже с контентом. Микрозадача — после кода, создавшего список.
@@ -938,8 +939,9 @@ export function tabs(defs, { initial = 0, onChange, scrollable = true, cache: us
     if (!first && !swiped) nudge(cache.get(i), [{ opacity: 0, transform: 'translate3d(0, 6px, 0)' }, { opacity: 1, transform: 'none' }], 220);
     centerTab(!first);
     onChange && onChange(i);
-    // Соседние вкладки строятся заранее в свободное время (как ViewPager) — переключение и свайп мгновенны
-    if (useCache) (window.requestIdleCallback || setTimeout)(() => { for (const j of [i + 1, i - 1]) if (current === i && j >= 0 && j < defs.length) build(j); }, { timeout: 1200 });
+    // Соседние вкладки строятся заранее в свободное время (как ViewPager) — переключение и свайп мгновенны;
+    // на слабом железе и в режиме экономии не тратим лишние запросы и DOM-узлы на скрытые вкладки
+    if (useCache && !LOW_END && !animationsOff()) (window.requestIdleCallback || setTimeout)(() => { for (const j of [i + 1, i - 1]) if (current === i && j >= 0 && j < defs.length) build(j); }, { timeout: 1200 });
   }
   defs.forEach((d, i) => bar.append(h('button', { type: 'button', class: 'tab', role: 'tab', 'aria-selected': 'false', onclick: () => select(i) }, d.title)));
   bar.append(ink);

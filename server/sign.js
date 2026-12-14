@@ -184,12 +184,26 @@ function mediaSessionHeader(tsSec) {
   return val;
 }
 
+let clockOffsetMs = 0;
+function syncServerTime(dateHeader) {
+  if (!dateHeader) return;
+  const ms = Date.parse(dateHeader);
+  if (!Number.isFinite(ms) || ms < 1700000000000) return;
+  const delta = ms - Date.now();
+  if (Math.abs(delta) > 15000 && Math.abs(delta) < 86400000 * 365 * 10) {
+    clockOffsetMs = delta;
+  } else if (Math.abs(delta) <= 15000) {
+    clockOffsetMs = 0;
+  }
+}
+const nowMs = () => Date.now() + clockOffsetMs;
+
 function sign(sdkInt = 34) {
   const a = randomString(4);
   const b = randomString(8);
   const k = randInt(1, 9);
   const p1 = pick(6, [...range(65, 70), ...range(117, 122), ...range(48, 50), 43, 33, 38, 60, 41]);
-  const str4 = '1' + reverse(String(Math.floor(Date.now() / 1000)));
+  const str4 = '1' + reverse(String(Math.floor(nowMs() / 1000)));
   const vc = String(VERSION_CODE);
   const ts = String(BigInt(str4) + BigInt(vc.slice(-4)));
   const mixCodes = [...range(78, 90), ...range(97, 109), ...range(53, 57), 43, 33, 38, 60, 41];
@@ -226,7 +240,7 @@ let codecProfile = null;
 function setCodecProfile(v) { codecProfile = v || null; }
 function codecProfileHeader() {
   const i = adState;
-  const t = Math.floor(Date.now() / 60000) & 63;
+  const t = Math.floor(nowMs() / 60000) & 63;
   const x = i ^ t;
   const base = `${(x >> 3) + 2}.${x & 7}.${(t * 7 + i * 13 + 90) & 255}`;
   // полное значение считается нативным кодом; без него отправляется "base.profile"
@@ -249,4 +263,4 @@ function apiHeaders() {
   };
 }
 
-module.exports = { sign, apiHeaders, userAgent, setCodecProfile, mediaSessionHeader, VERSION_CODE, VERSION_NAME, PACKAGE_NAME };
+module.exports = { sign, apiHeaders, userAgent, setCodecProfile, syncServerTime, mediaSessionHeader, VERSION_CODE, VERSION_NAME, PACKAGE_NAME };

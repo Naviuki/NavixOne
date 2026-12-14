@@ -10,7 +10,7 @@
 //   auth/restore/verify  data, password (новый), hash, code
 //   auth/restore/resend  data, password, hash                  → timestampExpires; 4 рано запрашивать новый
 import { h, icon, toast, dialog } from '../ui.js';
-import { A, api, auth } from '../api.js';
+import { A, api, auth, forgetRecent } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, navigate, replace, switchTab } from '../router.js';
 import { backToolbar } from './common.js';
@@ -50,9 +50,40 @@ const TEXT = {
 
 function friendlyAuthError(e) {
   if (!e) return 'Не удалось связаться с сервером Anixart. Проверьте интернет и попробуйте снова.';
+  if (e.body && typeof e.body.raw === 'string' && /<html|<!doctype|cloudflare/i.test(e.body.raw)) {
+    return 'Провайдер или защитный экран заблокировал ответ сервера Anixart. Нажмите «Сменить сервер» или попробуйте с VPN.';
+  }
+  if (e.status === 403) return 'Сервер Anixart отклонил запрос (403). Попробуйте нажать «Сменить сервер».';
   if (e.status === 429) return 'Слишком много попыток входа — подождите минуту и попробуйте снова.';
-  if (e.status === 502 || e.status === 503 || e.status === 504) return 'Нет связи с сервером Anixart — проверьте интернет и попробуйте ещё раз.';
+  if (e.status === 502 || e.status === 503 || e.status === 504) return 'Нет связи с сервером Anixart — проверьте интернет или нажмите «Сменить сервер».';
   return String(e.message || e);
+}
+
+const mirrorHost = (u) => {
+  try { return new URL(u).host; } catch { return String(u || ''); }
+};
+
+async function fetchApiMirrorInfo() {
+  try {
+    const r = await fetch('/__api-mirror');
+    if (r.ok) return await r.json();
+  } catch { /* ignore */ }
+  return null;
+}
+
+async function switchApiMirror(base) {
+  try {
+    const r = await fetch('/__api-mirror', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(base ? { base } : {}),
+    });
+    if (r.ok) {
+      forgetRecent();
+      return await r.json();
+    }
+  } catch { /* ignore */ }
+  return null;
 }
 
 function deviceLabel() {
@@ -325,12 +356,29 @@ registerScreen('auth', (_p, ctx) => {
   const qrStatusEl = h('div', { class: 'auth-qr-status' }, 'Создаём QR-код…');
   const qrTimerEl = h('div', { class: 'auth-qr-timer muted' });
   const qrOpenAppBtn = h('a', { class: 'btn btn-tonal', style: { display: 'none', marginTop: '6px', textDecoration: 'none' } }, 'Открыть в приложении Anixart');
-  const qrRefreshBtn = h('button', { class: 'btn btn-tonal', type: 'button', style: { display: 'none', marginTop: '8px' }, onclick: () => startQr() }, 'Обновить QR-код');
+  const qrRefreshBtn = h('button', { class: 'btn btn-tonal', type: 'button', onclick: () => startQr(false) }, 'Обновить QR-код');
+  const qrSwitchBtn = h('button', {
+    class: 'btn btn-text',
+    type: 'button',
+    onclick: async () => {
+      const m = await switchApiMirror();
+      updateMirrorLabel(m);
+      if (m && m.apiBase) toast(`Сервер: ${mirrorHost(m.apiBase)}`);
+      startQr(false);
+    },
+  }, 'Сменить сервер');
+  const qrRetryRow = h('div', { class: 'row', style: { display: 'none', gap: '8px', marginTop: '8px', justifyContent: 'center', flexWrap: 'wrap' } }, qrRefreshBtn, qrSwitchBtn);
   const qrHint = h('div', { class: 'auth-qr-steps muted' },
     h('div', null, '1. Откройте камеру телефона или приложение Anixart'),
     h('div', null, '2. Отсканируйте QR-код (или нажмите «Открыть в приложении Anixart» на том же телефоне)'),
     h('div', null, '3. Введите 4-значный код подтверждения и подтвердите вход'));
-  const qrPane = h('div', { class: 'auth-qr-pane' }, qrFrame, qrPinEl, qrStatusEl, qrTimerEl, qrOpenAppBtn, qrRefreshBtn, qrHint);
+  const qrPane = h('div', { class: 'auth-qr-pane' }, qrFrame, qrPinEl, qrStatusEl, qrTimerEl, qrOpenAppBtn, qrRetryRow, qrHint);
+
+  const mirrorTextEl = h('span', { class: 'muted3' }, '');
+  const updateMirrorLabel = (info) => {
+    if (info && info.apiBase) mirrorTextEl.textContent = `Сервер: ${mirrorHost(info.apiBase)}`;
+  };
+  fetchApiMirrorInfo().then(updateMirrorLabel);
 
   const fmtLeft = (sec) => {
     const s = Math.max(0, Math.ceil(sec));
@@ -338,26 +386,36 @@ registerScreen('auth', (_p, ctx) => {
     return `${m}:${String(s % 60).padStart(2, '0')}`;
   };
 
-  async function startQr() {
+  async function startQr(retried = false) {
     stopQr();
     const my = qrGen;
-    qrRefreshBtn.style.display = 'none';
+    qrRetryRow.style.display = 'none';
     qrOpenAppBtn.style.display = 'none';
     qrOpenAppBtn.removeAttribute('href');
     qrPinEl.replaceChildren();
     qrTimerEl.textContent = '';
     qrStatusEl.className = 'auth-qr-status';
-    qrStatusEl.textContent = 'Генерируем QR-код…';
+    qrStatusEl.textContent = retried ? 'Пробуем резервный сервер Anixart…' : 'Генерируем QR-код…';
     qrFrame.replaceChildren(h('div', { class: 'spinner' }));
     try {
       const r = await A.qrCreate(deviceLabel());
       if (disposed || my !== qrGen) return;
       if (!r || r.code !== 0 || !r.key || !r.secret) {
+        if (!retried && (!r || r.code !== 6)) {
+          const m = await switchApiMirror();
+          updateMirrorLabel(m);
+          if (m && m.mirrors && m.mirrors.length > 1) return startQr(true);
+        }
         qrFrame.replaceChildren(icon('ic_info_outline', 'big muted'));
-        qrStatusEl.textContent = r && r.code === 6
-          ? 'Слишком частые запросы QR-кода — подождите минуту'
-          : 'Сервер Anixart не выдал QR-код — попробуйте ещё раз';
-        qrRefreshBtn.style.display = '';
+        if (r && r.code === 6) {
+          qrStatusEl.textContent = 'Слишком частые запросы QR-кода — подождите минуту';
+        } else if (r && typeof r.raw === 'string' && /<html|<!doctype|cloudflare/i.test(r.raw)) {
+          qrStatusEl.textContent = 'Ответ сервера Anixart заблокирован провайдером — нажмите «Сменить сервер» или включите VPN';
+        } else {
+          const codeHint = r && r.code != null ? ` (код ${r.code})` : '';
+          qrStatusEl.textContent = `Сервер Anixart не выдал QR-код${codeHint} — попробуйте сменить сервер или повторить`;
+        }
+        qrRetryRow.style.display = 'flex';
         return;
       }
       const payload = `anixart://sign-in/qr?key=${encodeURIComponent(r.key)}`;
@@ -382,7 +440,7 @@ registerScreen('auth', (_p, ctx) => {
           qrStatusEl.textContent = 'Срок действия QR-кода истёк';
           qrTimerEl.textContent = '';
           qrOpenAppBtn.style.display = 'none';
-          qrRefreshBtn.style.display = '';
+          qrRetryRow.style.display = 'flex';
           return;
         }
         qrTimerEl.textContent = `Действует ещё ${fmtLeft(left)}`;
@@ -420,7 +478,7 @@ registerScreen('auth', (_p, ctx) => {
               qrStatusEl.textContent = st.status === 4 ? 'Вход отклонён на телефоне' : 'Срок действия QR-кода истёк';
               qrTimerEl.textContent = '';
               qrOpenAppBtn.style.display = 'none';
-              qrRefreshBtn.style.display = '';
+              qrRetryRow.style.display = 'flex';
               return;
             }
             qrPollTimer = setTimeout(poll, pollMs);
@@ -432,7 +490,7 @@ registerScreen('auth', (_p, ctx) => {
             qrStatusEl.textContent = 'Срок действия QR-кода истёк';
             qrTimerEl.textContent = '';
             qrOpenAppBtn.style.display = 'none';
-            qrRefreshBtn.style.display = '';
+            qrRetryRow.style.display = 'flex';
             return;
           }
           if (st && st.code === 3) {
@@ -441,7 +499,7 @@ registerScreen('auth', (_p, ctx) => {
             qrStatusEl.textContent = 'Вход отклонён на телефоне';
             qrTimerEl.textContent = '';
             qrOpenAppBtn.style.display = 'none';
-            qrRefreshBtn.style.display = '';
+            qrRetryRow.style.display = 'flex';
             return;
           }
           if (st && (st.code === 4 || st.code === 6)) {
@@ -449,7 +507,7 @@ registerScreen('auth', (_p, ctx) => {
             qrStatusEl.className = 'auth-qr-status';
             qrStatusEl.textContent = 'Слишком много попыток — обновите QR-код чуть позже';
             qrOpenAppBtn.style.display = 'none';
-            qrRefreshBtn.style.display = '';
+            qrRetryRow.style.display = 'flex';
             return;
           }
         } catch {
@@ -460,9 +518,14 @@ registerScreen('auth', (_p, ctx) => {
       qrPollTimer = setTimeout(poll, pollMs);
     } catch (e) {
       if (disposed || my !== qrGen) return;
+      if (!retried) {
+        const m = await switchApiMirror();
+        updateMirrorLabel(m);
+        if (m && m.mirrors && m.mirrors.length > 1) return startQr(true);
+      }
       qrFrame.replaceChildren(icon('ic_info_outline', 'big muted'));
       qrStatusEl.textContent = friendlyAuthError(e);
-      qrRefreshBtn.style.display = '';
+      qrRetryRow.style.display = 'flex';
     }
   }
 
@@ -473,10 +536,20 @@ registerScreen('auth', (_p, ctx) => {
   const restrictBox = h('div', { class: 'auth-restrict-box', style: { display: 'none' } },
     h('div', { class: 'auth-restrict-title' }, 'Вход по паролю ограничен сервером Anixart'),
     h('div', { class: 'muted', style: { fontSize: '13px', lineHeight: '1.45' } },
-      'Anixart временно отклоняет вход по логину и паролю из сторонних клиентов. Войдите мгновенно через QR-код или по токену — это работает без ограничений.'),
+      'Текущий сервер Anixart отклонил вход по паролю. Попробуйте сменить зеркало, войти по QR-коду или по токену.'),
     h('div', { class: 'row', style: { gap: '8px', marginTop: '10px', flexWrap: 'wrap' } },
       h('button', { class: 'btn btn-primary', type: 'button', onclick: () => setMode('qr') }, 'Войти по QR-коду'),
-      h('button', { class: 'btn btn-tonal', type: 'button', onclick: openTokenLoginDialog }, 'Войти по токену')));
+      h('button', {
+        class: 'btn btn-tonal',
+        type: 'button',
+        onclick: async () => {
+          const m = await switchApiMirror();
+          updateMirrorLabel(m);
+          if (m && m.apiBase) toast(`Сервер: ${mirrorHost(m.apiBase)}`);
+          submit();
+        },
+      }, 'Другой сервер'),
+      h('button', { class: 'btn btn-tonal', type: 'button', onclick: openTokenLoginDialog }, 'По токену')));
 
   async function submit() {
     login.setError(''); pass.setError('');
@@ -487,11 +560,16 @@ registerScreen('auth', (_p, ctx) => {
     btn.disabled = true;
     try {
       const r = await A.signIn(l, p);
-      if (r.code === 0 && r.profile && r.profileToken) return finishLogin(r);
-      if (r.code === 2) login.setError(TEXT.profileNotFound);
-      else if (r.code === 3) pass.setError('Неверный пароль');
-      else if (r.code === 1) restrictBox.style.display = '';
-      else toast(`Не удалось войти (код ${r.code ?? '—'})`);
+      if (r && r.code === 0 && r.profile && r.profileToken) return finishLogin(r);
+      if (r && typeof r.raw === 'string' && /<html|<!doctype|cloudflare/i.test(r.raw)) {
+        toast('Провайдер заблокировал ответ Anixart — попробуйте сменить сервер или включить VPN', { ms: 5000 });
+        restrictBox.style.display = '';
+      } else if (r && r.code === 2) login.setError(TEXT.profileNotFound);
+      else if (r && r.code === 3) pass.setError('Неверный пароль');
+      else if (r && r.code === 1) restrictBox.style.display = '';
+      else if (r && r.code === 4) login.setError('Профиль заблокирован или удалён');
+      else if (r && r.code === 6) toast('Слишком много попыток входа — подождите минуту и попробуйте снова.', { ms: 4500 });
+      else toast(`Не удалось войти (код ${r && r.code != null ? r.code : '—'}). Попробуйте сменить сервер.`);
     } catch (e) { toast(friendlyAuthError(e)); } finally { btn.disabled = false; }
   }
   btn.onclick = submit;
@@ -533,8 +611,22 @@ registerScreen('auth', (_p, ctx) => {
     if (!socialRow.children.length) [socialTitle, socialRow, socialNote].forEach((el) => el && el.remove());
   }).catch(() => {});
 
+  const mirrorBar = h('div', { class: 'row', style: { justifyContent: 'center', gap: '8px', marginTop: '10px', fontSize: '12px' } },
+    mirrorTextEl,
+    h('button', {
+      class: 'btn btn-text',
+      type: 'button',
+      style: { fontSize: '12px', minHeight: 'auto', padding: '2px 6px' },
+      onclick: async () => {
+        const m = await switchApiMirror();
+        updateMirrorLabel(m);
+        if (m && m.apiBase) toast(`Переключено на ${mirrorHost(m.apiBase)}`);
+        if (mode === 'qr') startQr(false);
+      },
+    }, 'Сменить'));
+
   startQr();
-  return wrap('С возвращением', 'Войдите в аккаунт Anixart', modeBar, qrPane, passPane, tokenBtn, socialTitle, socialRow, socialNote);
+  return wrap('С возвращением', 'Войдите в аккаунт Anixart', modeBar, qrPane, passPane, tokenBtn, socialTitle, socialRow, socialNote, mirrorBar);
 });
 
 // ---------- Регистрация ----------

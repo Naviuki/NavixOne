@@ -1,8 +1,15 @@
-name: Auto tag release
+name: Auto tag & heal release
 
 on:
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_platforms:
+        description: 'Принудительно пересобрать платформы (пусто = автопроверка недостающих; или all / windows,macos,linux,android,ios)'
+        required: false
+        default: ''
+        type: string
 
 permissions:
   contents: write
@@ -13,30 +20,121 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  tag:
+  tag-and-heal:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - name: Создать тег и запустить релиз
+      - name: Проверить тег, целостность релиза и дособрать недостающее
         env:
           GH_TOKEN: ${{ github.token }}
+          FORCE_PLATFORMS: ${{ inputs.force_platforms }}
         run: |
+          set -euo pipefail
+
           v=$(node -p "require('./package.json').version")
-          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null 2>&1; then
-            echo "Тег v$v уже есть, релиз не нужен"
+          tag="v$v"
+          echo "Проверяем версию $v (тег $tag)..."
+
+          # 1. Защита от параллельных дублей: если release.yml уже выполняется или стоит в очереди — выходим
+          active_runs=$(gh run list --workflow=release.yml -R "$GITHUB_REPOSITORY" --limit 10 --json status,headBranch,databaseId \
+            --jq '[.[] | select(.status == "queued" or .status == "in_progress" or .status == "waiting" or .status == "requested")] | length' 2>/dev/null || echo 0)
+          if [ "${active_runs:-0}" -gt 0 ] && [ -z "${FORCE_PLATFORMS:-}" ]; then
+            echo "Уже есть активный запуск release.yml ($active_runs). Пропускаем, чтобы не создавать дубликат."
+            echo "### NavixOne $v (\`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Сборка \`release.yml\` уже выполняется — повторный запуск не требуется." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          notes=$(awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md 2>/dev/null || true)
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          if [ -n "$notes" ]; then
-            git tag -a "v$v" -m "NavixOne $v" -m "$notes"
-          else
-            git tag -a "v$v" -m "NavixOne $v"
+
+          dispatch_release() {
+            local ref_name="$1"
+            local plats="$2"
+            echo "Запускаем release.yml (ref=$ref_name, platforms=$plats, publish_release=true)..."
+            for i in 1 2 3; do
+              if gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref "$ref_name" -f platforms="$plats" -f publish_release=true; then
+                return 0
+              fi
+              [ "$i" -eq 3 ] && return 1
+              sleep $((4 * i))
+            done
+          }
+
+          # 2. Проверяем наличие тега vX.Y.Z
+          tag_exists=false
+          if git ls-remote --exit-code --tags origin "refs/tags/$tag" >/dev/null 2>&1; then
+            tag_exists=true
           fi
-          git push origin "v$v"
-          for i in 1 2 3; do
-            gh workflow run release.yml --ref "v$v" && break
-            [ "$i" -eq 3 ] && exit 1
-            sleep $((3 * i))
-          done
+
+          if [ "$tag_exists" = "false" ]; then
+            echo "Тег $tag не найден — создаём аннотированный тег и запускаем полную сборку."
+            notes=$(awk -v v="$v" '$0 ~ "^## \\[" v "\\]" {f=1; next} /^## \[/ {f=0} f' CHANGELOG.md 2>/dev/null || true)
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            if [ -n "$notes" ]; then
+              git tag -a "$tag" -m "NavixOne $v" -m "$notes"
+            else
+              git tag -a "$tag" -m "NavixOne $v"
+            fi
+            git push origin "$tag"
+            plats="${FORCE_PLATFORMS:-all}"
+            dispatch_release "$tag" "$plats"
+            echo "### NavixOne $v (\`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Создан тег \`$tag\` и запущена сборка платформ: \`$plats\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # 3. Ручной принудительный перезапуск выбранных платформ
+          if [ -n "${FORCE_PLATFORMS:-}" ]; then
+            dispatch_release "main" "$FORCE_PLATFORMS"
+            echo "### NavixOne $v (\`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Принудительно запущена сборка платформ: \`$FORCE_PLATFORMS\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # 4. Тег есть — проверяем, существует ли GitHub Release и не является ли он черновиком/пустым
+          rel_json=""
+          if ! rel_json=$(gh release view "$tag" -R "$GITHUB_REPOSITORY" --json isDraft,assets 2>/dev/null); then
+            echo "Тег $tag существует, но GitHub Release отсутствует — запускаем полную сборку (self-healing)."
+            dispatch_release "main" "all"
+            echo "### NavixOne $v (\`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Обнаружен тег \`$tag\` без опубликованного релиза — автоматически запущена полная сборка \`release.yml\`." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          assets=$(printf '%s' "$rel_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log((d.assets||[]).map(a=>a.name).join('\n'));")
+          is_draft=$(printf '%s' "$rel_json" | node -e "const d = JSON.parse(require('fs').readFileSync(0,'utf8')); console.log(d.isDraft ? 'true' : 'false');")
+
+          if [ "$is_draft" = "true" ] || [ -z "$assets" ]; then
+            echo "Релиз $tag пустой или в черновике — перезапускаем полную сборку."
+            dispatch_release "main" "all"
+            echo "### NavixOne $v (\`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Релиз \`$tag\` оказался пустым — автоматически запущена полная сборка." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # 5. Проверяем полноту релиза по каждой платформе (самовосстановление частичных релизов)
+          has_asset() { printf '%s\n' "$assets" | grep -qE "$1"; }
+
+          missing=()
+          (has_asset '\.exe$' && has_asset '\.msi$' && has_asset '^latest\.yml$') || missing+=("windows")
+          (has_asset '-mac-arm64\.dmg$' && has_asset '-mac-x64\.dmg$' && has_asset '^latest-mac\.yml$') || missing+=("macos")
+          (has_asset '\.AppImage$' && has_asset '\.deb$' && has_asset '^latest-linux\.yml$') || missing+=("linux")
+          has_asset '\.apk$' || missing+=("android")
+          has_asset '\.ipa$' || missing+=("ios")
+
+          if [ "${#missing[@]}" -eq 0 ]; then
+            echo "Релиз $tag полностью собран для всех 5 платформ. Действий не требуется."
+            echo "### NavixOne $v (\`$tag\`)" >> "$GITHUB_STEP_SUMMARY"
+            echo "Все 5 платформ (\`windows\`, \`macos\`, \`linux\`, \`android\`, \`ios\`) уже присутствуют в релизе." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          joined=$(IFS=,; echo "${missing[*]}")
+          echo "Частичный релиз $tag: отсутствуют платформы [$joined] — запускаем дозаливку только для них!"
+          dispatch_release "main" "$joined"
+          {
+            echo "### Самовосстановление частичного релиза NavixOne $v (\`$tag\`)"
+            echo ""
+            echo "Обнаружены недостающие платформы: \`$joined\`."
+            echo "Автоматически запущен \`release.yml\` только для них (существующие файлы в релизе сохранятся)."
+          } >> "$GITHUB_STEP_SUMMARY"

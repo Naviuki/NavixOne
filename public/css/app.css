@@ -461,13 +461,13 @@ img { display: block; }
 :root[data-nav="capsule"] #bottomnav .nav-item {
   position: relative; z-index: 1;
   flex-direction: row; align-items: center; justify-content: center;
-  width: auto; min-width: calc(48px * var(--nav-s)); height: var(--dock-item-h);
-  padding: 0 calc(12px * var(--nav-s)); gap: 0; border-radius: 999px; flex: 0 1 auto;
+  width: auto; min-width: calc(52px * var(--nav-s)); height: var(--dock-item-h);
+  padding: 0 calc(13px * var(--nav-s)); gap: 0; border-radius: 999px; flex: 0 1 auto;
   transition: color .18s ease, background-color .18s ease, transform .2s cubic-bezier(.28, 1.35, .56, 1);
 }
 @media (min-width: 1280px) {
   :root[data-nav="capsule"] #bottomnav .nav-item {
-    min-width: calc(54px * var(--nav-s));
+    min-width: calc(56px * var(--nav-s));
     padding: 0 calc(14px * var(--nav-s));
   }
 }
@@ -553,111 +553,137 @@ img { display: block; }
 :root[data-tiny-w="1"][data-nav="capsule"] .appbar-avatar-btn { width: 32px; height: 32px; }
 :root[data-tiny-w="1"][data-nav="capsule"] .appbar-brand-name { font-size: 16px; }
 
-/* Адаптация капсульного дока под мобильный вертикальный режим: комфортный размер ~59px (как в Anixart)
-   по умолчанию при 100%, масштабируется 70–140% и ВСЕГДА показывает полный текст активной вкладки без обрезки */
+/* Адаптация капсульного дока под мобильный вертикальный режим: просторная пропорциональная капсула
+   и в раскрытом, и в свёрнутом виде (без сжатия в узкий «огрызок»), масштабируется 70–140% */
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav {
-  --cap-gap: calc(9px * var(--scale-comp, 1));
-  --cap-h: calc(clamp(36px, calc(46px * var(--nav-scale, 1)), 58px) * var(--scale-comp, 1));
-  --cap-pad-y: calc(clamp(4px, calc(5.5px * var(--nav-scale, 1)), 7.5px) * var(--scale-comp, 1));
+  --cap-gap: calc(10px * var(--scale-comp, 1));
+  --cap-h: calc(clamp(38px, calc(48px * var(--nav-scale, 1)), 60px) * var(--scale-comp, 1));
+  --cap-pad-y: calc(clamp(4.5px, calc(5.5px * var(--nav-scale, 1)), 7.5px) * var(--scale-comp, 1));
   --cap-btn-sz: calc(var(--cap-h) + var(--cap-pad-y) * 2 + 2px);
   bottom: max(calc(12px * var(--scale-comp, 1)), calc(env(safe-area-inset-bottom, 0px) + 8px * var(--scale-comp, 1)));
   gap: var(--cap-gap);
+  width: fit-content;
   max-width: calc(var(--vw, 100%) - 20px * var(--scale-comp, 1));
 }
+:root[data-narrow="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) {
+  width: min(calc(clamp(320px, calc(412px * var(--nav-scale, 1)), 452px) * var(--scale-comp, 1)), calc(var(--vw, 100%) - 20px * var(--scale-comp, 1)));
+}
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: var(--cap-pad-y) calc(6px * var(--scale-comp, 1));
-  gap: calc(2.5px * var(--scale-comp, 1));
+  padding: var(--cap-pad-y) calc(8px * var(--scale-comp, 1));
+  gap: calc(4px * var(--scale-comp, 1));
   max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 20px * var(--scale-comp, 1));
 }
+:root[data-narrow="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .dock-pill {
+  flex: 1 1 auto;
+}
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item:not(.active) {
-  flex: 1 1 0;
-  min-width: calc(32px * var(--scale-comp, 1));
-  max-width: calc(48px * var(--scale-comp, 1));
+  width: calc(clamp(46px, calc(56px * var(--nav-scale, 1)), 68px) * var(--scale-comp, 1));
+  flex: 1 1 calc(clamp(46px, calc(56px * var(--nav-scale, 1)), 68px) * var(--scale-comp, 1));
+  min-width: calc(30px * var(--scale-comp, 1));
+  max-width: none;
   height: var(--cap-h);
   padding: 0;
 }
+:root[data-narrow="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .nav-item:not(.active) {
+  width: auto;
+  flex: 1 1 0;
+}
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item.active {
-  flex: 0 0 auto; min-width: 0; max-width: none;
+  flex: 0 0 auto; width: auto; min-width: 0; max-width: none;
   height: var(--cap-h);
-  padding: 0 calc(clamp(12px, calc(16px * var(--nav-scale, 1)), 20px) * var(--scale-comp, 1)) 0 calc(clamp(10px, calc(13px * var(--nav-scale, 1)), 17px) * var(--scale-comp, 1));
-  gap: calc(clamp(5px, calc(7px * var(--nav-scale, 1)), 9px) * var(--scale-comp, 1));
+  padding: 0 calc(clamp(13px, calc(17px * var(--nav-scale, 1)), 21px) * var(--scale-comp, 1)) 0 calc(clamp(11px, calc(14px * var(--nav-scale, 1)), 18px) * var(--scale-comp, 1));
+  gap: calc(clamp(5.5px, calc(7.5px * var(--nav-scale, 1)), 9.5px) * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl {
   max-width: calc(176px * var(--scale-comp, 1));
-  font-size: calc(clamp(11.5px, calc(13.5px * var(--nav-scale, 1)), 15.5px) * var(--scale-comp, 1));
+  font-size: calc(clamp(12px, calc(13.5px * var(--nav-scale, 1)), 15.5px) * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item .pill {
   width: calc(clamp(20px, calc(24px * var(--nav-scale, 1)), 28px) * var(--scale-comp, 1));
   height: calc(clamp(20px, calc(24px * var(--nav-scale, 1)), 28px) * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .nav-item .ic {
-  width: calc(clamp(18.5px, calc(22px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
-  height: calc(clamp(18.5px, calc(22px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
+  width: calc(clamp(19px, calc(22.5px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
+  height: calc(clamp(19px, calc(22.5px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .dock-search-btn {
   width: var(--cap-btn-sz);
   height: var(--cap-btn-sz);
 }
 :root[data-narrow="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic {
-  width: calc(clamp(19px, calc(22.5px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
-  height: calc(clamp(19px, calc(22.5px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
+  width: calc(clamp(19.5px, calc(23px * var(--nav-scale, 1)), 26.5px) * var(--scale-comp, 1));
+  height: calc(clamp(19.5px, calc(23px * var(--nav-scale, 1)), 26.5px) * var(--scale-comp, 1));
 }
 
 :root[data-compact-w="1"][data-nav="capsule"] #bottomnav {
-  --cap-gap: calc(8px * var(--scale-comp, 1));
-  --cap-h: calc(clamp(36px, calc(46px * var(--nav-scale, 1)), 56px) * var(--scale-comp, 1));
-  --cap-pad-y: calc(clamp(4px, calc(5.5px * var(--nav-scale, 1)), 7px) * var(--scale-comp, 1));
+  --cap-gap: calc(10px * var(--scale-comp, 1));
+  --cap-h: calc(clamp(38px, calc(48px * var(--nav-scale, 1)), 58px) * var(--scale-comp, 1));
+  --cap-pad-y: calc(clamp(4.5px, calc(5.5px * var(--nav-scale, 1)), 7px) * var(--scale-comp, 1));
   --cap-btn-sz: calc(var(--cap-h) + var(--cap-pad-y) * 2 + 2px);
   bottom: max(calc(11px * var(--scale-comp, 1)), calc(env(safe-area-inset-bottom, 0px) + 8px * var(--scale-comp, 1)));
   max-width: calc(var(--vw, 100%) - 18px * var(--scale-comp, 1));
 }
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) {
+  width: min(calc(clamp(312px, calc(400px * var(--nav-scale, 1)), 440px) * var(--scale-comp, 1)), calc(var(--vw, 100%) - 18px * var(--scale-comp, 1)));
+}
 :root[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: var(--cap-pad-y) calc(5.5px * var(--scale-comp, 1));
-  gap: calc(2px * var(--scale-comp, 1));
+  padding: var(--cap-pad-y) calc(7px * var(--scale-comp, 1));
+  gap: calc(3.5px * var(--scale-comp, 1));
   max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 18px * var(--scale-comp, 1));
 }
 :root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item:not(.active) {
+  width: calc(clamp(44px, calc(54px * var(--nav-scale, 1)), 64px) * var(--scale-comp, 1));
+  flex: 1 1 calc(clamp(44px, calc(54px * var(--nav-scale, 1)), 64px) * var(--scale-comp, 1));
+  min-width: calc(28px * var(--scale-comp, 1));
+}
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .nav-item:not(.active) {
+  width: auto;
   flex: 1 1 0;
-  min-width: calc(29px * var(--scale-comp, 1));
-  max-width: calc(46px * var(--scale-comp, 1));
 }
 :root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item.active {
-  flex: 0 0 auto; min-width: 0; max-width: none;
-  padding: 0 calc(clamp(11px, calc(15px * var(--nav-scale, 1)), 18px) * var(--scale-comp, 1)) 0 calc(clamp(9px, calc(12px * var(--nav-scale, 1)), 15px) * var(--scale-comp, 1));
-  gap: calc(clamp(5px, calc(6.5px * var(--nav-scale, 1)), 8px) * var(--scale-comp, 1));
+  flex: 0 0 auto; width: auto; min-width: 0; max-width: none;
+  padding: 0 calc(clamp(12px, calc(16px * var(--nav-scale, 1)), 19px) * var(--scale-comp, 1)) 0 calc(clamp(10px, calc(13px * var(--nav-scale, 1)), 16px) * var(--scale-comp, 1));
+  gap: calc(clamp(5px, calc(7px * var(--nav-scale, 1)), 8.5px) * var(--scale-comp, 1));
 }
 :root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item.active .nav-lbl {
   max-width: calc(164px * var(--scale-comp, 1));
   font-size: calc(clamp(11.5px, calc(13.5px * var(--nav-scale, 1)), 15px) * var(--scale-comp, 1));
 }
 :root[data-compact-w="1"][data-nav="capsule"] #bottomnav .nav-item .ic {
-  width: calc(clamp(18px, calc(21.5px * var(--nav-scale, 1)), 25px) * var(--scale-comp, 1));
-  height: calc(clamp(18px, calc(21.5px * var(--nav-scale, 1)), 25px) * var(--scale-comp, 1));
-}
-:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic {
   width: calc(clamp(18.5px, calc(22px * var(--nav-scale, 1)), 25.5px) * var(--scale-comp, 1));
   height: calc(clamp(18.5px, calc(22px * var(--nav-scale, 1)), 25.5px) * var(--scale-comp, 1));
 }
+:root[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-search-btn .ic {
+  width: calc(clamp(19px, calc(22.5px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
+  height: calc(clamp(19px, calc(22.5px * var(--nav-scale, 1)), 26px) * var(--scale-comp, 1));
+}
 
 :root[data-tiny-w="1"][data-nav="capsule"] #bottomnav {
-  --cap-gap: calc(6px * var(--scale-comp, 1));
-  --cap-h: calc(clamp(34px, calc(42px * var(--nav-scale, 1)), 50px) * var(--scale-comp, 1));
+  --cap-gap: calc(8px * var(--scale-comp, 1));
+  --cap-h: calc(clamp(35px, calc(44px * var(--nav-scale, 1)), 52px) * var(--scale-comp, 1));
   --cap-pad-y: calc(clamp(3.5px, calc(4.5px * var(--nav-scale, 1)), 6px) * var(--scale-comp, 1));
   --cap-btn-sz: calc(var(--cap-h) + var(--cap-pad-y) * 2 + 2px);
-  max-width: calc(var(--vw, 100%) - 12px * var(--scale-comp, 1));
+  max-width: calc(var(--vw, 100%) - 14px * var(--scale-comp, 1));
+}
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) {
+  width: min(calc(clamp(286px, calc(344px * var(--nav-scale, 1)), 350px) * var(--scale-comp, 1)), calc(var(--vw, 100%) - 14px * var(--scale-comp, 1)));
 }
 :root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: var(--cap-pad-y) calc(4px * var(--scale-comp, 1));
-  gap: calc(1.5px * var(--scale-comp, 1));
-  max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 12px * var(--scale-comp, 1));
+  padding: var(--cap-pad-y) calc(6px * var(--scale-comp, 1));
+  gap: calc(2.5px * var(--scale-comp, 1));
+  max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 14px * var(--scale-comp, 1));
 }
 :root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item:not(.active) {
-  flex: 1 1 0;
+  width: calc(clamp(40px, calc(48px * var(--nav-scale, 1)), 54px) * var(--scale-comp, 1));
+  flex: 1 1 calc(clamp(40px, calc(48px * var(--nav-scale, 1)), 54px) * var(--scale-comp, 1));
   min-width: calc(24px * var(--scale-comp, 1));
-  max-width: calc(38px * var(--scale-comp, 1));
+}
+:root[data-tiny-w="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .nav-item:not(.active) {
+  width: auto;
+  flex: 1 1 0;
 }
 :root[data-tiny-w="1"][data-nav="capsule"] #bottomnav .nav-item.active {
-  flex: 0 0 auto; min-width: 0; max-width: none;
+  flex: 0 0 auto; width: auto; min-width: 0; max-width: none;
   padding: 0 calc(clamp(9px, calc(12px * var(--nav-scale, 1)), 15px) * var(--scale-comp, 1)) 0 calc(clamp(8px, calc(10px * var(--nav-scale, 1)), 12px) * var(--scale-comp, 1));
   gap: calc(clamp(4px, calc(5px * var(--nav-scale, 1)), 6.5px) * var(--scale-comp, 1));
 }
@@ -675,11 +701,13 @@ img { display: block; }
 :root.compact-nav[data-nav="capsule"] #bottomnav,
 :root[data-compact-nav="1"][data-nav="capsule"] #bottomnav {
   --cap-circle: var(--dock-item-h);
+  width: fit-content !important;
 }
 :root.compact-nav[data-nav="capsule"] #bottomnav .dock-pill,
 :root[data-compact-nav="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: var(--dock-pad-y);
-  gap: calc(4px * var(--nav-s));
+  flex: 0 1 auto !important;
+  padding: var(--dock-pad-y) calc(7px * var(--nav-s));
+  gap: calc(6px * var(--nav-s));
 }
 :root.compact-nav[data-nav="capsule"] #bottomnav .nav-item,
 :root.compact-nav[data-nav="capsule"] #bottomnav .nav-item:not(.active),
@@ -716,21 +744,21 @@ img { display: block; }
 }
 :root.compact-nav[data-narrow="1"][data-nav="capsule"] #bottomnav,
 :root[data-compact-nav="1"][data-narrow="1"][data-nav="capsule"] #bottomnav {
-  --cap-circle: min(var(--cap-h), calc((var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 48px * var(--scale-comp, 1)) / 6));
+  --cap-circle: min(var(--cap-h), calc((var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 52px * var(--scale-comp, 1)) / 5.5));
 }
 :root.compact-nav[data-narrow="1"][data-nav="capsule"] #bottomnav .dock-pill,
 :root[data-compact-nav="1"][data-narrow="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: var(--cap-pad-y);
-  gap: calc(3.5px * var(--scale-comp, 1));
+  padding: var(--cap-pad-y) calc(8px * var(--scale-comp, 1));
+  gap: calc(7px * var(--scale-comp, 1));
 }
 :root.compact-nav[data-compact-w="1"][data-nav="capsule"] #bottomnav,
 :root[data-compact-nav="1"][data-compact-w="1"][data-nav="capsule"] #bottomnav {
-  --cap-circle: min(var(--cap-h), calc((var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 44px * var(--scale-comp, 1)) / 6));
+  --cap-circle: min(var(--cap-h), calc((var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 48px * var(--scale-comp, 1)) / 5.6));
 }
 :root.compact-nav[data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-pill,
 :root[data-compact-nav="1"][data-compact-w="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: var(--cap-pad-y);
-  gap: calc(3px * var(--scale-comp, 1));
+  padding: var(--cap-pad-y) calc(7px * var(--scale-comp, 1));
+  gap: calc(6px * var(--scale-comp, 1));
 }
 :root.compact-nav[data-tiny-w="1"][data-nav="capsule"] #bottomnav,
 :root[data-compact-nav="1"][data-tiny-w="1"][data-nav="capsule"] #bottomnav {
@@ -738,8 +766,8 @@ img { display: block; }
 }
 :root.compact-nav[data-tiny-w="1"][data-nav="capsule"] #bottomnav .dock-pill,
 :root[data-compact-nav="1"][data-tiny-w="1"][data-nav="capsule"] #bottomnav .dock-pill {
-  padding: var(--cap-pad-y);
-  gap: calc(2px * var(--scale-comp, 1));
+  padding: var(--cap-pad-y) calc(5px * var(--scale-comp, 1));
+  gap: calc(4px * var(--scale-comp, 1));
 }
 
 /* Горизонтальный (ландшафтный) режим телефона и невысокие окна: панели сохраняют компактный размер и не раздуваются */
@@ -826,25 +854,35 @@ img { display: block; }
 }
 
 :root[data-landscape-phone="1"][data-nav="capsule"] #bottomnav,
-:root[data-short="1"][data-nav="capsule"] #bottomnav {
+:root[data-landscape-phone="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)),
+:root[data-short="1"][data-nav="capsule"] #bottomnav,
+:root[data-short="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) {
   --cap-gap: calc(7px * var(--scale-comp, 1));
   --cap-h: calc(min(38px, calc(33px * var(--nav-scale, 1))) * var(--scale-comp, 1));
   --cap-pad-y: calc(min(4.5px, calc(3.5px * var(--nav-scale, 1))) * var(--scale-comp, 1));
   --cap-btn-sz: calc(var(--cap-h) + var(--cap-pad-y) * 2 + 2px);
   --cap-circle: var(--cap-h);
+  width: fit-content;
   bottom: max(calc(7px * var(--scale-comp, 1)), calc(env(safe-area-inset-bottom, 0px) + 5px * var(--scale-comp, 1)));
   gap: var(--cap-gap);
   max-width: calc(var(--vw, 100%) - max(20px, var(--safe-l, 0px) + var(--safe-r, 0px), var(--cut-l, 0px) + var(--cut-r, 0px)));
 }
 :root[data-landscape-phone="1"][data-nav="capsule"] #bottomnav .dock-pill,
-:root[data-short="1"][data-nav="capsule"] #bottomnav .dock-pill {
+:root[data-landscape-phone="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .dock-pill,
+:root[data-short="1"][data-nav="capsule"] #bottomnav .dock-pill,
+:root[data-short="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .dock-pill {
+  flex: 0 1 auto;
   padding: var(--cap-pad-y) calc(5px * var(--scale-comp, 1));
   gap: calc(3px * var(--scale-comp, 1));
   max-width: calc(var(--vw, 100%) - var(--cap-btn-sz) - var(--cap-gap) - 20px * var(--scale-comp, 1));
 }
 :root[data-landscape-phone="1"][data-nav="capsule"] #bottomnav .nav-item:not(.active),
-:root[data-short="1"][data-nav="capsule"] #bottomnav .nav-item:not(.active) {
-  min-width: calc(38px * var(--scale-comp, 1));
+:root[data-landscape-phone="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .nav-item:not(.active),
+:root[data-short="1"][data-nav="capsule"] #bottomnav .nav-item:not(.active),
+:root[data-short="1"][data-nav="capsule"] #bottomnav:has(> .dock-pill > .nav-item:nth-of-type(4)) .nav-item:not(.active) {
+  flex: 0 1 auto;
+  width: auto;
+  min-width: calc(40px * var(--scale-comp, 1));
   height: var(--cap-h);
   padding: 0 calc(8px * var(--scale-comp, 1));
 }
@@ -2016,15 +2054,17 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
 .up-canvas { position: absolute; pointer-events: none; z-index: 1; }
 /* Шторка сравнения: линия с ручкой, слева «Оригинал», справа «Улучшено» */
 .up-split { position: absolute; width: 0; z-index: 2; touch-action: none; }
-.up-split::before { content: ''; position: absolute; top: 0; bottom: 0; left: -14px; width: 28px; cursor: ew-resize; }
-.up-split .line { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: rgba(255,255,255,.9); box-shadow: 0 0 6px rgba(0,0,0,.5); pointer-events: none; }
-.up-split .knob { position: absolute; top: 50%; left: 0; width: 38px; height: 38px; transform: translate(-50%, -50%); display: grid; place-items: center;
-  border-radius: 50%; border: 2px solid #fff; background: rgba(20,20,20,.72); color: #fff; cursor: ew-resize; box-shadow: 0 2px 10px rgba(0,0,0,.45); }
-.up-split.drag .knob { background: rgba(40,40,40,.9); }
-.up-split .lbl { position: absolute; top: 14px; padding: 3px 8px; border-radius: 6px; background: rgba(0,0,0,.55); color: #fff; font-size: 12px; white-space: nowrap; pointer-events: none; transition: opacity .25s; }
+.up-split::before { content: ''; position: absolute; top: 0; bottom: 0; left: -16px; width: 32px; cursor: ew-resize; }
+.up-split .line { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: rgba(255,255,255,.94); box-shadow: 0 0 8px rgba(0,0,0,.65); pointer-events: none; }
+.up-split .knob { position: absolute; top: 50%; left: 0; width: 40px; height: 40px; transform: translate(-50%, -50%); display: grid; place-items: center;
+  border-radius: 50%; border: 2px solid #fff; background: rgba(16,18,24,.8); color: #fff; cursor: ew-resize; box-shadow: 0 3px 12px rgba(0,0,0,.55); transition: transform .15s, background .15s; }
+.up-split.drag .knob { background: rgba(34,38,48,.94); transform: translate(-50%, -50%) scale(1.06); }
+.up-split .lbl { position: absolute; top: 72px; padding: 4px 10px; border-radius: 8px; background: rgba(10,12,18,.78); border: 1px solid rgba(255,255,255,.16); color: #fff; font-size: 12px; font-weight: 600; letter-spacing: .01em; white-space: nowrap; pointer-events: none; box-shadow: 0 4px 12px rgba(0,0,0,.38); transition: top .22s ease, opacity .25s ease; }
 .up-split .lbl.l { right: 12px; }
 .up-split .lbl.r { left: 12px; }
-.player-overlay.idle .up-split .lbl { opacity: 0; }
+.player-overlay.idle .up-split .lbl { top: 16px; opacity: .72; }
+.up-split.drag .lbl { opacity: 1 !important; }
+@media (max-width: 720px) { .up-split .lbl { top: 62px; font-size: 11px; padding: 3px 8px; } }
 /* Бенчмарк улучшения: полоса прогресса и таблица результатов (строго внутри .dialog без горизонтального скролла) */
 .bench { width: 100%; max-width: 100%; min-width: 0; }
 .bench-bar { width: 100%; max-width: 100%; height: 8px; border-radius: 4px; overflow: hidden; background: var(--progress-back); margin: 4px 0 10px; }

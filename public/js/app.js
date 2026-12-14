@@ -2,7 +2,7 @@ import { h, icon, centerEmpties } from './ui.js';
 import { A, auth } from './api.js';
 import { loadStrings, t, prefs, applyTheme } from './store.js';
 import { initRouter, switchTab, navigate, TABS, resetAllTabs, backTab } from './router.js';
-import './screens/index.js';
+import { warmCoreScreens } from './screens/index.js';
 import { initDragScroll } from './dragscroll.js';
 import { preloadLottie, navIcon } from './lottie.js';
 import { startupUpdateCheck } from './update.js';
@@ -210,6 +210,7 @@ async function main() {
     try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
   });
   idle(() => {
+    warmCoreScreens(); // мягкий прогрев основных вкладок в idle-простое (на слабых ПК пропускается)
     if (!prefs.get('ECONOMY_MODE') && !prefs.get('REDUCED_FX') && prefs.get('UI_ANIMATIONS') !== false) {
       preloadLottie(); // анимации интерфейса — заранее, в простое
     }

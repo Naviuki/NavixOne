@@ -70,10 +70,13 @@ function calibrate(device) {
           return performance.now() - t0;
         };
         try {
+          const baseLat = await submitLatency(device).catch(() => 0);
           await run();
           const ts = []; for (let i = 0; i < 4; i++) { if (ANDROID) await new Promise((ok) => setTimeout(ok, 100)); ts.push(await run()); }
           ts.sort((a, b) => a - b);
-          return (spec.macs * W * H) / (((ts[1] + ts[2]) / 2) / 1000);
+          const med = (ts[1] + ts[2]) / 2;
+          const work = Math.max(0.5, med - Math.min(baseLat, med * 0.75));
+          return (spec.macs * W * H) / (work / 1000);
         } finally { frame.close(); up.destroy(); }
       };
       if (ANDROID) return runWith(true);
@@ -110,7 +113,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
   let slow = false; let slowNoticed = ''; // ручной уровень не успевает (метка в меню); о чём уже сказали (модель@высота)
   let fps = 24; let lastMedia = 0; let lastFrames = 0; let cbs = 0; let drawn = 0;
   let need = null; // { srcW, srcH, dispH, outH, passes, cls } — что требуется сейчас
-  let trt = null; let trtFailed = false; let trtBusy = false; let benchAsked = false; let benching = false;
+  let trt = null; let trtFailed = false; let trtBusy = false; let trtRetryForce = false; let benchAsked = false; let benching = false;
   const useTrt = (id) => !!(MODELS[id].trt && trtUsable(trt) && !trtFailed);
   let status = { text: '', state: 'off' };
   // «настоящее» разрешение серии по кадрам (native.js): класс исходника — по нему, а не по высоте кадра
@@ -189,29 +192,38 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     status = { state, text }; onChange(status);
   }
   function describe() {
-    if (!stages.length) return '';
+    if (!stages.length || !need) return '';
     const out = need.passes === 2 ? need.srcH * 4 : need.srcH * 2;
     const shown = Math.min(out, need.outH);
     // «настоящее» разрешение — когда заметно ниже кадра (растянутый SD или мягкий HD)
     const est = probe.estimate; const real = est && est.eff < need.srcH * 0.85 ? ` (≈ ${Math.round(est.eff / 10) * 10}p)` : '';
+    if (stages[0].shader) {
+      return `${need.srcH}p${real} → ${shown}p · Быстрый шейдер${lastMs ? ` · ${Math.round(lastMs)} мс` : ''}`;
+    }
     return `${need.srcH}p${real} → ${shown}p · ${modelName(stages[0].id)}${stages.length > 1 ? ' + ArtCNN' : ''}${stages[0].trt ? ' · TensorRT' : ''}${lastMs ? ` · ${Math.round(lastMs)} мс` : ''}${slow ? ' · не успевает' : ''}`;
   }
 
   // --- Сборка проходов (асинхронно; старые работают, пока новые не готовы) ---
   async function ensureStages(first) {
-    const ids = need.passes ? [first, ...(need.passes === 2 ? [SECOND] : [])] : [];
-    const k = `${ids.map((id, i) => (!i && useTrt(id) ? `${id}:trt` : id)).join('+')}@${need.srcW}x${need.srcH}`;
+    const isShader = first === 'cas-fast';
+    const ids = isShader ? ['cas-fast'] : (need.passes ? [first, ...(need.passes === 2 ? [SECOND] : [])] : []);
+    const k = `${ids.map((id, i) => (!i && !isShader && useTrt(id) ? `${id}:trt` : id)).join('+')}@${need.srcW}x${need.srcH}`;
     if (k === stagesKey || (building && building.key === k)) return;
     const seq = ++buildSeq;
     building = { key: k };
-    if (!stages.length) setStatus('loading', 'Готовлю модель…');
+    const firstName = ids[0] ? modelName(ids[0]) : '';
+    const firstTrt = !!(ids[0] && !isShader && useTrt(ids[0]));
+    if (!isShader) setStatus('loading', firstName ? `Готовлю ${firstName}${firstTrt ? ' · TensorRT' : ''}…` : 'Готовлю модель…');
     try {
       const built = [];
       let w = need.srcW; let h = need.srcH; let prevLuma = false; let prevTrt = false;
       for (let i = 0; i < ids.length; i++) {
+        if (ids[i] === 'cas-fast') {
+          built.push({ id: 'cas-fast', shader: true, luma: false, w, h });
+          break;
+        }
         if (!i && useTrt(ids[0])) {
           // TensorRT: сеанс под модель и размер кадра (движок собирается один раз и кэшируется на диске)
-          if (!stages.length) setStatus('loading', 'Готовлю TensorRT…');
           // старый сеанс закроется вместе с открытием нового: его кадры в полёте вернутся с ошибкой — это не поломка
           if (stages[0] && stages[0].trt) stages[0].closing = true;
           const r = await native().open({ model: ids[0], w, h });
@@ -230,13 +242,14 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       }
       if (seq !== buildSeq || destroyed) { dropStages(built); return; }
       const old = stages;
-      stages = built; stagesKey = k; samples = []; lastMs = 0; overloadSince = 0;
+      stages = built; stagesKey = k; samples = []; lastMs = 0; overloadSince = 0; slow = false; slowNoticed = '';
       // старые буферы освобождаем после того, как видеокарта закончит с ними
       if (old.length) dropStages(old, built.some((s) => s.trt));
       // показывает слой первая отрисовка (reveal): в скрытом холсте — старый кадр в старом месте (мини-плеер
       // развернули — а TensorRT первый кадр ещё считает), показать его сразу — мелькнёт
       if (!stages.length || holdOriginal) canvas.hidden = true;
-      renderNow();
+      if (stages.length) setStatus('on', describe());
+      renderNow(false, true);
     } catch (e) {
       console.warn('[upscale] сборка', ids.join('+'), e && e.message);
       // во время бенчмарка сеанс TensorRT у плеера отбирают — это не поломка: после бенчмарка соберём заново
@@ -265,7 +278,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
   // освободить проходы после того, как видеокарта закончит с ними; сеанс TensorRT закрыть, если новый его не заменил
   function dropStages(list, keepTrt) {
     const done = gpu ? gpu.device.queue.onSubmittedWorkDone() : Promise.resolve();
-    done.then(() => list.forEach((s) => { if (s.trt) { if (s.last) s.last.close(); s.last = null; } else s.up.destroy(); }));
+    done.then(() => list.forEach((s) => { if (s.trt) { if (s.last) s.last.close(); s.last = null; } else if (s.up) s.up.destroy(); }));
     if (!keepTrt && native()) for (const s of list) if (s.trt) native().close(s.session).catch(() => {});
   }
   // TensorRT сломался — дальше те же модели считает WebGPU
@@ -286,9 +299,9 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       try {
         gpu = await getGpu();
         key = gpuKey(gpu.info);
-        const saved = prefs.get('UPSCALE_GPU'); tput = saved && saved.key === key ? saved.tput : 0;
+        const saved = prefs.get('UPSCALE_GPU'); tput = saved && saved.key === key && saved.v === 2 ? saved.tput : 0;
         presenter = createPresenter(gpu.device, canvas);
-        if (ANDROID) submitLatency(gpu.device).then((v) => { lat = v; window.__anixLog?.(`upscale: задержка отправки ${v.toFixed(1)} мс`); });
+        submitLatency(gpu.device).then((v) => { lat = v; window.__anixLog?.(`upscale: задержка отправки ${v.toFixed(1)} мс`); }).catch(() => {});
         gpu.device.lost.then((info) => { window.__anixLog?.(`upscale: видеокарта сбросилась (${info && info.reason}) ${info && info.message} · ${stages.map((x) => x.id).join('+')}`); if (!destroyed) { presenter = null; gpu = null; clearStages(); setStatus('error', 'Видеокарта сбросилась — включите заново'); } });
       } catch (e) { gpuError = e; setStatus('error', 'Недоступно: видеокарта не поддерживает WebGPU'); return; }
       if (destroyed || mode === 'off') return;
@@ -300,7 +313,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     }
     if (!tput && !benchDone(key, false)) {
       setStatus('loading', 'Проверяю видеокарту…');
-      try { tput = await calibrate(gpu.device); prefs.set('UPSCALE_GPU', { key, tput: Math.round(tput) }); window.__anixLog?.(`upscale: прикидка ${(tput / 1e9).toFixed(1)} млрд умножений/с`); } catch (e) { console.warn('[upscale] замер', e && e.message); window.__anixLog?.(`upscale: прикидка не удалась — ${e && e.message}`); }
+      try { tput = await calibrate(gpu.device); prefs.set('UPSCALE_GPU', { v: 2, key, tput: Math.round(tput) }); window.__anixLog?.(`upscale: прикидка ${(tput / 1e9).toFixed(1)} млрд умножений/с`); } catch (e) { console.warn('[upscale] замер', e && e.message); window.__anixLog?.(`upscale: прикидка не удалась — ${e && e.message}`); }
       if (destroyed || mode === 'off') return;
     }
     need = computeNeed();
@@ -310,7 +323,14 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     let pick = choose(need);
     if (!pick && need.passes === 2 && mode === 'auto') { need = { ...need, passes: 1 }; pick = choose(need); }
     if (pick && need.passes === 2 && mode === 'auto' && (modelMs(pick.id) || 0) > frameMs() * BUDGET) need = { ...need, passes: 1 };
-    if (!pick) { note(`ничего не успевает: ${need.cls}`); clearStages(); setStatus('idle', 'Видеокарта не успевает даже лёгкое улучшение'); startLoop(); retryLater(); return; }
+    if (!pick) {
+      note(`нейросеть не успевает (${need.cls}) → быстрый шейдер`);
+      current = 'cas-fast'; tier = 'fast';
+      startLoop();
+      await ensureStages('cas-fast');
+      if (autoCap > 0) retryLater();
+      return;
+    }
     clearTimeout(retryTimer); retryTimer = 0;
     if (pick.base !== current) note(`${need.cls}: ${pick.id}`);
     current = pick.base; tier = pick.tier || tierOf(pick.base);
@@ -339,24 +359,29 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     renderNow(true);
   }
 
-  function renderNow(fromFrame) {
+  function renderNow(fromFrame, forceRun = false) {
     if (!stages.length || !presenter || !gpu || holdOriginal || benching) return;
-    if (stages[0].trt) { if (!stages[0].closing) runTrt(fromFrame); return; }
+    if (stages[0].trt) { if (!stages[0].closing) runTrt(fromFrame, forceRun); return; }
     if (video.readyState < 2) return; // кадра ещё нет (серия только открылась, перемотка) — нечего брать
-    if (inflight >= 2) { overloaded(); return; } // видеокарта не успевает: кадр пропускаем, уровень снизим
+    if (inflight >= 2) { if (!stages[0].shader) overloaded(); return; } // видеокарта не успевает: кадр пропускаем, уровень снизим
     const l = layout();
     if (!l) return;
     placeCanvas(l);
     const { device } = gpu;
     try {
       const enc = device.createCommandEncoder();
-      let prev = null; let color = null; let luma = null;
-      for (const s of stages) {
-        s.up.encode(enc, prev ? prev.up.output : video);
-        if (s.luma) luma = s.up.output; else { color = s.up.output; luma = null; }
-        prev = s;
+      const isShader = !!stages[0].shader;
+      if (isShader) {
+        presenter.draw(enc, video, { cas: true, split });
+      } else {
+        let prev = null; let color = null; let luma = null;
+        for (const s of stages) {
+          s.up.encode(enc, prev ? prev.up.output : video);
+          if (s.luma) luma = s.up.output; else { color = s.up.output; luma = null; }
+          prev = s;
+        }
+        presenter.draw(enc, video, { color, luma, split });
       }
-      presenter.draw(enc, video, { color, luma, split });
       const t0 = performance.now(); const solo = inflight === 0;
       inflight++;
       device.queue.submit([enc.finish()]); if (fromFrame) drawn++;
@@ -364,16 +389,22 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       if (fromFrame && onFrameDrawn) onFrameDrawn(canvas, video.currentTime);
       device.queue.onSubmittedWorkDone().then(() => {
         inflight--;
-        if (fromFrame && solo) measure(performance.now() - t0 - lat, t0);
+        if (fromFrame && solo) {
+          const raw = performance.now() - t0;
+          const work = Math.max(0.5, raw - Math.min(lat, raw * 0.75));
+          if (isShader) { lastMs = lastMs ? lastMs * 0.8 + work * 0.2 : work; setStatus('on', describe()); }
+          else measure(work, t0);
+        }
       });
     } catch (e) { if (!noFrame(e)) fail(e); }
   }
 
   // --- TensorRT: кадр видео -> anix-trt -> VideoFrame результата; остальное — как у WebGPU ---
-  function runTrt(fromFrame) {
+  function runTrt(fromFrame, forceRun = false) {
     const st = stages[0];
-    if (!fromFrame) { presentTrt(); return; } // перерисовка (размер окна, шторка) — последним результатом
-    if (trtBusy) { overloaded(); return; } // предыдущий кадр ещё считается — этот пропускаем
+    if (!fromFrame && !forceRun && st.last) { presentTrt(); return; } // перерисовка (размер окна, шторка) — последним результатом
+    if (video.readyState < 2) return;
+    if (trtBusy) { if (fromFrame) overloaded(); else if (forceRun) trtRetryForce = true; return; } // предыдущий кадр ещё считается — этот пропускаем
     let vf;
     try { vf = new VideoFrame(video); } catch { return; } // кадра ещё нет
     trtBusy = true;
@@ -386,8 +417,15 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       if (!out) throw Object.assign(new Error('нет текстуры результата'), { trt: true });
       if (st.last) st.last.close();
       st.last = out; drawn++;
-      presentTrt(() => measure(performance.now() - t0, t0));
-    }).catch((e) => { if (stages[0] === st && !st.closing) trtError(e); }).finally(() => { vf.close(); trtBusy = false; });
+      presentTrt(fromFrame ? () => measure(performance.now() - t0, t0) : undefined);
+    }).catch((e) => { if (stages[0] === st && !st.closing) trtError(e); }).finally(() => {
+      vf.close();
+      trtBusy = false;
+      if (trtRetryForce) {
+        trtRetryForce = false;
+        if (!destroyed && mode !== 'off' && stages[0] && stages[0].trt && !stages[0].closing) renderNow(false, true);
+      }
+    });
   }
   function presentTrt(after) {
     const l = layout();
@@ -412,7 +450,10 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
   }
   // слой виден только с кадром, нарисованным по текущему размеру
   function reveal() {
-    if (canvas.hidden && stages.length && !holdOriginal) canvas.hidden = false;
+    if (canvas.hidden && stages.length && !holdOriginal) {
+      canvas.hidden = false;
+      onChange(status);
+    }
   }
 
   // --- Замер и защита от рывков ---
@@ -448,6 +489,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     setStatus('on', describe());
   }
   function overloaded() {
+    if (stages[0] && stages[0].shader) return;
     const now = performance.now();
     if (now < calmUntil) { overloadSince = 0; return; }
     if (!overloadSince) { overloadSince = now; return; }
@@ -476,8 +518,8 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       return;
     }
     if (stages.length && lastMs && lastMs <= frameMs() * 0.95) return; // легче нечего, а кадры успевают: запас мал, но рывков нет
-    clearStages();
-    setStatus('idle', 'Видеокарта не успевает даже лёгкое улучшение');
+    current = 'cas-fast'; tier = 'fast';
+    ensureStages('cas-fast');
     retryLater();
   }
   // «Авто» без модели: кадры не считаются, замеров нет, и сам выбор не вернётся. Повторить по таймеру, когда видеокарта,
@@ -519,7 +561,14 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
   video.addEventListener('loadedmetadata', onSource);
   function resetCap() { autoCap = 0; capAt = 0; upAt = 0; checkAt = 0; backoff = UP_WAIT; clearTimeout(retryTimer); retryTimer = 0; }
   function onSource() { samples = []; lastMedia = 0; resetCap(); if (mode !== 'off') update(); }
-  function onSeek() { samples = []; overloadSince = 0; calmUntil = performance.now() + CALM; }
+  function onSeek(ev) {
+    samples = []; overloadSince = 0; calmUntil = performance.now() + CALM;
+    // Перемотка на паузе: перерисовываем новый кадр сразу (включая TensorRT, иначе в st.last остаётся прежний кадр)
+    if (ev && ev.type === 'seeked' && video.paused && stages.length && mode !== 'off') {
+      if (stages[0].trt && stages[0].last) { stages[0].last.close(); stages[0].last = null; }
+      renderNow(false, true);
+    }
+  }
   const CALM_EVENTS = ['seeking', 'seeked', 'waiting', 'playing'];
   for (const ev of CALM_EVENTS) video.addEventListener(ev, onSeek);
   if (mode !== 'off') update();
@@ -536,16 +585,17 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     get status() { return status; },
     get tier() { return tier; },
     get sharpness() { return sharpness(); },
+    get activeModelName() { return stages[0] ? modelName(stages[0].id) : ''; },
     get activeCanvas() { return stages.length && !canvas.hidden ? canvas : null; },
     displayHeight,
     setMode(m) {
       if (!has.upscale) return;
-      mode = m; tier = null; resetCap(); prefs.set('UPSCALE_MODE', m);
+      mode = m; tier = null; slow = false; slowNoticed = ''; resetCap(); prefs.set('UPSCALE_MODE', m);
       if (m === 'off') { split = 0; }
       update();
     },
-    setTarget(t) { target = t; prefs.set('UPSCALE_TARGET', t); update(); },
-    setSharpness(s) { prefs.set('UPSCALE_SHARP', s); if (mode !== 'auto') update(); },
+    setTarget(t) { target = t; slow = false; slowNoticed = ''; prefs.set('UPSCALE_TARGET', t); update(); },
+    setSharpness(s) { prefs.set('UPSCALE_SHARP', s); slow = false; slowNoticed = ''; if (mode !== 'auto') update(); },
     // пресеты уровня для текущего исходника: [{ id, name, ms, load, chosen }]
     presets(t) {
       const n = need || computeNeed();
@@ -556,6 +606,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     setPreset(t, id) {
       const n = need || computeNeed(); if (!n) return;
       const all = { ...(prefs.get('UPSCALE_PICK') || {}) }; all[t] = { ...(all[t] || {}), [n.cls]: id };
+      slow = false; slowNoticed = '';
       prefs.set('UPSCALE_PICK', all); update();
     },
     // ускорение NVIDIA: состояние для меню, вкл/выкл, установка библиотек
@@ -563,10 +614,10 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       if (!trt) trtStatus().then((st) => { if (!trt && !destroyed) { trt = st; onChange(status); } });
       return { ...(trt || {}), enabled: trtEnabled(), failed: trtFailed, active: !!(stages[0] && stages[0].trt) };
     },
-    setTrt(on) { prefs.set('UPSCALE_TRT', on); trtFailed = false; stagesKey = ''; update(); },
+    setTrt(on) { prefs.set('UPSCALE_TRT', on); trtFailed = false; slow = false; slowNoticed = ''; stagesKey = ''; update(); },
     async installTrt(onProgress) {
       const r = await trtInstall(onProgress);
-      trt = await trtStatus(); trtFailed = false; stagesKey = ''; benchAsked = false;
+      trt = await trtStatus(); trtFailed = false; slow = false; slowNoticed = ''; stagesKey = ''; benchAsked = false;
       update();
       return r;
     },
@@ -575,8 +626,8 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     benchLater() { prefs.set('UPSCALE_BENCH_LATER', `${key}|${trtUsable(trt)}`); },
     // на время бенчмарка плеер не считает: бенчмарк закрывает сеанс TensorRT и занимает видеокарту
     benchStart() { benching = true; buildSeq++; building = null; if (stages[0] && stages[0].trt) stages[0].closing = true; },
-    benchFinished() { benching = false; resetCap(); stagesKey = ''; trtStatus(true).then((st) => { trt = st; update(); }); },
-    setSplit(v) { split = v; renderNow(); },
+    benchFinished() { benching = false; slow = false; slowNoticed = ''; resetCap(); stagesKey = ''; trtStatus(true).then((st) => { trt = st; update(); }); },
+    setSplit(v) { split = v; renderNow(false); },
     // размер области сменился не от окна (мини-плеер свернули/развернули): слой ставим по новому размеру сразу,
     // до отрисовки — иначе до следующего кадра видео он мелькает в старом месте
     relayout() { renderNow(); },

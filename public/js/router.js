@@ -19,9 +19,20 @@ let viewport; let onTabChange = () => {};
 // грузит данные. Панель (с «Назад») остаётся рабочей, содержимое — неактивное (.sk-root).
 export function registerScreen(name, factory, skeleton) { screens.set(name, { factory, skeleton }); }
 
+// Ленивая регистрация экранов: модуль грузится по первому переходу (или в idle-простое),
+// не задерживая первый кадр приложения на слабом железе.
+export function registerLazyScreen(names, loader) {
+  let pendingLoad = null;
+  const load = () => (pendingLoad ||= Promise.resolve().then(loader).catch((e) => { pendingLoad = null; throw e; }));
+  for (const name of names) {
+    if (!screens.has(name)) screens.set(name, { loader: load, factory: null, skeleton: null });
+  }
+  return load;
+}
+
 function placeholder(name, params) {
   const s = screens.get(name);
-  if (!s.skeleton) return screenSkeleton('rows', { back: !name.startsWith('tab:') });
+  if (!s || !s.skeleton) return screenSkeleton('rows', { back: !name.startsWith('tab:') });
   const [bar, ...body] = s.skeleton(params || {});
   return h('div', null, bar, h('div', { class: 'skeleton sk-root', 'aria-busy': 'true', style: { '--sk-delay': `${Math.round(skRevealDelay())}ms` } }, body));
 }
@@ -39,7 +50,6 @@ export function initRouter(el, tabChangeCb) {
 
 function makeEntry(name, params) {
   if (!screens.has(name)) throw new Error(`Unknown screen ${name}`);
-  const { factory } = screens.get(name);
   const wrap = h('div', { class: 'screen', 'data-screen': name });
   const entry = { name, params, node: wrap, scroll: 0, dispose: null, onShow: null };
   const ctx = {
@@ -64,7 +74,19 @@ function makeEntry(name, params) {
     if (joinEnter(node)) markAppeared(node).classList.add('appeared');
     if (wrap.isConnected) syncHasTabbar();
   };
-  entry.ready = Promise.resolve().then(() => factory(params || {}, ctx)).then(async (node) => {
+  entry.ready = Promise.resolve().then(async () => {
+    let spec = screens.get(name);
+    if (spec && !spec.factory && spec.loader) {
+      await spec.loader();
+      spec = screens.get(name);
+      if (wrap.firstChild === ph) {
+        entry.refreshPlaceholder();
+        if (wrap.isConnected) wrap.querySelectorAll('.sk-root, .sk, .spinner-wrap, .load-reveal').forEach((el) => el.style.setProperty('--sk-delay', '-600ms'));
+      }
+    }
+    if (!spec || !spec.factory) throw new Error(`Screen ${name} failed to register`);
+    return spec.factory(params || {}, ctx);
+  }).then(async (node) => {
     put(node, await skeletonSettled(wrap));
   }).catch(async (e) => {
     console.error(e);

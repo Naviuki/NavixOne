@@ -11,9 +11,11 @@ const path = require('path');
 const net = require('net');
 const os = require('os');
 const crypto = require('crypto');
+const dns = require('dns');
 const zlib = require('zlib');
 const { URL } = require('url');
-const { apiHeaders, setCodecProfile, VERSION_CODE } = require('./sign');
+try { dns.setDefaultResultOrder('ipv4first'); } catch (_) { /* старая версия Node */ }
+const { apiHeaders, setCodecProfile, syncServerTime, VERSION_CODE } = require('./sign');
 const { parse } = require('./parsers');
 const { findFallbackEpisodes, lookupExternalSkipMarks } = require('./parsers/fallback');
 const social = require('./social');
@@ -24,8 +26,16 @@ const discord = require('./discord');
 const PUBLIC_DIR = path.resolve(__dirname, '..', 'public');
 const DEFAULT_API = 'https://api-s.anixsekai.com/'; // адрес бекенда по умолчанию
 const URLS_JSON = 'https://anixhelper.github.io/pages/urls.json'; // актуальные адреса бекенда
+const BASE_MIRRORS = [
+  'https://api-s.anixsekai.com/',
+  'https://api-s2.anixsekai.com/',
+  'https://api.anixsekai.com/',
+  'https://api.anixart.tv/',
+];
 
 let apiBase = process.env.ANIXART_API_BASE || DEFAULT_API;
+let dynamicMirrors = [...BASE_MIRRORS];
+let mirrorPinned = false;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
@@ -34,28 +44,53 @@ const MIME = {
   '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
 };
 
+const normBase = (u) => {
+  if (!u || typeof u !== 'string') return '';
+  const s = u.trim();
+  if (!/^https?:\/\//i.test(s)) return '';
+  return s.endsWith('/') ? s : `${s}/`;
+};
+
+function isHtmlOrNonJson(r, buf) {
+  const ct = String(r.headers.get('content-type') || '').toLowerCase();
+  if (ct.includes('text/html')) return true;
+  if (!buf || !buf.length) return true;
+  let i = 0;
+  while (i < buf.length && (buf[i] === 0x20 || buf[i] === 0x09 || buf[i] === 0x0a || buf[i] === 0x0d)) i++;
+  if (i >= buf.length) return true;
+  const ch = buf[i];
+  // Валидный JSON-ответ API начинается с '{' или '['
+  return ch !== 0x7b && ch !== 0x5b;
+}
+
 async function resolveApiBase() {
   // Адрес бекенда: проверяется в фоне, не задерживая старт локального сервера.
-  if (process.env.ANIXART_API_BASE) return (apiBase = process.env.ANIXART_API_BASE); // для тестов
+  if (process.env.ANIXART_API_BASE) return (apiBase = normBase(process.env.ANIXART_API_BASE)); // для тестов
   const candidates = [];
   try {
     const r = await fetch(URLS_JSON, { signal: AbortSignal.timeout(4500) });
     const j = await r.json();
-    const entry = j.default || Object.values(j)[0];
-    if (entry && entry.api_url) candidates.push(entry.api_url);
+    if (j && typeof j === 'object') {
+      if (j.default && j.default.api_url) candidates.push(j.default.api_url);
+      for (const entry of Object.values(j)) {
+        if (entry && entry.api_url) candidates.push(entry.api_url);
+      }
+    }
   } catch (_) { /* сеть/GitHub недоступен */ }
-  candidates.push(DEFAULT_API);
-  for (const c of candidates) {
+  candidates.push(...BASE_MIRRORS);
+  const uniq = [...new Set(candidates.map(normBase).filter(Boolean))];
+  dynamicMirrors = [...new Set([...uniq, ...BASE_MIRRORS])];
+  for (const c of uniq) {
     try {
       const u = new URL(`config/urls?version_code=${VERSION_CODE}&is_beta=false`, c);
       const r = await fetch(u, { headers: apiHeaders(), signal: AbortSignal.timeout(4500) });
-      if (r.ok) {
-        apiBase = c.endsWith('/') ? c : c + '/';
-        try {
-          const j = await r.json();
-          const list = j && j.api_urls; // первый — основной
-          if (Array.isArray(list) && list.length && typeof list[0] === 'string') apiBase = list[0];
-        } catch (_) { /* формат ответа не критичен */ }
+      syncServerTime(r.headers.get('date'));
+      const buf = Buffer.from(await r.arrayBuffer());
+      if (r.ok && !isHtmlOrNonJson(r, buf)) {
+        const j = JSON.parse(buf.toString('utf8'));
+        const list = j && Array.isArray(j.api_urls) ? j.api_urls.map(normBase).filter(Boolean) : [];
+        if (list.length) dynamicMirrors = [...new Set([c, ...list, ...dynamicMirrors])];
+        if (!mirrorPinned) apiBase = c;
         return apiBase;
       }
     } catch (_) { /* пробуем следующий */ }
@@ -88,9 +123,9 @@ function logError(entry) {
 }
 
 // Запрос к бекенду с повторами при кратковременных сбоях, переключением зеркала и коротким кэшем чтения.
-const RETRY_DELAYS = [200, 600, 1200];
-const API_MIRRORS = ['https://api-s.anixsekai.com/', 'https://api-s2.anixsekai.com/', 'https://api.anixsekai.com/'];
-const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ENETUNREACH', 'EHOSTUNREACH']);
+const RETRY_DELAYS = [200, 600];
+const MIRROR_RETRY_DELAYS = [150, 350, 700, 1100];
+const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNRESET', 'ETIMEDOUT', 'TimeoutError']);
 const REPEATABLE_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/(google|vk|telegram|yandex|signIn|qr\/(create|status)))/;
 const CACHEABLE_READ_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/)/;
 const MUTATING_GET = /\/(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|subscribe|unsubscribe)(\/|$)/;
@@ -101,8 +136,8 @@ const apiRespCache = new Map(); // key → { at, ttl, status, ct, buf, gz }
 const API_CACHE_MAX = 240;
 
 function mirrorList() {
-  const list = [apiBase, ...API_MIRRORS].map((b) => (b.endsWith('/') ? b : b + '/'));
-  return [...new Set(list)];
+  if (process.env.ANIXART_API_BASE) return [normBase(apiBase)];
+  return [...new Set([apiBase, ...dynamicMirrors, ...BASE_MIRRORS].map(normBase).filter(Boolean))];
 }
 
 function apiCacheTtl(pathname) {
@@ -115,37 +150,50 @@ async function fetchUpstream(relPath, opts, headerFactory) {
   const bases = mirrorList();
   const firstTarget = new URL(relPath, bases[0]);
   const isSignIn = /\/auth\/signIn$/.test(firstTarget.pathname);
+  const isQrCreate = /\/auth\/qr\/create$/.test(firstTarget.pathname);
+  const isAuth = /\/auth\//.test(firstTarget.pathname);
   const idempotent = opts.method === 'GET' || opts.method === 'HEAD' || REPEATABLE_POST.test(firstTarget.pathname);
+  const delays = process.env.ANIXART_API_BASE ? RETRY_DELAYS : MIRROR_RETRY_DELAYS;
+  const maxAttempts = process.env.ANIXART_API_BASE ? delays.length : Math.max(delays.length, bases.length);
   for (let attempt = 0; ; attempt++) {
-    const last = attempt >= RETRY_DELAYS.length;
+    const last = attempt >= maxAttempts;
     const base = bases[attempt % bases.length];
     const target = new URL(relPath, base);
     const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
     try {
-      const r = await fetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 12000 : 25000) });
+      const r = await fetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 10000 : 25000) });
+      syncServerTime(r.headers.get('date'));
       const buf = Buffer.from(await r.arrayBuffer());
-      if (idempotent && !last && [429, 502, 503, 504].includes(r.status)) {
-        logError({ path: target.pathname, host: target.host, status: r.status, retry: attempt + 1 });
+      const badJson = r.ok && isHtmlOrNonJson(r, buf);
+      const retryStatus = [429, 502, 503, 504].includes(r.status) || (!process.env.ANIXART_API_BASE && (r.status === 403 || r.status === 500));
+      if (idempotent && !last && (retryStatus || badJson)) {
+        logError({ path: target.pathname, host: target.host, status: r.status, badJson: badJson || undefined, retry: attempt + 1 });
         const ra = Number(r.headers.get('retry-after'));
-        const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1000) : RETRY_DELAYS[attempt];
+        const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1000) : delays[Math.min(attempt, delays.length - 1)];
         await new Promise((ok) => setTimeout(ok, delay));
         continue;
       }
-      // На auth/signIn при ответе {"code":1} пробуем запасное зеркало один раз
-      if (isSignIn && r.ok && attempt === 0 && bases.length > 1) {
+      // На auth/signIn и auth/qr/create при code=1 или пустом QR пробуем следующее зеркало (и обновлённую синхронизацию часов)
+      if (!last && r.ok && !badJson && (isSignIn || isQrCreate || isAuth) && bases.length > 1) {
         try {
           const j = JSON.parse(buf.toString('utf8'));
-          if (j && j.code === 1) continue;
+          const retrySignIn = isSignIn && j && j.code === 1;
+          const retryQr = isQrCreate && (!j || (j.code !== 0 && j.code !== 6) || (j.code === 0 && (!j.key || !j.secret)));
+          if (retrySignIn || retryQr) {
+            logError({ path: target.pathname, host: target.host, apiCode: j && j.code, retry: attempt + 1 });
+            await new Promise((ok) => setTimeout(ok, delays[Math.min(attempt, delays.length - 1)]));
+            continue;
+          }
         } catch (_) { /* не JSON */ }
       }
-      if (r.ok && base !== apiBase && !process.env.ANIXART_API_BASE) apiBase = base;
+      if (r.ok && !badJson && base !== apiBase && !process.env.ANIXART_API_BASE) apiBase = base;
       return { r, buf, target };
     } catch (e) {
       const code = (e && e.cause && e.cause.code) || (e && e.name) || '';
       if (last || !(idempotent || CONNECT_ERRORS.has(code))) throw e;
       logError({ path: target.pathname, host: target.host, error: String(e && e.message || e), cause: code, retry: attempt + 1 });
     }
-    await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[attempt]));
+    await new Promise((ok) => setTimeout(ok, delays[Math.min(attempt, delays.length - 1)]));
   }
 }
 
@@ -739,7 +787,20 @@ function createServer() {
       if (url.pathname.startsWith('/mcp/')) return await ai.handleMcp(req, res, url);
       if (url.pathname.startsWith('/discord/')) return await discord.handleDiscord(req, res, url, { readBody, sendJson });
       if (url.pathname.startsWith('/__icons/')) return handleIconsDownload(res, url.pathname);
-      if (url.pathname === '/__info') return sendJson(res, 200, { apiBase, versionCode: VERSION_CODE, appVersion: require('../package.json').version });
+      if (url.pathname === '/__api-mirror') {
+        if (req.method === 'POST') {
+          let body = {};
+          try { body = JSON.parse((await readBody(req)).toString('utf8') || '{}') || {}; } catch (_) { body = {}; }
+          const list = mirrorList();
+          const reqBase = normBase(body.base);
+          if (reqBase && list.includes(reqBase)) apiBase = reqBase;
+          else if (list.length > 1) apiBase = list[1];
+          mirrorPinned = true;
+          apiRespCache.clear();
+        }
+        return sendJson(res, 200, { apiBase, mirrors: mirrorList() });
+      }
+      if (url.pathname === '/__info') return sendJson(res, 200, { apiBase, mirrors: mirrorList(), versionCode: VERSION_CODE, appVersion: require('../package.json').version });
       if (url.pathname === '/__features') return sendJson(res, 200, { ...config.features(), discord: discord.configured() });
       if (url.pathname === '/__errors') return sendJson(res, 200, errorLog);
       return handleStatic(req, res, url);

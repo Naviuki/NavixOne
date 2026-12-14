@@ -27,6 +27,7 @@ export const MODELS = {
   'janai-sd-compact': { family: 'AnimeJaNai SD', preset: 'Compact', arch: 'janai-v3-compact', macs: 598464, trt: 3.5 },
   'anisd-span': { family: 'AniSD', preset: 'G6i1', arch: 'anisd', macs: 409680, trt: 2.0 },
   'anisd-ac': { family: 'AniSD', preset: 'AC', arch: 'anisd', macs: 409680, trt: 2.0 },
+  'cas-fast': { family: 'Быстрый шейдер', preset: 'CAS', arch: 'cas-fast', macs: 0, shader: true },
 };
 export const modelName = (id) => (MODELS[id] ? `${MODELS[id].family} ${MODELS[id].preset}` : id);
 

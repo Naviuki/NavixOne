@@ -50,10 +50,44 @@ fn sampleUp(tex: texture_2d<f32>, uv: vec2f, down: bool) -> vec4f {
   return catmull(tex, uv);
 }
 
+fn casSample(uv: vec2f) -> vec3f {
+  let dims = max(vec2f(textureDimensions(video)), vec2f(1.0));
+  let px = 1.0 / dims;
+  let c  = textureSampleBaseClampToEdge(video, samp, uv).rgb;
+  let n  = textureSampleBaseClampToEdge(video, samp, uv + vec2f(0.0, -px.y)).rgb;
+  let s  = textureSampleBaseClampToEdge(video, samp, uv + vec2f(0.0,  px.y)).rgb;
+  let w  = textureSampleBaseClampToEdge(video, samp, uv + vec2f(-px.x, 0.0)).rgb;
+  let e  = textureSampleBaseClampToEdge(video, samp, uv + vec2f( px.x, 0.0)).rgb;
+  let nw = textureSampleBaseClampToEdge(video, samp, uv + vec2f(-px.x, -px.y)).rgb;
+  let ne = textureSampleBaseClampToEdge(video, samp, uv + vec2f( px.x, -px.y)).rgb;
+  let sw = textureSampleBaseClampToEdge(video, samp, uv + vec2f(-px.x,  px.y)).rgb;
+  let se = textureSampleBaseClampToEdge(video, samp, uv + vec2f( px.x,  px.y)).rgb;
+
+  var mn = min(c, min(min(n, s), min(w, e)));
+  let mn2 = min(mn, min(min(nw, ne), min(sw, se)));
+  mn = (mn + mn2) * 0.5;
+  var mx = max(c, max(max(n, s), max(w, e)));
+  let mx2 = max(mx, max(max(nw, ne), max(sw, se)));
+  mx = (mx + mx2) * 0.5;
+
+  let amp = sqrt(clamp(min(mn, vec3f(1.0) - mx) / max(mx, vec3f(0.0001)), vec3f(0.0), vec3f(1.0)));
+  let wt = -amp * 0.175;
+  var out = clamp((c + (n + s + w + e) * wt) / (vec3f(1.0) + 4.0 * wt), mn, mx);
+
+  // Деликатное подчёркивание тёмных аниме-контуров без ореолов на субтитрах
+  let lumaW = vec3f(0.2126, 0.7152, 0.0722);
+  let lc = dot(out, lumaW);
+  let avg = dot((n + s + w + e) * 0.25, lumaW);
+  let darkEdge = clamp(avg - lc, 0.0, 0.22);
+  out = clamp(out - vec3f(darkEdge * 0.22), vec3f(0.0), vec3f(1.0));
+  return out;
+}
+
 @fragment fn fs(i: VO) -> @location(0) vec4f {
   let orig = textureSampleBaseClampToEdge(video, samp, i.uv).rgb;
   if (i.uv.x < u.split) { return vec4f(orig, 1.0); }
   var c = orig;
+  if ((u.flags & 32u) != 0u) { c = casSample(i.uv); }
   if ((u.flags & 1u) != 0u) { c = sampleUp(colorTex, i.uv, (u.flags & 4u) != 0u).rgb; }
   if ((u.flags & 16u) != 0u) { c = textureSampleBaseClampToEdge(colorExt, samp, i.uv).rgb; }
   if ((u.flags & 2u) != 0u) {
@@ -86,12 +120,12 @@ export function createPresenter(device, canvas) {
   const dummy = device.createTexture({ size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
   const uv = new ArrayBuffer(16); const uf = new Float32Array(uv); const uu = new Uint32Array(uv);
 
-  // color/luma: GPUTexture или null; colorFrame: VideoFrame (результат TensorRT) или null; split: 0..1 (0 — без шторки)
-  function draw(encoder, video, { color = null, colorFrame = null, luma = null, split = 0 }) {
+  // color/luma: GPUTexture или null; colorFrame: VideoFrame (результат TensorRT) или null; cas: быстрый шейдер; split: 0..1
+  function draw(encoder, video, { color = null, colorFrame = null, luma = null, cas = false, split = 0 }) {
     const W = canvas.width;
     const down = (t) => !!t && t.width > W * 1.6;
     uf[0] = split;
-    uu[1] = (color ? 1 : 0) | (luma ? 2 : 0) | (down(color) ? 4 : 0) | (down(luma) ? 8 : 0) | (colorFrame ? 16 : 0);
+    uu[1] = (color ? 1 : 0) | (luma ? 2 : 0) | (down(color) ? 4 : 0) | (down(luma) ? 8 : 0) | (colorFrame ? 16 : 0) | (cas ? 32 : 0);
     device.queue.writeBuffer(ubuf, 0, uv);
     const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: samp },

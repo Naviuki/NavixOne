@@ -160,11 +160,18 @@ function scoreCandidateNames(candNames, queryMetas, candYear, queryYear, candFor
 }
 
 function buildQueryList({ title, orig, alt }) {
-  const raw = [orig, title, alt]
+  const base = [orig, title, alt]
     .flatMap((s) => String(s || '').split(/\s*[\/|]\s*/))
     .map((s) => s.trim())
     .filter((s) => s.length >= 2);
-  return [...new Set(raw)];
+  const out = [...base];
+  for (const s of base) {
+    if (s.length > 35 && s.includes(':')) {
+      const head = s.split(':')[0].trim();
+      if (head.length >= 6) out.push(head);
+    }
+  }
+  return [...new Set(out)];
 }
 
 async function fetchJson(url, opts = {}, timeoutMs = 9000) {
@@ -187,9 +194,10 @@ async function searchLibriaRelease({ title, orig, alt, year }, minScore = 0.72) 
 
   let bestItem = null;
   let bestScore = 0;
-  // Сначала ищем по русскому названию (для AniLibria оно основное), затем по оригиналу
-  const searchTerms = [...new Set([title, orig, alt].map((s) => String(s || '').trim()).filter((s) => s.length >= 2))];
-  for (const q of searchTerms.slice(0, 2)) {
+  // Сначала ищем по русскому названию (для AniLibria оно основное), затем по оригиналу и укороченному заголовку до двоеточия
+  const shortRu = String(title || '').includes(':') ? String(title).split(':')[0].trim() : '';
+  const searchTerms = [...new Set([title, orig, shortRu, alt].map((s) => String(s || '').trim()).filter((s) => s.length >= 2))];
+  for (const q of searchTerms.slice(0, 3)) {
     try {
       const list = await fetchJson(`https://anilibria.top/api/v1/app/search/releases?query=${encodeURIComponent(q)}`, {}, 8000);
       if (!Array.isArray(list)) continue;
@@ -378,6 +386,39 @@ function shiftRange(r, delta, duration) {
   return end - start >= 20 ? { start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10 } : null;
 }
 
+function median(arr) {
+  const s = arr.slice().sort((a, b) => a - b);
+  const m = Math.floor(s.length / 2);
+  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+}
+
+// Если у свежей серии ещё нет своих меток на AniLibria/AniSkip, но в том же релизе минимум у 3 серий
+// эндинг стоит в одном и том же месте от конца (разброс <= 8 с) — можно безопасно вывести эндинг для текущей серии.
+// Опенинг так никогда не угадываем: длина пролога до опенинга меняется от серии к серии.
+function inferConsistentEnding(episodes) {
+  const samples = [];
+  for (const o of episodes || []) {
+    const dur = Number(o?.duration) || 0;
+    if (dur <= 180) continue;
+    const sk = skipFromLibriaEpisode(o);
+    if (!sk?.ending) continue;
+    const len = sk.ending.end - sk.ending.start;
+    if (len < 25 || len > 225) continue;
+    samples.push({ fromEnd: dur - sk.ending.start, len, dur });
+  }
+  if (samples.length < 3) return null;
+  const fromEnds = samples.map((x) => x.fromEnd);
+  const lens = samples.map((x) => x.len);
+  const durs = samples.map((x) => x.dur);
+  if (Math.max(...fromEnds) - Math.min(...fromEnds) > 8) return null;
+  if (Math.max(...lens) - Math.min(...lens) > 8) return null;
+  return {
+    fromEnd: Math.round(median(fromEnds) * 10) / 10,
+    len: Math.round(median(lens) * 10) / 10,
+    duration: Math.round(median(durs)),
+  };
+}
+
 // Загружаем «сырые» данные AniSkip и строго совпадающей AniLibria (кэшируем без привязки к длительности озвучки)
 async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId }) {
   const key = `${Number(malId) || norm(orig || title)}|${Number(year) || 0}|${episode}`;
@@ -403,9 +444,11 @@ async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId }) 
     try {
       // Строгий порог 0.78: никогда не подставлять метки чужого тайтла/сезона!
       const rel = await searchLibriaRelease({ title, orig, alt, year }, 0.78);
-      const ep = (rel?.episodes || []).find((o) => Number(o.ordinal) === episode);
+      const eps = Array.isArray(rel?.episodes) ? rel.episodes : [];
+      const ep = eps.find((o) => Number(o.ordinal) === episode);
       const skip = skipFromLibriaEpisode(ep);
-      if (skip) libria = { skip, duration: Number(ep?.duration) || 0 };
+      const inferredEnding = (!skip || !skip.ending) ? inferConsistentEnding(eps) : null;
+      if (skip || inferredEnding) libria = { skip, duration: Number(ep?.duration) || 0, inferredEnding };
     } catch { /* игнор */ }
   }
 
@@ -464,6 +507,15 @@ async function lookupExternalSkipMarks({
     if (compatible) {
       if (!opening && raw.libria.skip.opening) opening = shiftRange(raw.libria.skip.opening, delta, dur);
       if (!ending && raw.libria.skip.ending) ending = shiftRange(raw.libria.skip.ending, delta, dur);
+    }
+  }
+
+  if (!ending && raw.libria?.inferredEnding && dur > 180) {
+    const ie = raw.libria.inferredEnding;
+    if (Math.abs(dur - ie.duration) <= 65) {
+      const start = Math.max(0, Math.round((dur - ie.fromEnd) * 10) / 10);
+      const end = Math.min(dur, Math.round((start + ie.len) * 10) / 10);
+      if (end - start >= 25) ending = { start, end };
     }
   }
 

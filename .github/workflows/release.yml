@@ -7,7 +7,7 @@
 #
 # Автоматический релиз:
 #   При пуше версии в main (auto-release.yml) или пуше тега vX.Y.Z:
-#   git tag -a v1.2.6 -m "NavixOne 1.2.6" && git push origin v1.2.6
+#   git tag -a v1.2.7 -m "NavixOne 1.2.7" && git push origin v1.2.7
 #
 # Ручной запуск (Actions → Build & Release NavixOne → Run workflow):
 #   - platforms: all или через запятую (windows,macos,linux,android,ios)
@@ -229,7 +229,7 @@ jobs:
       - name: Зависимости упаковки Linux (rpm, bsdtar)
         run: |
           for i in 1 2 3; do
-            sudo apt-get update && sudo apt-get install -y rpm libarchive-tools && break
+            sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends rpm libarchive-tools && break
             [ "$i" -eq 3 ] && exit 1
             sleep $((5 * i))
           done
@@ -333,7 +333,7 @@ jobs:
           set -euo pipefail
           chmod +x android/gradlew
           for i in 1 2; do
-            (cd android && ./gradlew assembleRelease --no-daemon) && break
+            (cd android && ./gradlew assembleRelease --no-daemon --parallel --build-cache --configure-on-demand) && break
             [ "$i" -eq 2 ] && exit 1
             sleep 10
           done
@@ -369,15 +369,16 @@ jobs:
         with:
           node-version: 24
           cache: npm
-      - name: Кэш Electron и electron-builder
+      - name: Кэш Electron, electron-builder и XcodeGen
         uses: actions/cache@v4
         with:
           path: |
             ~/Library/Caches/electron
             ~/Library/Caches/electron-builder
-          key: mac-electron-${{ runner.arch }}-${{ hashFiles('package.json', 'package-lock.json') }}
+            ~/.cache/xcodegen
+          key: mac-tools-${{ runner.arch }}-${{ hashFiles('package.json', 'package-lock.json') }}
           restore-keys: |
-            mac-electron-${{ runner.arch }}-
+            mac-tools-${{ runner.arch }}-
       - name: Ключи из секрета CONFIG_LOCAL_JSON (если задан)
         env:
           CONFIG_LOCAL_JSON: ${{ secrets.CONFIG_LOCAL_JSON }}
@@ -441,11 +442,21 @@ jobs:
         run: |
           set -euo pipefail
           if ! command -v xcodegen >/dev/null 2>&1; then
+            if [ -x "$HOME/.cache/xcodegen/bin/xcodegen" ]; then
+              sudo mkdir -p /usr/local/bin /usr/local/share/xcodegen
+              sudo cp "$HOME/.cache/xcodegen/bin/xcodegen" /usr/local/bin/xcodegen
+              sudo cp -R "$HOME/.cache/xcodegen/share/xcodegen/"* /usr/local/share/xcodegen/
+              sudo chmod +x /usr/local/bin/xcodegen
+            fi
+          fi
+          if ! command -v xcodegen >/dev/null 2>&1; then
             echo "Быстрая загрузка XcodeGen из GitHub Releases..."
             if curl -fsSL --retry 3 --retry-delay 3 -o /tmp/xcodegen.zip \
               "https://github.com/yonaskolb/XcodeGen/releases/latest/download/xcodegen.zip" \
               && rm -rf /tmp/xg && unzip -qo /tmp/xcodegen.zip -d /tmp/xg \
               && [ -x /tmp/xg/xcodegen/bin/xcodegen ]; then
+              mkdir -p "$HOME/.cache/xcodegen"
+              cp -R /tmp/xg/xcodegen/* "$HOME/.cache/xcodegen/"
               sudo mkdir -p /usr/local/bin /usr/local/share/xcodegen
               sudo cp /tmp/xg/xcodegen/bin/xcodegen /usr/local/bin/xcodegen
               sudo cp -R /tmp/xg/xcodegen/share/xcodegen/* /usr/local/share/xcodegen/
@@ -471,6 +482,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath ios/build \
+            -jobs "$(sysctl -n hw.ncpu)" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -616,6 +628,7 @@ jobs:
             -configuration Release \
             -sdk iphoneos \
             -derivedDataPath ios/build \
+            -jobs "$(sysctl -n hw.ncpu)" \
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGN_IDENTITY="" \
@@ -745,7 +758,10 @@ jobs:
 
           for i in 1 2 3; do
             if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-              if gh release upload "$tag" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"; then break; fi
+              if gh release upload "$tag" "${files[@]}" --clobber -R "$GITHUB_REPOSITORY"; then
+                gh release edit "$tag" --draft=false -R "$GITHUB_REPOSITORY" || true
+                break
+              fi
             else
               if gh release create "$tag" "${files[@]}" --title "NavixOne $v" --notes-file notes.md --verify-tag -R "$GITHUB_REPOSITORY"; then break; fi
             fi

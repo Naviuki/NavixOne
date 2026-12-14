@@ -22,6 +22,9 @@ if (IS_WIN && app.getPath('userData') === path.join(app.getPath('appData'), app.
 // На Linux НЕ форсируем Skia Vulkan: на X11 (Linux Mint / Cinnamon / XFCE / MATE) он ломает композитор
 // и сбрасывает рендер в софтовый SwiftShader с дикими лагами. Вместо этого включаем безопасный WebGPU
 // (Dawn), автоопределение X11/Wayland и аппаратное декодирование видео через GL.
+// Экономим ~40–80 МБ ОЗУ на слабых ПК: не держим пустой запасной процесс рендерера Chromium
+app.commandLine.appendSwitch('disable-features', 'SpareRendererForSitePerProcess');
+
 if (IS_LINUX) {
   app.commandLine.appendSwitch('ozone-platform-hint', 'auto');
   app.commandLine.appendSwitch('enable-unsafe-webgpu');
@@ -180,6 +183,7 @@ async function createWindow() {
       contextIsolation: true,
       sandbox: true,
       nodeIntegration: false,
+      v8CacheOptions: 'bypassHeatCheck',
       preload: path.join(__dirname, 'preload.js'),
       additionalArguments: [
         ...(customTitlebar ? [TITLEBAR_ARG] : []),

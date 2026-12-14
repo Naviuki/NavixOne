@@ -5,7 +5,7 @@
 (function () {
   'use strict';
   const nativeFetch = window.fetch.bind(window);
-  const { apiHeaders, setCodecProfile, VERSION_CODE } = __anixRequire('/server/sign.js');
+  const { apiHeaders, setCodecProfile, syncServerTime, VERSION_CODE } = __anixRequire('/server/sign.js');
   const { parse } = __anixRequire('/server/parsers/index.js');
   const { findFallbackEpisodes, lookupExternalSkipMarks } = __anixRequire('/server/parsers/fallback.js');
   const config = __anixRequire('/server/config.js');
@@ -13,6 +13,12 @@
 
   const DEFAULT_API = 'https://api-s.anixsekai.com/';
   const URLS_JSON = 'https://anixhelper.github.io/pages/urls.json';
+  const API_MIRRORS = [
+    'https://api-s.anixsekai.com/',
+    'https://api-s2.anixsekai.com/',
+    'https://api.anixsekai.com/',
+    'https://api.anixart.tv/',
+  ];
   const PLAYER_UA = 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1';
 
   // ---------- fetch через /__relay ----------
@@ -75,26 +81,57 @@
     try { const s = localStorage.getItem(API_BASE_KEY); if (s && /^https:\/\//.test(s)) return s; } catch (_) {}
     return DEFAULT_API;
   })();
+  const normBase = (u) => {
+    if (!u || typeof u !== 'string') return '';
+    const s = u.trim();
+    if (!/^https?:\/\//i.test(s)) return '';
+    return s.endsWith('/') ? s : `${s}/`;
+  };
+  const isHtmlOrNonJson = (r, buf) => {
+    const ct = String(r.headers.get('content-type') || '').toLowerCase();
+    if (ct.includes('text/html')) return true;
+    const bytes = new Uint8Array(buf || 0);
+    if (!bytes.length) return true;
+    let i = 0;
+    while (i < bytes.length && (bytes[i] === 0x20 || bytes[i] === 0x09 || bytes[i] === 0x0a || bytes[i] === 0x0d)) i++;
+    if (i >= bytes.length) return true;
+    return bytes[i] !== 0x7b && bytes[i] !== 0x5b;
+  };
+  let dynamicMirrors = [...API_MIRRORS];
+  let mirrorPinned = false;
   async function resolveApiBase() {
     const candidates = [];
     try {
       const j = await (await relayFetch(URLS_JSON, { signal: AbortSignal.timeout(4500) })).json();
-      const entry = j.default || Object.values(j)[0];
-      if (entry && entry.api_url) candidates.push(entry.api_url);
+      if (j && typeof j === 'object') {
+        if (j.default && j.default.api_url) candidates.push(j.default.api_url);
+        for (const entry of Object.values(j)) {
+          if (entry && entry.api_url) candidates.push(entry.api_url);
+        }
+      }
     } catch (_) { /* сеть недоступна */ }
-    candidates.push(DEFAULT_API);
-    for (const c of candidates) {
+    candidates.push(...API_MIRRORS);
+    const uniq = [...new Set(candidates.map(normBase).filter(Boolean))];
+    dynamicMirrors = [...new Set([...uniq, ...API_MIRRORS])];
+    for (const c of uniq) {
       try {
         const u = new URL(`config/urls?version_code=${VERSION_CODE}&is_beta=false`, c);
         const r = await relayFetch(u, { headers: apiHeaders(), signal: AbortSignal.timeout(4500) });
-        if (r.ok) {
-          let next = c.endsWith('/') ? c : c + '/';
+        if (syncServerTime) syncServerTime(r.headers.get('date'));
+        const buf = await r.arrayBuffer();
+        if (r.ok && !isHtmlOrNonJson(r, buf)) {
+          let next = c;
           try {
-            const list = (await r.json()).api_urls;
-            if (Array.isArray(list) && list.length && typeof list[0] === 'string') next = list[0];
+            const list = JSON.parse(new TextDecoder().decode(buf)).api_urls;
+            if (Array.isArray(list) && list.length) {
+              const clean = list.map(normBase).filter(Boolean);
+              if (clean.length) dynamicMirrors = [...new Set([c, ...clean, ...dynamicMirrors])];
+            }
           } catch (_) { /* ignore */ }
-          apiBase = next.endsWith('/') ? next : next + '/';
-          try { localStorage.setItem(API_BASE_KEY, apiBase); } catch (_) {}
+          if (!mirrorPinned) {
+            apiBase = next;
+            try { localStorage.setItem(API_BASE_KEY, apiBase); } catch (_) {}
+          }
           return;
         }
       } catch (_) { /* пробуем следующий */ }
@@ -108,9 +145,8 @@
   // ---------- маршруты ----------
   const json = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'Content-Type': 'application/json; charset=utf-8' } });
   const NULL_BODY = new Set([101, 204, 205, 304]);
-  const RETRY_DELAYS = [200, 600, 1200];
-  const API_MIRRORS = ['https://api-s.anixsekai.com/', 'https://api-s2.anixsekai.com/', 'https://api.anixsekai.com/'];
-  const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ERR_-1009', 'ERR_-1001']);
+  const RETRY_DELAYS = [150, 350, 700, 1100];
+  const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'ECONNRESET', 'ETIMEDOUT', 'TimeoutError', 'ERR_-1009', 'ERR_-1001']);
   const REPEATABLE_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/(google|vk|telegram|yandex|signIn|qr\/(create|status)))/;
   const CACHEABLE_READ_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/)/;
   const MUTATING_GET = /\/(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|subscribe|unsubscribe)(\/|$)/;
@@ -118,35 +154,45 @@
   const inflightApi = new Map();
   const apiRespCache = new Map();
   const API_CACHE_MAX = 140;
-  const mirrorList = () => [...new Set([apiBase, ...API_MIRRORS].map((b) => (b.endsWith('/') ? b : b + '/')))];
+  const mirrorList = () => [...new Set([apiBase, ...dynamicMirrors, ...API_MIRRORS].map(normBase).filter(Boolean))];
   const apiCacheTtl = (p) => (LONG_TTL_API.test(p) ? 60000 : /\/(discover\/|filter\/|release\/\d+|related\/|collection\/|channel\/)/.test(p) ? 25000 : 12000);
 
   async function fetchUpstream(relPath, opts, headerFactory) {
     const bases = mirrorList();
     const firstTarget = new URL(relPath, bases[0]);
     const isSignIn = /\/auth\/signIn$/.test(firstTarget.pathname);
+    const isQrCreate = /\/auth\/qr\/create$/.test(firstTarget.pathname);
+    const isAuth = /\/auth\//.test(firstTarget.pathname);
     const idempotent = opts.method === 'GET' || opts.method === 'HEAD' || REPEATABLE_POST.test(firstTarget.pathname);
+    const maxAttempts = Math.max(RETRY_DELAYS.length, bases.length);
     for (let attempt = 0; ; attempt++) {
-      const last = attempt >= RETRY_DELAYS.length;
+      const last = attempt >= maxAttempts;
       const base = bases[attempt % bases.length];
       const target = new URL(relPath, base);
       const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
       try {
-        const r = await relayFetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 12000 : 25000) });
+        const r = await relayFetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 10000 : 25000) });
+        if (syncServerTime) syncServerTime(r.headers.get('date'));
         const buf = await r.arrayBuffer();
-        if (idempotent && !last && [429, 502, 503, 504].includes(r.status)) {
+        const badJson = r.ok && isHtmlOrNonJson(r, buf);
+        if (idempotent && !last && ([403, 429, 500, 502, 503, 504].includes(r.status) || badJson)) {
           const ra = Number(r.headers.get('retry-after'));
-          const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1000) : RETRY_DELAYS[attempt];
+          const delay = r.status === 429 && Number.isFinite(ra) && ra > 0 ? Math.min(ra * 1000, 1000) : RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)];
           await new Promise((ok) => setTimeout(ok, delay));
           continue;
         }
-        if (isSignIn && r.ok && attempt === 0 && bases.length > 1) {
+        if (!last && r.ok && !badJson && (isSignIn || isQrCreate || isAuth) && bases.length > 1) {
           try {
             const j = JSON.parse(new TextDecoder().decode(buf));
-            if (j && j.code === 1) continue;
+            const retrySignIn = isSignIn && j && j.code === 1;
+            const retryQr = isQrCreate && (!j || (j.code !== 0 && j.code !== 6) || (j.code === 0 && (!j.key || !j.secret)));
+            if (retrySignIn || retryQr) {
+              await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)]));
+              continue;
+            }
           } catch (_) { /* ignore */ }
         }
-        if (r.ok && base !== apiBase) {
+        if (r.ok && !badJson && base !== apiBase) {
           apiBase = base;
           try { localStorage.setItem(API_BASE_KEY, apiBase); } catch (_) {}
         }
@@ -155,7 +201,7 @@
         const code = (e && e.cause && e.cause.code) || (e && e.name) || '';
         if (last || !(idempotent || CONNECT_ERRORS.has(code))) throw e;
       }
-      await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[attempt]));
+      await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[Math.min(attempt, RETRY_DELAYS.length - 1)]));
     }
   }
 
@@ -622,7 +668,20 @@
     [(p) => p === '/fallback/episodes', fallbackEpisodesRoute],
     [(p) => p === '/skip-marks', skipMarksRoute],
     [(p) => p === '/probe', probe],
-    [(p) => p === '/__info', async () => { await apiReady; const nv = (() => { try { return window.anixIOS?.nativeVersion?.() || ''; } catch { return ''; } })(); return json({ apiBase, versionCode: VERSION_CODE, appVersion: nv || APP_VERSION, platform: 'ios' }); }],
+    [(p) => p === '/__api-mirror', async (_u, req) => {
+      if (req.method === 'POST') {
+        const body = await req.json().catch(() => ({}));
+        const list = mirrorList();
+        const reqBase = normBase(body.base);
+        if (reqBase && list.includes(reqBase)) apiBase = reqBase;
+        else if (list.length > 1) apiBase = list[1];
+        mirrorPinned = true;
+        try { localStorage.setItem(API_BASE_KEY, apiBase); } catch (_) {}
+        apiRespCache.clear();
+      }
+      return json({ apiBase, mirrors: mirrorList() });
+    }],
+    [(p) => p === '/__info', async () => { await apiReady; const nv = (() => { try { return window.anixIOS?.nativeVersion?.() || ''; } catch { return ''; } })(); return json({ apiBase, mirrors: mirrorList(), versionCode: VERSION_CODE, appVersion: nv || APP_VERSION, platform: 'ios' }); }],
     [(p) => p === '/__features', async () => json(features())],
     [(p) => p === '/external', async () => json({ ok: false, error: 'Сторонний плеер на iOS не поддерживается' })],
     [(p) => p === '/social/request' || p === '/social/exchange', socialRoute],

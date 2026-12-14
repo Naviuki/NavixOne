@@ -61,7 +61,14 @@ contextBridge.exposeInMainWorld('anixartNative', {
     status: () => ipcRenderer.invoke('trt-status'),
     install: () => ipcRenderer.invoke('trt-install'),
     onProgress: (cb) => { const f = (_e, p) => cb(p); ipcRenderer.on('trt-progress', f); return () => ipcRenderer.removeListener('trt-progress', f); },
-    open: (o) => { releaseTextures(); return ipcRenderer.invoke('trt-open', o); },
+    open: async (o) => {
+      const r = await ipcRenderer.invoke('trt-open', o);
+      if (r && r.ok && r.session != null) {
+        const keep = `${r.session}:`;
+        for (const [k, t] of textures) { if (!k.startsWith(keep)) { t.release(); textures.delete(k); } }
+      }
+      return r;
+    },
     // кадр видео (VideoFrame) -> слот готов; затем frame(session, slot) — VideoFrame с результатом.
     // Кадр копируется здесь, в родном формате декодера (NV12 — в 2,7 раза меньше RGBA, без перевода на процессоре);
     // цвета в RGB переводит anix-trt по colorSpace кадра. Необычные форматы (10 бит и т. п.) — через RGBA.
