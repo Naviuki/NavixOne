@@ -124,7 +124,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
@@ -236,7 +236,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
@@ -368,7 +368,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron, electron-builder и XcodeGen
         uses: actions/cache@v4
         with:
@@ -524,7 +524,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
