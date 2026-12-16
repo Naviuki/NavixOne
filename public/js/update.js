@@ -2,7 +2,7 @@
 // с «Что нового» из текста релиза. «Обновить» — скачивание с прогрессом, затем приложение закрывается, ставит новую
 // версию поверх и запускается снова. «Пропустить эту версию» — при запуске её больше не предлагаем (следующую —
 // снова; «Проверить обновления» в настройках предлагает и пропущенную). Первый запуск новой версии — тост.
-import { h, toast, dialog } from './ui.js';
+import { h, toast, dialog, openExternalUrl } from './ui.js';
 import { prefs } from './store.js';
 import { markdown } from './screens/ai.js';
 import { ANDROID, IOS, PLATFORM_ID, APP_NAME } from './platform.js';
@@ -77,8 +77,7 @@ export function updateDialog(info) {
     if (IOS || info.manualOnly) {
       started = true;
       const targetUrl = info.url || info.downloadUrl || info.releaseUrl || RELEASES;
-      if (window.anixartNative?.openExternal) window.anixartNative.openExternal(targetUrl);
-      else window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      openExternalUrl(targetUrl);
       d.close();
       return;
     }
@@ -116,8 +115,7 @@ export function updateDialog(info) {
     body.replaceChildren(h('p', null, `${failReason(r.error)} Попробуйте ещё раз или скачайте установщик со страницы релиза.`));
     actions.replaceChildren(button('Скачать вручную', () => {
       const targetUrl = info.releaseUrl || info.url || info.downloadUrl || RELEASES;
-      if (window.anixartNative?.openExternal) window.anixartNative.openExternal(targetUrl);
-      else window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      openExternalUrl(targetUrl);
       d.close();
     }), button('Закрыть', () => d.close()), button('Повторить', download, true));
   };

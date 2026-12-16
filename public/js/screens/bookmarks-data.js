@@ -1,6 +1,6 @@
 // Экспорт и импорт закладок (как «Данные» в настройках Anixart: DataPreferenceFragment, BookmarksExportDialogFragment,
 // BookmarksImportDialogFragment). Вход — меню «Ещё» в шапке закладок (bookmarks.js)
-import { h, icon, dialog, toast } from '../ui.js';
+import { h, icon, dialog, toast, copyText } from '../ui.js';
 import { bookmarksExport, bookmarksImportStatus, bookmarksImport } from '../api.js';
 import { t } from '../store.js';
 import { MOBILE } from '../platform.js';
@@ -81,7 +81,7 @@ async function saveExport(text, format, n) {
     title: 'Закладки выгружены',
     content: h('p', null, `${fileName(format)}: релизов — ${n}. Отправьте текст в нужное приложение или скопируйте его.`),
     actions: [
-      { label: 'Скопировать', onClick: () => navigator.clipboard?.writeText(text).then(() => toast('Скопировано', { ok: true }), () => toast(t('error_load'))) },
+      { label: 'Скопировать', onClick: () => copyText(text).then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)) },
       { label: 'Поделиться', primary: true, onClick: () => { navigator.share?.({ text }).catch(() => {}); } },
     ],
   });

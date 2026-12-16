@@ -14,20 +14,125 @@ import { lastAt, epAt } from './sync-merge.js';
 
 const SERVER = 'https://anix-sync.seva-lazuka.workers.dev';
 const base = () => localStorage.getItem('anixart.sync.url') || SERVER; // тесты — свой сервер
-// pushPip — в «картинке в картинке» на телефоне: приложение уже свёрнуто, его могут смахнуть в любой момент
-const TIMING = { push: 30000, pushPip: 10000, quick: 1500, pullGap: 10000, pullEvery: 120000, timeout: 15000, retry: 30000, retryMax: 300000, leave: 2500 };
+// Быстрая и точная синхронизация: отправка каждые 6 с во время просмотра (4 с в PiP), мгновенно (300 мс) на паузе/перемотке/закрытии,
+// плюс мгновенный MQTT-пинг другому устройству того же аккаунта (без передачи истории через брокер — только сигнал «обновись»)
+const TIMING = { push: 6000, pushPip: 4000, quick: 300, pullGap: 1500, pullEvery: 20000, timeout: 12000, retry: 15000, retryMax: 180000, leave: 2500 };
 const T = (k) => window.__anixSyncTiming?.[k] ?? TIMING[k]; // тесты подменяют короткими
 // Запросы маленькие: у части провайдеров соединения с зарубежными хостингами «замерзают» после ~16 КБ — зависший
 // запрос обрывается по таймауту и повторяется позже, а отправленное до него уже на сервере
 const BATCH = 8 * 1024; // байт в одной отправке
 const KEEPALIVE = 60 * 1024; // запросы при закрытии страницы (keepalive) — не больше 64 КБ на все
 
-const K = { dirty: 'anixart.sync.dirty', state: 'anixart.sync.state', known: 'anixart.sync.known' };
+const K = { dirty: 'anixart.sync.dirty', state: 'anixart.sync.state', known: 'anixart.sync.known', dev: 'anixart.sync.dev' };
 function load(key, def) { try { return JSON.parse(localStorage.getItem(key) || 'null') ?? def; } catch { return def; } }
 function save(key, v) { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* ignore */ } }
 // owner — чья история на устройстве; cursors — до какого места получено (по аккаунтам); skew — поправка часов
 const state = () => load(K.state, { owner: null, cursors: {}, skew: 0 });
 const setState = (patch) => save(K.state, { ...state(), ...patch });
+
+// Уникальный идентификатор устройства (чтобы не реагировать на собственные MQTT-пинги)
+const DEVICE_ID = (() => {
+  try {
+    let id = localStorage.getItem(K.dev);
+    if (!id) {
+      id = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(K.dev, id);
+    }
+    return id;
+  } catch {
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+})();
+
+// --- Мгновенное оповещение между устройствами одного аккаунта (только пустой сигнал «выполни pull») ---
+const WAKE_BROKERS = ['wss://broker.hivemq.com:8884/mqtt', 'wss://broker.emqx.io:8084/mqtt'];
+let mqttLoadP = null;
+let wakePid = null;
+let wakeTopic = '';
+let wakeClients = [];
+let wakeTimer = 0;
+
+function canUseWake() {
+  return enabled()
+    && !localStorage.getItem('anixart.sync.url')
+    && !window.__anixSyncTiming
+    && typeof crypto !== 'undefined'
+    && !!crypto.subtle
+    && navigator.onLine !== false;
+}
+
+function loadMqttLib() {
+  if (window.mqtt) return Promise.resolve(window.mqtt);
+  if (mqttLoadP) return mqttLoadP;
+  mqttLoadP = new Promise((resolve) => {
+    const s = document.createElement('script');
+    s.src = '/vendor/mqtt.min.js';
+    s.async = true;
+    s.onload = () => resolve(window.mqtt || null);
+    s.onerror = () => { mqttLoadP = null; resolve(null); };
+    document.head.appendChild(s);
+  });
+  return mqttLoadP;
+}
+
+async function hashTopic(pid) {
+  const bytes = new TextEncoder().encode(`navix-sync-wake-v1:${pid}`);
+  const buf = await crypto.subtle.digest('SHA-256', bytes);
+  const hex = [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, '0')).join('');
+  return `navix/sync/v1/${hex.slice(0, 32)}`;
+}
+
+function stopWakeChannel() {
+  clearTimeout(wakeTimer); wakeTimer = 0;
+  wakePid = null;
+  wakeTopic = '';
+  for (const c of wakeClients) { try { c.end(true); } catch { /* ignore */ } }
+  wakeClients = [];
+}
+
+async function ensureWakeChannel() {
+  if (!canUseWake()) { stopWakeChannel(); return; }
+  const pid = auth.profileId;
+  if (wakePid === pid && wakeClients.length) return;
+  stopWakeChannel();
+  wakePid = pid;
+  try {
+    const [mqtt, topic] = await Promise.all([loadMqttLib(), hashTopic(pid)]);
+    if (!mqtt || wakePid !== pid || !canUseWake()) return;
+    wakeTopic = topic;
+    for (const url of WAKE_BROKERS) {
+      try {
+        const c = mqtt.connect(url, {
+          clean: true,
+          reconnectPeriod: 12000,
+          connectTimeout: 8000,
+          keepalive: 45,
+          clientId: `nx_${DEVICE_ID}_${Math.random().toString(36).slice(2, 6)}`,
+        });
+        c.on('connect', () => { try { c.subscribe(topic, { qos: 0 }); } catch { /* ignore */ } });
+        c.on('message', (_t, payload) => {
+          if (!enabled() || auth.profileId !== pid) return;
+          try {
+            const msg = JSON.parse(String(payload));
+            if (!msg || msg.d === DEVICE_ID) return;
+          } catch { return; }
+          clearTimeout(wakeTimer);
+          wakeTimer = setTimeout(() => { wakeTimer = 0; syncPull({ force: true }); }, 120);
+        });
+        c.on('error', () => {});
+        wakeClients.push(c);
+      } catch { /* ignore */ }
+    }
+  } catch { /* ignore */ }
+}
+
+function publishWake() {
+  if (!wakeTopic || !wakeClients.length) return;
+  const payload = JSON.stringify({ d: DEVICE_ID, at: Date.now() });
+  for (const c of wakeClients) {
+    try { if (c.connected) c.publish(wakeTopic, payload, { qos: 0, retain: false }); } catch { /* ignore */ }
+  }
+}
 
 // --- Что уже есть на сервере: время изменения его записей { rid: { ключ: at } } (аккаунта pid) — из полученного и
 // отправленного. Уходит только то, что у устройства новее: телефон после ПК сначала получает историю и отправляет
@@ -60,15 +165,23 @@ function markDirty(r, keys = null) {
   save(K.dirty, d);
 }
 
+function timeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+  if (typeof AbortController === 'undefined') return undefined;
+  const ctrl = new AbortController();
+  setTimeout(() => ctrl.abort(new Error('Timeout')), ms);
+  return ctrl.signal;
+}
+
 async function request(method, path, body, keepalive = false) {
   const t0 = Date.now();
   const r = await fetch(base() + path, {
     method, keepalive,
     headers: { 'X-Anix-Token': auth.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(T('timeout')), // ничего не висит: соединение замерло — обрыв и повтор позже
+    signal: timeoutSignal(T('timeout')), // ничего не висит: соединение замерло — обрыв и повтор позже
   });
-  if (r.status === 403) { blocked = auth.token; throw new Error('sync: токен не принят'); }
+  if (r.status === 403) { blocked = auth.token; stopWakeChannel(); throw new Error('sync: токен не принят'); }
   if (!r.ok) throw new Error(`sync: ${r.status}`);
   const j = await r.json();
   // часы сервера — посередине запроса: поправка для времени изменения записей (store.js)
@@ -125,7 +238,7 @@ async function push({ keepalive = false } = {}) {
     if (any) parts.push({ r, rec: part, size, final: true }); else nothing.push(r);
   }
   done(nothing);
-  let batch = []; let size = 0; let total = 0;
+  let batch = []; let size = 0; let total = 0; let sentAny = false;
   const send = async () => {
     if (!batch.length) return;
     const releases = {};
@@ -133,6 +246,7 @@ async function push({ keepalive = false } = {}) {
     await request('POST', '/v1/push', { pid, releases }, keepalive);
     remember(pid, releases);
     done(batch.filter((p) => p.final).map((p) => p.r));
+    sentAny = true;
     batch = []; size = 0;
   };
   for (const p of parts) {
@@ -141,6 +255,7 @@ async function push({ keepalive = false } = {}) {
     batch.push(p); size += p.size; total += p.size;
   }
   await send();
+  if (sentAny) publishWake();
 }
 
 // --- Получение ---
@@ -176,18 +291,21 @@ function leave() {
 // Вход, выход, смена аккаунта: чья история на устройстве и что отправлять
 function onAuth() {
   blocked = null;
-  if (!auth.loggedIn || !auth.profileId) return;
+  if (!auth.loggedIn || !auth.profileId) { stopWakeChannel(); return; }
   const pid = auth.profileId; const st = state();
   if (st.owner !== pid) {
     if (st.owner == null) for (const r of db.ownReleases()) markDirty(r); // первый вход: своя история — в аккаунт
     else save(K.dirty, {}); // другой аккаунт: накопленное — не его
     setState({ owner: pid });
   }
-  syncPull({ force: true }).then(() => flush());
+  syncPull({ force: true }).then(() => { flush(); ensureWakeChannel(); });
 }
 
 // Настройка «Синхронизация истории» включена снова — догнать
-export function syncSettingChanged() { if (enabled()) syncPull({ force: true }).then(() => flush()); }
+export function syncSettingChanged() {
+  if (enabled()) syncPull({ force: true }).then(() => { flush(); ensureWakeChannel(); });
+  else stopWakeChannel();
+}
 
 export function initSync() {
   setSyncClock(state().skew || 0);
@@ -197,13 +315,17 @@ export function initSync() {
     schedule(Math.max(T('quick'), lastPush + every - Date.now()));
   });
   window.addEventListener('auth-changed', onAuth);
-  // пауза и закрытие плеера — сразу, не дожидаясь 30 с (пауза: событие видео ловим на document при погружении)
+  // пауза, перемотка и закрытие плеера — сразу, не дожидаясь интервала
   document.addEventListener('pause', (e) => { if (e.target instanceof HTMLVideoElement) schedule(T('quick')); }, true);
+  document.addEventListener('seeked', (e) => { if (e.target instanceof HTMLVideoElement) schedule(T('quick')); }, true);
   window.addEventListener('player-closed', () => schedule(T('quick')));
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') leave(); else syncPull(); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') leave();
+    else { syncPull(); ensureWakeChannel(); }
+  });
   window.addEventListener('pagehide', leave);
-  window.addEventListener('focus', () => syncPull());
-  window.addEventListener('online', () => { syncPull({ force: true }); schedule(T('quick')); });
+  window.addEventListener('focus', () => { syncPull(); ensureWakeChannel(); });
+  window.addEventListener('online', () => { syncPull({ force: true }); schedule(T('quick')); ensureWakeChannel(); });
   setInterval(() => { if (document.visibilityState === 'visible') syncPull(); }, T('pullEvery'));
   // закрытие окна на ПК (electron/main.js) и уход из приложения на телефоне (MainActivity: потеря фокуса, onPause, onStop)
   window.__anixLeave = () => Promise.race([leave(), new Promise((ok) => setTimeout(ok, T('leave')))]).then(() => true);

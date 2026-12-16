@@ -13,7 +13,7 @@ import { partyPick, queueAdd, suggestMode, partyInfo } from '../party/ui.js';
 import { has, touch } from '../platform.js';
 import { syncPull } from '../sync.js';
 
-const epSort = () => Number(localStorage.getItem('anixart.pref.EPISODES_SORT') || 1);
+const epSort = () => (Number(localStorage.getItem('anixart.pref.EPISODES_SORT')) === 2 ? 2 : 1);
 const sortIcon = (sort) => (sort === 1 ? 'ic_sort_ascending' : 'ic_sort_descending');
 const epContainer = (...c) => h('div', { class: 'container', style: { padding: 0, maxWidth: '900px' } }, ...c);
 const notify = (releaseId) => window.dispatchEvent(new CustomEvent('watch-changed', { detail: { releaseId } }));
@@ -229,7 +229,7 @@ export async function startEpisode({ release, type, source, episodes, index, sor
   if (party.room) {
     // серия другого аниме или озвучки — «включить для всех» или в очередь «Дальше» (party/ui.js); в комнате, где
     // ничего не идёт, серия включается сразу; «Предложить …» — сразу в очередь
-    const content = { releaseId: release.id, typeId: type.id, sourceId: source.id, position: ep.position, sort,
+    const content = { releaseId: release.id, typeId: type.id, sourceId: source.id, sourceName: source.name || '', position: ep.position, sort,
       title: release.title_ru || release.title_original || '', image: release.image || '', dub: type.name || '', epName: ep.name || `${ep.position} серия` };
     const idle = !party.room.state?.content;
     const how = idle && canControl() ? 'play' : party.intent?.queue ? 'queue' : await partyPick(content);

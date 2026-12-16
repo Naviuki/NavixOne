@@ -1,5 +1,5 @@
 // Релиз, связанные, коллекции релиза, видео
-import { h, icon, iconButton, guardClick, growBars, nudge, rollTo, joinEnter, morph, img, toast, dialog, sheet, pagedList, emptyView, spinner, skeleton, errorView, skeletonSettled, markAppeared, skParts, localBox, scrollToX } from '../ui.js';
+import { h, icon, iconButton, guardClick, growBars, nudge, rollTo, joinEnter, morph, img, toast, dialog, sheet, pagedList, emptyView, spinner, skeleton, errorView, skeletonSettled, markAppeared, skParts, localBox, scrollToX, copyText } from '../ui.js';
 import { A, api, auth, takePrefetchedRelease, recentRelease, rememberRelease, releaseGen } from '../api.js';
 import { t, tp, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
@@ -175,19 +175,51 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
   let disposed = false;
   let curWatch = null;
   let curOnShow = null;
-  ctx.setOnShow?.((info) => curOnShow?.(info));
+  let scrollHooked = false; // название и фон шапки проявляются при прокрутке
+  let lastBarScrolled = false;
+  let lastTitleShown = false;
+  const syncBarScroll = (scEl) => {
+    const vp = scEl || ctx.entry?.node?.closest('#viewport') || document.getElementById('viewport');
+    const top = vp ? vp.scrollTop : 0;
+    const barScrolled = top > 20;
+    const titleShown = top > 240;
+    if (barScrolled !== lastBarScrolled) {
+      lastBarScrolled = barScrolled;
+      toolbar.classList.toggle('scrolled', barScrolled);
+    }
+    if (titleShown !== lastTitleShown) {
+      lastTitleShown = titleShown;
+      titleEl.style.opacity = titleShown ? '1' : '0';
+    }
+  };
+  const ensureScrollHook = () => {
+    if (scrollHooked) return;
+    const vp = ctx.entry?.node?.closest('#viewport') || document.getElementById('viewport');
+    if (!vp) return;
+    scrollHooked = true;
+    vp.addEventListener('scroll', function onS(e) {
+      if (!toolbar.isConnected) { e.currentTarget.removeEventListener('scroll', onS); scrollHooked = false; return; }
+      syncBarScroll(e.currentTarget);
+    }, { passive: true });
+    syncBarScroll(vp);
+  };
+  ctx.setOnShow?.((info) => { ensureScrollHook(); syncBarScroll(); curOnShow?.(info); });
   ctx.setDispose?.(() => {
     disposed = true;
     curWatch?.dispose?.();
     curWatch = null;
   });
-  let scrollHooked = false; // название в шапке проявляется при прокрутке (подписка — при первой сборке страницы)
   async function render() {
     rel = null; titleEl.textContent = '';
+    lastBarScrolled = false;
+    lastTitleShown = false;
+    toolbar.classList.remove('scrolled');
+    titleEl.style.opacity = '0';
     curWatch?.dispose?.();
     curWatch = null;
     curOnShow = null;
     root.replaceChildren(toolbar, ...previewPage(usePreload));
+    ensureScrollHook();
     usePreload = null; // «Случайный» и повторная загрузка — без старых данных
     let r;
     try { r = await fetchRelease(); } catch (e) {
@@ -234,13 +266,8 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
     const title = rel.title_ru || rel.title_original || t('unnamed');
     const sub = rel.title_ru && rel.title_original ? rel.title_original : '';
     titleEl.textContent = title;
-    if (!scrollHooked) {
-      scrollHooked = true;
-      ctx.entry.node.closest('#viewport')?.addEventListener('scroll', function onS(e) {
-        if (!toolbar.isConnected) { e.currentTarget.removeEventListener('scroll', onS); scrollHooked = false; return; }
-        titleEl.style.opacity = e.currentTarget.scrollTop > 240 ? '1' : '0';
-      });
-    }
+    ensureScrollHook();
+    syncBarScroll();
 
     // --- Панель: список / избранное / комментарии ---
     const listBtn = h('button', { type: 'button', class: 'btn list-btn' });
@@ -450,7 +477,7 @@ function noteStyle(rel) {
 
 function titleInfo(rel) {
   // значок копирования на месте превращается в галочку (lottie.js copyIcon)
-  const row = (label, val) => { if (!val) return null; const ic = copyIcon(); return h('div', { class: 'menu-item inset', onclick: () => { navigator.clipboard?.writeText(val); ic.done(); toast('Скопировано', { ok: true }); } },
+  const row = (label, val) => { if (!val) return null; const ic = copyIcon(); return h('div', { class: 'menu-item inset', onclick: () => copyText(val).then((ok) => { if (ok) ic.done(); toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined); }) },
     h('div', { class: 'grow' }, h('div', { class: 'sub' }, label), h('div', { style: { whiteSpace: 'pre-line' } }, val)), ic); };
   dialog({ title: 'Названия', content: h('div', null, row('Название', rel.title_ru), row('Оригинальное название', rel.title_original), row('Альтернативные названия', rel.title_alt)), actions: [{ label: t('close') }] });
 }
@@ -459,8 +486,8 @@ function moreSheet(rel) {
   const base = (window.__toggles && window.__toggles.baseUrl) || 'https://anixart-app.com/';
   const link = `${base}release/${rel.id}`;
   sheet(null, [
-    { label: 'Поделиться', icon: 'ic_export_variant', onClick: () => { const text = `${rel.title_ru}\n${link}`; if (navigator.share) navigator.share({ text }).catch(() => {}); else { navigator.clipboard?.writeText(text); toast('Скопировано', { ok: true }); } } },
-    { label: 'Скопировать ссылку', icon: 'ic_link', onClick: () => { navigator.clipboard?.writeText(link); toast('Скопировано', { ok: true }); } },
+    { label: 'Поделиться', icon: 'ic_export_variant', onClick: () => { const text = `${rel.title_ru}\n${link}`; if (navigator.share) navigator.share({ text }).catch(() => {}); else copyText(text).then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)); } },
+    { label: 'Скопировать ссылку', icon: 'ic_link', onClick: () => copyText(link).then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)) },
     // ярлык аниме на рабочем столе телефона (как в Anixart): открывает его страницу (anixart://release?id=…)
     window.anixartNative?.pinShortcut ? { label: 'На рабочий стол', icon: 'ic_home', onClick: () => pinToHome(`release-${rel.id}`, rel.title_ru || rel.title_original || 'Аниме', `anixart://release?id=${rel.id}`, rel.image || '') } : null,
     { label: 'Пожаловаться', icon: 'ic_alert', onClick: () => report('release', rel.id) },

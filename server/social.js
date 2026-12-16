@@ -68,12 +68,23 @@ function authRequest(provider) {
   throw new Error('unknown provider');
 }
 
+function timeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  if (typeof AbortController === 'undefined') return undefined;
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(new Error('Timeout')), ms);
+  if (id && typeof id.unref === 'function') id.unref();
+  return ctrl.signal;
+}
+
 async function postForm(url, form, headers = {}) {
   const r = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json', ...headers },
     body: new URLSearchParams(form).toString(),
-    signal: AbortSignal.timeout(20000),
+    signal: timeoutSignal(20000),
   });
   const text = await r.text();
   let json; try { json = JSON.parse(text); } catch { json = {}; }

@@ -10,6 +10,7 @@
 // — Адаптивный FPS (30 к/с на мобильных, 45 к/с на ПК), ограниченный DPR (≤1.5), полная остановка rAF на паузе (0% CPU/GPU).
 // — Никаких верхних полос на .appbar; полная обратная совместимость с WINTER_MODE / initWinter.
 import { prefs } from './store.js';
+import { MOBILE } from './platform.js';
 
 export const SEASON_MODES = ['auto', 'winter', 'spring', 'summer', 'autumn', 'off'];
 
@@ -715,6 +716,8 @@ let engine = null;
 let cachedPaused = null;
 let cachedInPlayer = null;
 let resizeTimer = 0;
+let scrollPaused = false;
+let scrollResumeTimer = 0;
 
 function prefersReducedMotion() {
   try { return typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; }
@@ -729,7 +732,10 @@ function syncPauseState() {
     || root.classList.contains('reduced-fx')
     || root.classList.contains('economy')
     || root.classList.contains('no-animations');
-  if (paused === cachedPaused && inPlayer === cachedInPlayer) return;
+  if (paused === cachedPaused && inPlayer === cachedInPlayer) {
+    engine?.setPaused(paused || scrollPaused);
+    return;
+  }
   cachedPaused = paused;
   cachedInPlayer = inPlayer;
   root.classList.toggle('winter-paused', paused);
@@ -740,7 +746,7 @@ function syncPauseState() {
     el.classList.toggle('paused', paused);
     el.classList.toggle('hide-in-player', inPlayer);
   }
-  engine?.setPaused(paused);
+  engine?.setPaused(paused || scrollPaused);
 }
 
 function removeLayers() {
@@ -748,6 +754,7 @@ function removeLayers() {
   for (const id of ['season-atmo', 'season-top', 'season-canvas', 'season-particles', 'winter-aurora', 'winter-snow', 'winter-garland']) {
     document.getElementById(id)?.remove();
   }
+  document.documentElement.classList.remove('season-scrolling');
   mountedSeason = null;
   cachedPaused = null;
   cachedInPlayer = null;
@@ -821,6 +828,27 @@ export function initWinter() {
       refreshWinterGarland();
     }, 160);
   }, { passive: true });
+  // На мобильных (Android/iOS) приостанавливаем canvas и сезонные CSS-анимации во время активного скролла,
+  // чтобы GPU-компоновщик WebView не сбрасывал кэш backdrop-filter и отдавал 100% ресурсов плавной прокрутке
+  if (MOBILE) {
+    const onScroll = () => {
+      if (!engine) return;
+      if (!scrollPaused) {
+        scrollPaused = true;
+        document.documentElement.classList.add('season-scrolling');
+        engine.setPaused(true);
+      }
+      if (scrollResumeTimer) clearTimeout(scrollResumeTimer);
+      scrollResumeTimer = setTimeout(() => {
+        scrollResumeTimer = 0;
+        scrollPaused = false;
+        document.documentElement.classList.remove('season-scrolling');
+        engine?.setPaused(!!cachedPaused);
+      }, 220);
+    };
+    const vp = document.getElementById('viewport');
+    if (vp) vp.addEventListener('scroll', onScroll, { passive: true });
+  }
   window.addEventListener('uiscale-changed', () => {
     requestAnimationFrame(() => {
       engine?.resize();

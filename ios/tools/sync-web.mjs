@@ -45,7 +45,8 @@ function forTouch(css) {
     while (j < css.length && depth) { if (css[j] === '{') depth++; else if (css[j] === '}') depth--; j++; }
     const body = css.slice(open + 1, j - 1);
     const sel = head.trim();
-    if (sel.startsWith('@media') || sel.startsWith('@supports') || sel.startsWith('@layer')) outCss += `${head}{${forTouch(body)}}`;
+    if (sel.startsWith('@media') && /hover\s*:\s*hover/.test(sel)) outCss += `${head}{${body}}`;
+    else if (sel.startsWith('@media') || sel.startsWith('@supports') || sel.startsWith('@layer') || sel.startsWith('@container')) outCss += `${head}{${forTouch(body)}}`;
     else if (sel.startsWith('::-webkit-scrollbar')) { /* desktop scrollbar */ }
     else if (sel.startsWith('@') || !sel.includes(':hover')) outCss += `${head}{${body}}`;
     else {
@@ -183,6 +184,7 @@ ${wrapped}
   __anixRequire = load;
 })();
 
+/*! __ANIX_SHIM_START__ */
 ${fs.readFileSync(path.join(root, 'ios', 'web', 'shim.js'), 'utf8')}`;
 
 fs.mkdirSync(path.join(out, 'ios'), { recursive: true });

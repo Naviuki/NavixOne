@@ -8,6 +8,8 @@ import { prefs, db } from './store.js';
 import { navigate } from './router.js';
 import { startEpisode, fmtTime, typesOf } from './screens/episodes.js';
 import { touch } from './platform.js';
+import { syncPull } from './sync.js';
+import { lastAt, epAt } from './sync-merge.js';
 
 export const QUICK_CONTINUE_POSITIONS = [
   ['auto', 'Авто'],
@@ -34,9 +36,9 @@ const META_KEY = 'anixart.qc.meta';
 const HIDDEN_SCREENS = new Set([
   'tab:ai', 'auth', 'signup', 'verify', 'restore', 'restore-verify', 'social-register',
   'search', 'feed-search', 'release', 'episodes', 'settings', 'filter',
-  'collection-editor', 'profile-settings',
+  'collection-editor', 'profile-settings', 'comments', 'replies', 'watching', 'recommendations',
 ]);
-const HISTORY_TTL = 5 * 60 * 1000;
+const HISTORY_TTL = 60 * 1000;
 
 let barEl = null;
 let currentScreen = '';
@@ -260,16 +262,63 @@ function saveMeta(rid, title, image) {
 }
 
 function getLatestLocal() {
-  const all = db.lastWatchedAll();
-  let best = null;
-  for (const e of Object.values(all || {})) {
-    if (!e || !e.releaseId || !Number.isFinite(Number(e.position))) continue;
-    const ts = Number(e.timestamp || 0);
-    if (!best || ts > Number(best.timestamp || 0)) best = e;
+  const all = db.lastWatchedAll() || {};
+  const eps = db.episodes() || {};
+  // Находим самую свежую серию для каждого тайтла (из эпизодов с реальным просмотром/синхронизацией)
+  const latestEpByRel = new Map();
+  for (const ep of Object.values(eps)) {
+    if (!ep || !ep.releaseId || !Number.isFinite(Number(ep.position))) continue;
+    if (!(ep.playbackPosition > 0 || ep.playbackPosition === -1 || ep.finished || ep.savedAt || ep.startedAt)) continue;
+    const t = epAt(ep);
+    const prev = latestEpByRel.get(ep.releaseId);
+    if (!prev || t > prev.t) latestEpByRel.set(ep.releaseId, { ep, t });
   }
+
+  let best = null;
+  let bestAt = 0;
+
+  for (const e of Object.values(all)) {
+    if (!e || !e.releaseId || !Number.isFinite(Number(e.position))) continue;
+    const epInfo = latestEpByRel.get(e.releaseId);
+    const lAt = lastAt(e);
+    const eAt = epInfo ? epInfo.t : 0;
+    const actAt = Math.max(lAt, eAt);
+    // Если синхронизированный эпизод свежее lastWatched — берём его номер серии и источник
+    const useEp = epInfo && eAt > lAt && Number.isFinite(Number(epInfo.ep.position));
+    const position = useEp ? Number(epInfo.ep.position) : Number(e.position);
+    const sourceId = useEp ? (epInfo.ep.sourceId ?? e.sourceId) : e.sourceId;
+    if (!best || actAt > bestAt) {
+      bestAt = actAt;
+      best = { ...e, position, sourceId, activityAt: actAt };
+    }
+  }
+
+  // На случай если с другого устройства пришёл прогресс серии до появления записи lastWatched
+  for (const [rid, { ep, t }] of latestEpByRel.entries()) {
+    if (all[rid]) continue;
+    if (!best || t > bestAt) {
+      const ch = db.choice(rid) || {};
+      bestAt = t;
+      best = {
+        releaseId: Number(rid),
+        typeId: ch.typeId ?? null,
+        sourceId: ep.sourceId ?? ch.sourceId ?? null,
+        position: Number(ep.position),
+        typeName: ch.typeName || '',
+        sourceName: ch.sourceName || '',
+        typeIcon: ch.typeIcon || '',
+        title: '',
+        image: '',
+        epName: '',
+        timestamp: Math.floor(t / 1000),
+        activityAt: t,
+      };
+    }
+  }
+
   if (!best) return null;
   const meta = loadMetaMap()[best.releaseId] || {};
-  const prog = db.progress(best.releaseId, best.sourceId, best.position);
+  const prog = db.progressAny(best.releaseId, best.position, best.sourceId);
   const finished = !!prog?.finished;
   const targetPos = finished ? Number(best.position) + 1 : Number(best.position);
   return {
@@ -286,7 +335,8 @@ function getLatestLocal() {
     title: best.title || meta.title || '',
     image: best.image || meta.image || '',
     epName: best.epName || '',
-    timestamp: Number(best.timestamp || 0),
+    timestamp: Math.floor((best.activityAt || Number(best.timestamp || 0) * 1000) / 1000),
+    activityAt: best.activityAt || Number(best.timestamp || 0) * 1000,
     remote: false,
   };
 }
@@ -373,6 +423,23 @@ async function resumeItem(item) {
   busy = true;
   render();
   try {
+    // Быстрая досинхронизация перед запуском (до 700 мс), чтобы продолжить ровно с того момента,
+    // на котором остановились на другом устройстве (телефон ↔ ПК)
+    if (auth.loggedIn && prefs.get('SYNC_HISTORY')) {
+      await Promise.race([syncPull({ force: true }), new Promise((r) => setTimeout(r, 700))]).catch(() => {});
+      const fresh = getLatestLocal();
+      if (fresh && fresh.releaseId === item.releaseId) {
+        item = {
+          ...item,
+          ...fresh,
+          title: fresh.title || item.title,
+          image: fresh.image || item.image,
+          releaseObj: item.releaseObj || fresh.releaseObj,
+        };
+        currentItem = item;
+      }
+    }
+
     let release = item.releaseObj;
     if (!release || !release.title_ru) {
       const r = await A.release(item.releaseId, false).catch(() => null);
@@ -417,7 +484,7 @@ async function resumeItem(item) {
       return;
     }
 
-    const sort = Number(localStorage.getItem('anixart.pref.EPISODES_SORT') || 1);
+    const sort = Number(localStorage.getItem('anixart.pref.EPISODES_SORT')) === 2 ? 2 : 1;
     const epRes = await A.episodes(item.releaseId, typeId, sourceId, sort).catch(() => null);
     const episodes = epRes?.episodes || [];
     const target = item.targetPos;
@@ -427,7 +494,9 @@ async function resumeItem(item) {
       navigate('episodes', { release });
       return;
     }
-    const startAt = !item.finished && item.progress?.pos > 0 ? item.progress.pos : 0;
+    const targetEp = episodes[idx];
+    const latestProg = db.progressAny(item.releaseId, targetEp.position, sourceId) || (targetEp.position === item.position ? item.progress : null);
+    const startAt = latestProg?.pos > 0 && !(item.finished && targetEp.position === item.position) ? latestProg.pos : 0;
     await startEpisode({
       release,
       type: { id: typeId, name: typeName, icon: typeIcon },
@@ -616,16 +685,45 @@ export async function refreshQuickContinue() {
     currentItem = local;
     render();
     hydrateMeta(local);
-    return;
   }
   if (auth.loggedIn) {
     const remote = await fetchRemoteLatest();
-    currentItem = remote;
-    render();
-    return;
+    if (remote) {
+      const localAt = local ? (local.activityAt || (local.timestamp || 0) * 1000) : 0;
+      const remoteAt = (remote.timestamp || 0) * 1000;
+      // Если на другом устройстве (в т. ч. официальном Anixart) смотрели новее — показываем его и подтягиваем точный прогресс из синхронизации
+      if (!local || remoteAt > localAt + 5000) {
+        const prog = db.progressAny(remote.releaseId, remote.position, remote.sourceId);
+        const finished = !!prog?.finished;
+        const merged = {
+          ...remote,
+          progress: prog,
+          finished,
+          targetPos: finished ? Number(remote.position) + 1 : Number(remote.position),
+        };
+        currentItem = merged;
+        lastRenderKey = '';
+        render();
+        return;
+      }
+      // Тот же тайтл: докидываем постер/название из истории сервера, если локально не было
+      if (local && remote.releaseId === local.releaseId && (!local.title || !local.image)) {
+        currentItem = {
+          ...local,
+          title: local.title || remote.title,
+          image: local.image || remote.image,
+          releaseObj: local.releaseObj || remote.releaseObj,
+        };
+        lastRenderKey = '';
+        render();
+      }
+      return;
+    }
   }
-  currentItem = null;
-  render();
+  if (!local) {
+    currentItem = null;
+    render();
+  }
 }
 
 export function initQuickContinue() {
@@ -662,9 +760,22 @@ export function initQuickContinue() {
   }, { passive: true });
 
   const onWatch = () => { lastRenderKey = ''; refreshQuickContinue(); };
-  for (const ev of ['watch-updated', 'watch-changed', 'player-closed', 'watch-synced', 'quick-continue-changed']) {
+  for (const ev of ['watch-updated', 'watch-changed', 'player-closed', 'quick-continue-changed']) {
     window.addEventListener(ev, onWatch);
   }
+  window.addEventListener('watch-synced', () => {
+    // Пришли свежие данные с другого устройства: снимаем старый dismiss, чтобы сразу можно было продолжить
+    if (prefs.get('QUICK_CONTINUE_DISMISSED')) prefs.set('QUICK_CONTINUE_DISMISSED', '');
+    historyCache = { uid: null, at: 0, item: null, inflight: null };
+    lastRenderKey = '';
+    refreshQuickContinue();
+  });
+  window.addEventListener('focus', () => {
+    if (auth.loggedIn) refreshQuickContinue();
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && auth.loggedIn) refreshQuickContinue();
+  });
   window.addEventListener('auth-changed', () => {
     historyCache = { uid: null, at: 0, item: null, inflight: null };
     lastRenderKey = '';

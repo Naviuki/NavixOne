@@ -1,21 +1,16 @@
 // Совместный просмотр: комната по коду, общее состояние плеера, участники и чат. Связь — party/net.js.
-// Схема собрана по Syncplay и Jellyfin SyncPlay:
+// Схема собрана по Syncplay и Jellyfin SyncPlay с повышенной точностью таймингов и синхронизацией озвучки:
 //  • Одно общее состояние { seq, cmd, content, paused, pos, at, rate, wait } — любая команда участника (пауза,
-//    перемотка, серия, скорость) публикуется как следующее состояние (seq+1); одновременные команды с одним seq
-//    разрешаются по cmd — у всех одинаково. pos — позиция в момент at (часы автора, from).
-//  • Часы: у каждого свои; разницу с каждым участником меряем пингами, как NTP (берём замер с наименьшей задержкой).
-//  • Ведущий — самый давний участник: раз в 5 с переопубликует отсчёт (pos, at) в своих часах, ведёт ожидание всех.
-//  • Рассинхрон: до 0,15 с — ничего; до 2,5 с — плавно скоростью (±10 %); больше — перемотка и 1,5 с без поправок.
-//    Перемотка во время игры — с упреждением на время догрузки после неё (меряется на каждой перемотке): иначе
-//    после перемотки участник всегда отстаёт на это время. Первые 6 с после пуска перематываем уже от 0,6 с.
-//  • Ожидание всех: смена серии ставит всех на паузу (wait); каждый, у кого серия готова, шлёт ready; ведущий
-//    запускает всех разом через 0,6 с, когда готовы все или прошло 10 с.
-//  • Очередь «Дальше» (queue) — часть состояния: предложить может любой, включить — кто может управлять, порядок и
-//    удаление — хост (своё предложение может убрать и автор). Кончились серии — включается первое из очереди.
-//    Одновременные правки решаются как любые команды; своё предложение, проигравшее в такой гонке, добавляется снова.
-// Видео каждый берёт сам; через брокеры идут только команды. Управлять могут все или только хост (ctrl); хост ушёл —
-// хостом становится самый давний участник.
-// Настройки картинки и звука (апскейл, улучшение звука, качество) у каждого свои — их комната не трогает.
+//    перемотка, серия, смена озвучки, скорость) публикуется как следующее состояние (seq+1); одновременные команды
+//    с одним seq разрешаются по cmd — у всех одинаково. pos — позиция в момент at (часы автора, from).
+//  • Часы: 4-меточный NTP-обмен (t0, t1, t2, t3) с монотонным RTT (performance.now) и медианным фильтром по 3
+//    самым быстрым замерам — устойчив к скачкам пинга на мобильных сетях.
+//  • Ведущий — самый давний участник: раз в 3 с переопубликует отсчёт (pos, at) в своих часах, ведёт ожидание всех
+//    и запускает всех (включая себя!) строго в один момент с компенсацией задержки старта видео.
+//  • Рассинхрон: до 0,06 с — идеально; до 1,0 с — мягкая пропорциональная подстройка скорости (±12 %); больше —
+//    точная перемотка с адаптивным упреждением догрузки. После буферизации или возврата из фона — мгновенный догон.
+//  • Озвучка и источник: typeId входит в ключ контента; смена озвучки синхронизируется у всех с сохранением
+//    точной позиции и паузы, а при различии ID источников на зеркалах выполняется подбор по озвучке и названию.
 import { connectRoom, newCode, normCode, fmtCode, randomId } from './net.js';
 import { A, auth } from '../api.js';
 import { prefs, db } from '../store.js';
@@ -23,17 +18,22 @@ import { prefs, db } from '../store.js';
 // Тайминги протокола, мс. Тесты подменяют их короткими (window.__anixPartyTiming) — логика та же, ждать меньше
 const TIMING = {
   hb: 10000, gone: 32000, // сердцебиение; участник пропал, если от него столько ничего
-  ref: 5000, // ведущий переопубликует отсчёт
+  ref: 3000, // ведущий переопубликует отсчёт
   stale: 15000, // отсчёт без автора старше этого — «мёртвая» комната
   hostGone: 2000, // хост пропал (закрыл приложение, оборвалась связь) столько назад — хостом становится ведущий
   joinQuiet: 6000, // только вошедший столько не берёт на себя роль ведущего
-  synced: 5000, empty: 7000, ping: 15000,
+  synced: 5000, empty: 7000, ping: 8000,
   confirmGone: 4000, // «последняя воля» от одного брокера — столько ждём, отзовётся ли участник
 };
 const T = (k) => window.__anixPartyTiming?.[k] ?? TIMING[k];
-const DEAD = 0.15; const SEEK_AT = 2.5; const NUDGE_MAX = 0.1; const COOLDOWN_MS = 1500;
-const WARM_MS = 6000; const WARM_SEEK = 0.6; // первые секунды после пуска: догоняем перемоткой, а не скоростью
-const WAIT_MAX_MS = 10000; const GO_DELAY_MS = 600;
+const DEAD = 0.06; // мёртвая зона 60 мс — на слух неразличимо даже при двух устройствах в одной комнате
+const SEEK_AT = 1.0; // порог мгновенной перемотки вместо долгой подгонки скоростью
+const NUDGE_MAX = 0.12; // максимальная мягкая коррекция скорости (±12%)
+const COOLDOWN_MS = 850; // время стабилизации после программной перемотки
+const WARM_MS = 6000; const WARM_SEEK = 0.28; // первые секунды после пуска/смены озвучки: жёсткий догон
+const PAUSE_TOL = 0.08; // точность кадра на паузе (80 мс)
+const WAIT_MAX_MS = 10000; const GO_DELAY_MS = 500;
+const SYNC_TICK_MS = 400; // частота сверки при открытом плеере
 
 const listeners = new Set();
 let room = null;
@@ -53,7 +53,10 @@ export const party = {
 const info = (text) => emit('notice', { system: true, text });
 const myName = () => auth.profile?.login || `Гость ${room?.peerId.slice(0, 4).toUpperCase() || ''}`;
 const fmtTime = (s) => { s = Math.max(0, Math.floor(s)); const m = Math.floor(s / 60); return `${m}:${String(s % 60).padStart(2, '0')}`; };
-const contentKey = (c) => (c ? `${c.releaseId}:${c.sourceId}:${c.position}` : '');
+// Ключ контента включает typeId (озвучку), sourceId и номер серии — две озвучки одного релиза никогда не путаются
+export const contentKey = (c) => (c ? `${c.releaseId}:${c.typeId || 0}:${c.sourceId || 0}:${c.position}` : '');
+const sameEpisode = (a, b) => !!(a && b && a.releaseId === b.releaseId && a.position === b.position);
+const normName = (s) => String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 async function enter(code, creator) {
   if (room) await leave();
@@ -62,9 +65,11 @@ async function enter(code, creator) {
     code, peerId, creator, joinedAt: Date.now(),
     members: new Map(), // peerId → { name, avatar, joinedAt, lastSeen }
     clocks: new Map(), // peerId → [{ off, rtt }] — off = их часы − мои
+    lastBurstAt: 0,
     state: null, chat: [], readies: new Map(), player: null, timers: [], net: null,
     synced: creator, pending: null, // вошедший не трогает общее состояние, пока не узнал его (или комната пуста)
     myAdds: new Map(), hostGoneAt: 0, // мои предложения, ещё не подтверждённые чужим состоянием; когда пропал хост
+    openSeq: 0,
   };
   room = r;
   try {
@@ -73,15 +78,15 @@ async function enter(code, creator) {
   if (room !== r) { r.net.close(); return null; }
   const hello = () => ({ name: myName(), avatar: auth.profile?.avatar || '', joinedAt: r.joinedAt });
   // брокерам нужно время на подключение: присутствие и первые пинги — по готовности
-  const greet = () => { r.net.setPresence(hello()); r.net.send('hb', hello()); pingBurst(); };
-  r.timers.push(setTimeout(greet, 1200), setTimeout(greet, 4000));
+  const greet = () => { if (room !== r) return; r.net.setPresence(hello()); r.net.send('hb', hello()); pingBurst(true); };
+  r.timers.push(setTimeout(greet, 700), setTimeout(greet, 2800));
   if (!creator) r.timers.push(setTimeout(() => { if (room === r && !r.synced) { r.synced = true; flushPending(); } }, T('synced')));
   // вошли, а никого нет: неверный код или друг ещё не зашёл — комната при этом остаётся, можно ждать
   if (!creator) r.timers.push(setTimeout(() => { if (room === r && !r.members.size) info(r.state && r.state.content ? 'В комнате сейчас никого — серия на паузе, пока кто-нибудь не зайдёт' : 'В комнате пока никого — проверьте код или подождите друга'); }, T('empty')));
   r.timers.push(setInterval(() => { r.net.send('hb', hello()); pruneMembers(); }, T('hb')));
-  r.timers.push(setInterval(() => r.net.send('ping', { t0: Date.now() }), T('ping')));
-  r.timers.push(setInterval(leaderDuties, 500));
-  r.timers.push(setInterval(() => syncPlayer(false), 1000));
+  r.timers.push(setInterval(() => sendPing(), T('ping')));
+  r.timers.push(setInterval(leaderDuties, 350));
+  r.timers.push(setInterval(() => syncPlayer(false), SYNC_TICK_MS));
   // пропуск опенинга/эндинга — настройка комнаты; поначалу — как в личных настройках создателя
   const skip = { opening: prefs.get('SKIP_OPENING') === 'auto', ending: prefs.get('SKIP_ENDING') === 'auto', filler: !!prefs.get('SKIP_FILLERS') };
   if (creator) r.state = { seq: 0, cmd: '', content: null, paused: true, pos: 0, at: Date.now(), from: peerId, rate: 1, wait: null, ctrl: 'all', host: peerId, queue: [], gone: [], skip };
@@ -92,6 +97,13 @@ async function enter(code, creator) {
 // Закрыли приложение (или вкладку), не выйдя из комнаты: рвём соединения с брокерами без «до свидания» — брокер сразу
 // публикует «последнюю волю», и остальные видят уход через секунды, а не через ~30 с ожидания сердцебиения
 addEventListener('pagehide', () => { if (room && room.net) room.net.drop(); });
+// Вернулись из фона на телефоне/ПК — сразу калибруем часы и догоняем точную позицию комнаты
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && room) {
+    pingBurst(false);
+    syncPlayer(true);
+  }
+});
 
 async function leave() {
   const r = room; if (!r) return;
@@ -109,9 +121,6 @@ async function leave() {
 }
 
 // --- участники и часы ---
-// retained — сохранённое присутствие: участник мог уйти, не попрощавшись; без сердцебиения он пропадёт через 12 с
-// Участник, о котором пришло не представление (пинг, команда), — просим представиться сразу, а не ждать сердцебиения:
-// иначе до 10 с он был бы «Участником». «X в комнате» показываем, когда имя известно.
 function seenMember(id, d, retained = false) {
   if (id === room.peerId) return;
   const m = room.members.get(id);
@@ -125,7 +134,7 @@ function seenMember(id, d, retained = false) {
     now.announced = true;
     if (!retained && Date.now() - room.joinedAt > 3000) say(id, 'Заходит в комнату');
   }
-  if (fresh) pingBurst();
+  if (fresh) pingBurst(false);
   if (fresh || (named && !m?.named)) emit('members');
 }
 const helloData = () => ({ name: myName(), avatar: auth.profile?.avatar || '', joinedAt: room.joinedAt });
@@ -136,9 +145,6 @@ function dropMember(id) {
   emit('notice', { from: id, who: m.name, avatar: m.avatar, text: 'Выходит из комнаты' });
   emit('members');
 }
-// «Последняя воля» пришла от брокера: соединение участника с ним оборвалось. От одного брокера — это может быть
-// краткий обрыв у живого участника (у каждого три соединения): просим отозваться и считаем ушедшим, только если он
-// промолчал T('confirmGone'). От двух и более сразу — приложение закрыли или пропал интернет: уход сразу.
 function brokerGone(id, url) {
   const m = room && room.members.get(id); if (!m) return;
   const at = Date.now();
@@ -149,12 +155,25 @@ function brokerGone(id, url) {
   room.timers.push(setTimeout(() => { const x = room && room.members.get(id); if (x && x.lastSeen < at) dropMember(id); }, T('confirmGone')));
 }
 function pruneMembers() { for (const [id, m] of room.members) if (Date.now() - m.lastSeen > T('gone')) dropMember(id); }
-function pingBurst() { for (let i = 0; i < 4; i++) room.timers.push(setTimeout(() => room && room.net.send('ping', { t0: Date.now() }), i * 700)); }
-// часы участника → мои: берём замер с наименьшей задержкой из последних 8
+function sendPing() {
+  if (!room || !room.net) return;
+  room.net.send('ping', { t0: Date.now(), m0: Math.round(performance.now() * 100) / 100 });
+}
+function pingBurst(force = false) {
+  if (!room) return;
+  const now = Date.now();
+  if (!force && now - room.lastBurstAt < 1800) return;
+  room.lastBurstAt = now;
+  const delays = [0, 180, 420, 780, 1250];
+  for (const ms of delays) room.timers.push(setTimeout(() => sendPing(), ms));
+}
+// Часы участника → мои: медиана 3 замеров с наименьшим RTT из последних 12 (отсекает всплески Wi-Fi/LTE)
 function offsetOf(id) {
   if (!id || id === room.peerId) return 0;
-  const s = room.clocks.get(id); if (!s || !s.length) return 0; // неизвестно (например, автор ушёл) — считаем часы верными
-  return s.reduce((a, b) => (b.rtt < a.rtt ? b : a)).off;
+  const s = room.clocks.get(id); if (!s || !s.length) return 0;
+  const best = s.slice().sort((a, b) => a.rtt - b.rtt).slice(0, Math.min(3, s.length));
+  best.sort((a, b) => a.off - b.off);
+  return best[Math.floor(best.length / 2)].off;
 }
 const toLocal = (t, from) => t - offsetOf(from);
 export function present() { return [{ id: room.peerId, name: myName(), avatar: auth.profile?.avatar || '', joinedAt: room.joinedAt, me: true }, ...[...room.members].map(([id, m]) => ({ id, ...m }))]; }
@@ -168,11 +187,23 @@ function onMessage(msg, { retained }) {
   if (k === 'hello' || k === 'hb') { seenMember(from, d, retained); return; }
   if (k !== 'st' || !retained) { const m = room.members.get(from); if (m) m.lastSeen = Date.now(); else if (k !== 'bye') seenMember(from, null); }
   if (k === 'bye') { dropMember(from); return; }
-  if (k === 'ping') { room.net.send('pong', { to: from, t0: d.t0, t1: Date.now() }); return; }
+  if (k === 'ping') {
+    const t1 = Date.now();
+    room.net.send('pong', { to: from, t0: d.t0, m0: d.m0, t1, t2: Date.now() });
+    return;
+  }
   if (k === 'who') { if (d.to === room.peerId && Date.now() - lastWho > 1500) { lastWho = Date.now(); room.net.send('hb', helloData()); } return; }
   if (k === 'pong' && d.to === room.peerId) {
-    const t3 = Date.now(); const rtt = t3 - d.t0; const off = d.t1 - (d.t0 + t3) / 2;
-    const s = room.clocks.get(from) || []; s.push({ off, rtt }); if (s.length > 8) s.shift(); room.clocks.set(from, s);
+    const t3 = Date.now();
+    const t2 = d.t2 || d.t1;
+    const proc = Math.max(0, t2 - d.t1);
+    const rtt = typeof d.m0 === 'number' ? Math.max(0, performance.now() - d.m0 - proc) : Math.max(0, (t3 - d.t0) - proc);
+    if (rtt > 5000) return; // отбросить аномально зависший пакет
+    const off = ((d.t1 - d.t0) + (t2 - t3)) / 2;
+    const s = room.clocks.get(from) || [];
+    s.push({ off, rtt });
+    if (s.length > 12) s.shift();
+    room.clocks.set(from, s);
     return;
   }
   if (k === 'st') { receiveState(d); return; }
@@ -180,7 +211,7 @@ function onMessage(msg, { retained }) {
   if (k === 'chat') { pushChat({ from, name: nameOf(from), text: String(d.text || '').slice(0, 500), t: Date.now() }); }
 }
 function pushChat(m) {
-  room.chat.push(m); if (room.chat.length > 5000) room.chat.shift(); // история целиком; окно чата — с прокруткой
+  room.chat.push(m); if (room.chat.length > 5000) room.chat.shift();
   emit('chat', m);
 }
 export function sendChat(text) {
@@ -190,14 +221,18 @@ export function sendChat(text) {
 }
 
 // --- общее состояние ---
-// новее: больший seq; при равном — тот же cmd (свежий отсчёт той же команды) или cmd больше (одновременные команды)
 function compare(a, b) { if (!b) return 1; if (a.seq !== b.seq) return a.seq - b.seq; return a.cmd === b.cmd ? 0 : a.cmd > b.cmd ? 1 : -1; }
 function receiveState(next) {
   if (!room.synced) { room.synced = true; room.timers.push(setTimeout(flushPending, 0)); }
   const cur = room.state; const c = compare(next, cur);
   if (c < 0) return;
   room.state = next;
-  if (c === 0) return; // свежий отсчёт той же команды
+  if (next.from && next.from !== room.peerId && !room.clocks.has(next.from)) pingBurst(false);
+  if (c === 0) {
+    // Свежий периодический отсчёт ведущего: сразу сверяем плеер, не дожидаясь следующего тика
+    syncPlayer(false);
+    return;
+  }
   if (cur && cur.seq > 0) notice(cur, next);
   if (cur && cur.host !== next.host) emit('host', { host: next.host, by: next.from });
   emit('state');
@@ -206,8 +241,6 @@ function receiveState(next) {
 }
 function commit(patch) {
   const s = room.state || { seq: 0, ctrl: 'all', host: room.peerId, rate: 1 };
-  // Команда без своей позиции (кто управляет, очередь, хост) ставит отсчёт на «сейчас» — значит, и позицию надо
-  // перенести на «сейчас», иначе серия откатится к прошлому отсчёту (до 5 с назад)
   const pos = 'pos' in patch || !s.content ? {} : { pos: expected(s) };
   const next = { ...s, ...pos, why: null, ...patch, seq: s.seq + 1, cmd: randomId(4), from: room.peerId, at: patch.at || Date.now() };
   room.state = next;
@@ -219,9 +252,6 @@ function commit(patch) {
 export const canControl = () => { if (!room) return true; const s = room.state; return !s || s.ctrl !== 'host' || s.host === room.peerId || !present().some((p) => p.id === s.host); };
 export const isHost = () => !!room && room.state?.host === room.peerId;
 export function setControl(ctrl) { if (isHost()) commit({ ctrl }); }
-// Пропуск опенинга и эндинга в комнате — общая настройка (меняет хост), а не личная у каждого: иначе личный автопропуск
-// любого участника перематывал бы всех. Пропускает автоматически один плеер — хоста (нет хоста — ведущего); у
-// остальных серия перематывается вслед, с уведомлением «Пропущен опенинг». Выключено — у всех кнопки «Пропустить».
 export const roomSkip = (kind) => !!room?.state?.skip?.[kind];
 export function setRoomSkip(kind, on) { if (isHost()) commit({ skip: { ...(room.state.skip || {}), [kind]: !!on } }); }
 export function partySkipAuto(kind) {
@@ -229,7 +259,6 @@ export function partySkipAuto(kind) {
   const host = room.state.host;
   return host === room.peerId || (!room.members.has(host) && leaderId() === room.peerId);
 }
-// хост отдаёт права другому участнику
 export function giveHost(id) { if (room && isHost() && room.members.has(id)) commit({ host: id }); }
 export const memberName = (id) => nameOf(id);
 
@@ -258,9 +287,8 @@ export function queuePlay(id) {
   room.myAdds.delete(id);
   const prev = room.state;
   commit({ content: it.content, paused: true, pos: 0, wait: randomId(4), queue: queue().filter((x) => x.id !== id), gone: gone(id), why: 'queue' });
-  applyToPlayer(prev); // своя команда: серию включаем и у себя
+  applyToPlayer(prev);
 }
-// серии кончились (последняя серия тайтла): включаем первое из очереди
 export function partyEnded() {
   if (!room) return false;
   const first = queue()[0];
@@ -268,7 +296,6 @@ export function partyEnded() {
   info(first ? 'Серии закончились — следующее в очереди включит хост' : 'Серии закончились — предложите, что смотреть дальше');
   return false;
 }
-// моё предложение проиграло одновременной правке — добавляем снова (если его не включили и не удалили)
 function readdMine() {
   const s = room.state;
   for (const [id, it] of room.myAdds) {
@@ -278,7 +305,6 @@ function readdMine() {
   }
 }
 
-// подпись к чужой команде: «Аня: пауза», «Аня: перемотка на 12:34», «Аня включает 5 серию»
 // Уведомление о чужом действии: кто и что сделал (party/ui.js показывает карточкой с аватаром)
 const say = (from, text) => emit('notice', { from, who: nameOf(from), text });
 const fmtDelta = (sec) => { sec = Math.round(Math.abs(sec)); const m = Math.floor(sec / 60); const r = sec % 60; return m ? `${m} мин${r ? ` ${r} с` : ''}` : `${r} с`; };
@@ -286,13 +312,14 @@ function notice(prev, s) {
   if (s.from === room.peerId) return;
   const from = s.from; const c = s.content;
   const q0 = prev.queue || []; const q1 = s.queue || [];
-  if (c && contentKey(prev.content) !== contentKey(c)) { // другая серия или аниме
-    const same = prev.content && prev.content.releaseId === c.releaseId && prev.content.sourceId === c.sourceId;
+  if (c && contentKey(prev.content) !== contentKey(c)) {
+    const sameDub = prev.content && prev.content.releaseId === c.releaseId && prev.content.typeId === c.typeId && prev.content.sourceId === c.sourceId;
     const fillers = /^fillers:(\d+)$/.exec(s.why || '');
     if (s.why === 'queue') say(from, `Из очереди: ${c.title} · ${c.epName}`);
     else if (fillers) say(from, `Следующая серия: ${c.epName} — пропущено ${fillersText(Number(fillers[1]))}`);
-    else if (same) say(from, `${c.position > prev.content.position ? 'Следующая' : 'Предыдущая'} серия: ${c.epName}`);
-    else say(from, `Включает: ${c.title} · ${c.epName}`);
+    else if (sameEpisode(prev.content, c)) say(from, `Озвучка: ${c.dub || 'другая'}${c.sourceName ? ` · ${c.sourceName}` : ''}`);
+    else if (sameDub) say(from, `${c.position > prev.content.position ? 'Следующая' : 'Предыдущая'} серия: ${c.epName}`);
+    else say(from, `Включает: ${c.title} · ${c.epName}${c.dub ? ` (${c.dub})` : ''}`);
     return;
   }
   if (prev.ctrl !== s.ctrl) { say(from, s.ctrl === 'host' ? 'Теперь управляет только хост' : 'Теперь управлять могут все'); return; }
@@ -310,7 +337,6 @@ function notice(prev, s) {
   }
   if (q1.length && q0.map((x) => x.id).join() !== q1.map((x) => x.id).join()) { say(from, 'Порядок в очереди изменён'); return; }
   if (prev.paused !== s.paused && !s.wait) { say(from, s.paused ? 'Пауза' : 'Продолжение'); return; }
-  // перемотка: где была бы серия к моменту команды без неё — и куда её поставили
   const was = prev.paused || prev.wait ? prev.pos : prev.pos + ((toLocal(s.at, s.from) - toLocal(prev.at, prev.from)) / 1000) * prev.rate;
   const delta = s.pos - was;
   if (s.why === 'skip-opening') say(from, 'Пропущен опенинг');
@@ -318,40 +344,40 @@ function notice(prev, s) {
   else if (Math.abs(delta) > 3) say(from, `Перемотка ${delta > 0 ? 'вперёд' : 'назад'} на ${fmtDelta(delta)} · ${fmtTime(s.pos)}`);
   else if (prev.rate !== s.rate) say(from, `Скорость ${String(s.rate).replace('.', ',')}x`);
 }
-// Причина следующей своей команды (пропуск опенинга/эндинга — player.js): уходит вместе с ней, чтобы у остальных было
-// «Пропущен опенинг», а не просто «перемотка»
 let nextWhy = null;
 export function partyWhy(why) { nextWhy = { why, at: Date.now() }; }
 const takeWhy = () => { const w = nextWhy && Date.now() - nextWhy.at < 3000 ? nextWhy.why : null; nextWhy = null; return w; };
-// Отсчёт «мёртвый»: его автора нет в комнате и он старше 15 с (живая комната обновляет отсчёт каждые 5 с) — например,
-// вошли по коду комнаты, из которой все ушли. Тогда серия стоит на последней известной позиции, а не «досчитывается»
-// до сейчас (иначе плеер перемотал бы на часы вперёд).
 const stale = (s) => s.from !== room.peerId && !room.members.has(s.from) && Date.now() - toLocal(s.at, s.from) > T('stale');
 // где сейчас должна быть серия по общему состоянию
-function expected(s) {
-  if (s.paused || s.wait || stale(s)) return s.pos;
-  return s.pos + ((Date.now() - toLocal(s.at, s.from)) / 1000) * s.rate;
+export function expected(s) {
+  if (!s) return 0;
+  if (s.paused || s.wait || stale(s)) return Math.max(0, s.pos || 0);
+  const dt = (Date.now() - toLocal(s.at, s.from)) / 1000;
+  return Math.max(0, (s.pos || 0) + Math.max(0, dt) * (s.rate || 1));
 }
 
-// Ведущий: свежий отсчёт для опоздавших и тех, кто не знает часов автора; запуск после ожидания всех
+// Ведущий: свежий отсчёт для опоздавших и тех, кто не знает часов автора; одновременный запуск после ожидания всех
 let lastRef = 0;
 function leaderDuties() {
   if (!room || !room.state || leaderId() !== room.peerId) return;
-  if (!room.creator && Date.now() - room.joinedAt < T('joinQuiet')) return; // только вошли — ещё не знаем всех участников
+  if (!room.creator && Date.now() - room.joinedAt < T('joinQuiet')) return;
   const s = room.state;
-  if (stale(s) && !s.paused) { commit({ paused: true, pos: s.pos, wait: null }); return; } // мёртвый отсчёт — явная пауза
-  // хост ушёл — через 15 с хостом становится ведущий (самый давний участник)
+  if (stale(s) && !s.paused) { commit({ paused: true, pos: s.pos, wait: null }); syncPlayer(true); return; }
   if (s.host && s.host !== room.peerId && !room.members.has(s.host)) {
     if (!room.hostGoneAt) room.hostGoneAt = Date.now();
     else if (Date.now() - room.hostGoneAt > T('hostGone')) { room.hostGoneAt = 0; commit({ host: room.peerId }); return; }
   } else room.hostGoneAt = 0;
   if (s.wait) {
     const ready = room.readies.get(s.wait) || new Set();
-    const all = present().every((p) => p.me ? room.player?.isReady() : ready.has(p.id));
-    if (all || Date.now() - toLocal(s.at, s.from) > WAIT_MAX_MS) commit({ wait: null, paused: false, pos: s.pos, at: Date.now() + GO_DELAY_MS });
+    const all = present().every((p) => (p.me ? room.player?.isReady() : ready.has(p.id)));
+    if (all || Date.now() - toLocal(s.at, s.from) > WAIT_MAX_MS) {
+      commit({ wait: null, paused: false, pos: s.pos, at: Date.now() + GO_DELAY_MS });
+      // Запускаем свой плеер в тот же назначенный момент, не дожидаясь следующего тика таймера!
+      syncPlayer(true);
+    }
     return;
   }
-  if (Date.now() - lastRef > T('ref') && s.content) { // и на паузе: сохранённое состояние у брокеров остаётся свежим
+  if (Date.now() - lastRef > T('ref') && s.content) {
     lastRef = Date.now();
     const ref = { ...s, pos: expected(s), at: Date.now(), from: room.peerId };
     room.state = ref; room.net.setState(ref);
@@ -359,47 +385,77 @@ function leaderDuties() {
 }
 
 // --- плеер ---
-// Плеер (player.js) при открытии в комнате вызывает bindPlayer(ctl):
-//   ctl = { video, content(): текущее содержимое или null, isLoading(), loadPosition(pos) → bool (та же озвучка), close(),
-//           inPip(), nearPip(): в окне «Картинка в картинке» или только что из него вышли }
-// и сообщает о загруженной серии — playerEpisode(content).
 export function bindPlayer(ctl) {
   if (!room) return null;
   const v = ctl.video;
-  let progSeek = null; let rateSet = v.playbackRate; let cooldown = 0; let nudgeTimer = 0; let playTimer = 0;
-  let lead = 0.3; let seekAt = 0; let warmUntil = 0; // упреждение перемотки, с; когда перемотали; «прогрев» после пуска
-  let selfPause = 0; // когда плеер сам встал на паузу (ждёт назначенного пуска) — это не действие человека
+  let progSeek = null; let progSeekAt = 0;
+  let rateSet = v.playbackRate;
+  let cooldown = 0; let playTimer = 0; let playRaf = 0;
+  let lead = 0.22; let seekAt = 0; let warmUntil = 0;
+  let playLead = 45; let playReqAt = 0; // адаптивная компенсация задержки запуска <video>.play(), мс
+  let selfPause = 0; let stalledAt = 0;
+  const clampTime = (t) => {
+    const d = Number.isFinite(v.duration) && v.duration > 0 ? v.duration - 0.1 : Infinity;
+    return Math.max(0, Math.min(d, Number(t) || 0));
+  };
   const quietPause = () => { if (!v.paused) { selfPause = Date.now(); v.pause(); } };
+  const cancelPlay = () => { clearTimeout(playTimer); playTimer = 0; cancelAnimationFrame(playRaf); playRaf = 0; };
   const p = {
     ctl,
     isReady: () => !ctl.isLoading() && v.readyState >= 3,
-    unbind() { for (const [e, f] of evs) v.removeEventListener(e, f); clearTimeout(nudgeTimer); clearTimeout(playTimer); clearTimeout(pipTimer); if (room && room.player === p) room.player = null; },
-    seek(t) { progSeek = t; v.currentTime = t; cooldown = Date.now() + COOLDOWN_MS; seekAt = Date.now(); },
-    // перемотка на ходу: туда, где серия будет, когда догрузится
-    seekLive(s) { p.seek(expected(s) + lead * s.rate); },
-    rate(r) { rateSet = r; if (v.playbackRate !== r) v.playbackRate = r; },
-    // Пуск в назначенный момент. До 150 мс — это «сейчас» (погрешность оценки часов): без паузы на ожидание
-    playAt(when) {
-      clearTimeout(playTimer);
-      const wait = when - Date.now();
-      if (wait > 150) { quietPause(); playTimer = setTimeout(() => v.play().catch(() => {}), wait); } else if (v.paused) v.play().catch(() => {});
+    unbind() {
+      for (const [e, f] of evs) v.removeEventListener(e, f);
+      cancelPlay();
+      clearTimeout(pipTimer);
+      if (room && room.player === p) room.player = null;
+    },
+    seek(t) {
+      const target = clampTime(t);
+      progSeek = target; progSeekAt = Date.now();
+      v.currentTime = target;
+      cooldown = Date.now() + COOLDOWN_MS;
+      seekAt = Date.now();
+    },
+    seekLive(s) { p.seek(expected(s) + lead * (s.rate || 1)); },
+    rate(r) {
+      const rr = Math.max(0.25, Math.min(4, Number(r) || 1));
+      rateSet = rr;
+      if (Math.abs(v.defaultPlaybackRate - rr) > 0.001) v.defaultPlaybackRate = rr;
+      if (Math.abs(v.playbackRate - rr) > 0.001) v.playbackRate = rr;
+    },
+    // Точный одновременный пуск в назначенный момент с rAF-выравниванием последних 32 мс и компенсацией старта
+    playAt(when, targetPos) {
+      cancelPlay();
+      const fire = () => {
+        if (!room || room.player !== p) return;
+        const s = room.state;
+        if (!s || s.paused || s.wait) return;
+        if (targetPos != null && Math.abs(v.currentTime - targetPos) > PAUSE_TOL) p.seek(targetPos);
+        playReqAt = Date.now();
+        if (v.paused) v.play().catch(() => {});
+      };
+      const target = when - playLead;
+      const wait = target - Date.now();
+      if (wait <= 12) { fire(); return; }
+      quietPause();
+      const spin = () => {
+        playRaf = 0;
+        if (Date.now() >= target - 4) { fire(); return; }
+        playRaf = requestAnimationFrame(spin);
+      };
+      if (wait > 36) playTimer = setTimeout(() => { playTimer = 0; spin(); }, wait - 28);
+      else spin();
     },
   };
-  // действия пользователя → команда комнате; события, совпадающие с общим состоянием, — наши же, их пропускаем
   const userAct = (fn) => () => {
     const s = room && room.state;
     if (!s || !s.content || ctl.isLoading() || contentKey(ctl.content()) !== contentKey(s.content)) return;
     fn(s);
   };
-  // Событие плеера расходится с общим состоянием — значит, это сделал сам человек: команда комнате, а если управлять
-  // ему нельзя — откат и подсказка. События, которые вызвала сама комната (пауза хоста, подгонка), сюда не доходят.
   const act = (patch) => {
     if (!canControl()) { info('Управляет только хост'); syncPlayer(true); return; }
     commit({ ...patch, why: takeWhy() });
   };
-  // Пауза рядом с окном «Картинка в картинке» (ctl.nearPip): ✕ этого окна ставит видео на паузу сам (браузер), плеер
-  // её снимает — комнате она не нужна (у гостя ещё и «Управляет только хост»). Ждём: окно закрылось — пропускаем,
-  // осталось открытым — это пауза кнопкой в окне PiP, отправляем
   let pipTimer = 0;
   const pauseCmd = userAct((s) => { if (!s.paused && !v.ended && !s.wait && Date.now() - selfPause > 500) act({ paused: true, pos: v.currentTime }); });
   const evs = [
@@ -410,41 +466,81 @@ export function bindPlayer(ctl) {
       pipTimer = setTimeout(() => { if (ctl.inPip?.() && v.paused) pauseCmd(); }, 400);
     }],
     ['seeked', userAct((s) => {
-      if (progSeek != null && Math.abs(v.currentTime - progSeek) < 0.6) { progSeek = null; return; }
-      if (Math.abs(v.currentTime - expected(s)) > 1) act({ pos: v.currentTime });
+      if (progSeek != null && Date.now() - progSeekAt < 3500 && Math.abs(v.currentTime - progSeek) < 0.35) { progSeek = null; return; }
+      progSeek = null;
+      if (Math.abs(v.currentTime - expected(s)) > 0.35) act({ pos: v.currentTime });
     })],
-    ['ratechange', userAct((s) => { if (Math.abs(v.playbackRate - rateSet) > 0.001 && v.playbackRate !== s.rate) { rateSet = v.playbackRate; act({ rate: v.playbackRate, pos: v.currentTime }); } })],
+    ['ratechange', userAct((s) => {
+      if (Math.abs(v.playbackRate - rateSet) > 0.002 && Math.abs(v.playbackRate - (s.rate || 1)) > 0.002) {
+        rateSet = v.playbackRate;
+        act({ rate: v.playbackRate, pos: v.currentTime });
+      }
+    })],
     ['canplay', () => { const s = room && room.state; if (s && s.wait && p.isReady()) room.net.send('ready', { wait: s.wait }); }],
-    // догрузка после нашей перемотки закончилась — запоминаем, сколько она длилась
-    ['playing', () => { if (seekAt && Date.now() - seekAt < 5000) lead = Math.min(1.5, lead * 0.5 + ((Date.now() - seekAt) / 1000) * 0.5); seekAt = 0; }],
+    ['waiting', () => { if (!stalledAt && !v.paused) stalledAt = Date.now(); }],
+    ['playing', () => {
+      const now = Date.now();
+      if (seekAt && now - seekAt < 4000) lead = Math.max(0.05, Math.min(1.2, lead * 0.55 + ((now - seekAt) / 1000) * 0.45));
+      seekAt = 0;
+      if (playReqAt && now - playReqAt < 600) playLead = Math.max(15, Math.min(140, playLead * 0.6 + (now - playReqAt) * 0.4));
+      playReqAt = 0;
+      // Если участник буферизовался и отстал — сразу подтягиваемся к комнате без ожидания
+      if (stalledAt && now - stalledAt > 180) {
+        stalledAt = 0;
+        cooldown = 0;
+        queueMicrotask(() => p.sync(true));
+      } else {
+        stalledAt = 0;
+      }
+    }],
   ];
   for (const [e, f] of evs) v.addEventListener(e, f);
   p.sync = (hard) => {
     const s = room && room.state;
     if (!s || !s.content || ctl.isLoading() || contentKey(ctl.content()) !== contentKey(s.content)) return;
+    const baseRate = s.rate || 1;
     if (s.paused || s.wait || stale(s)) {
-      clearTimeout(playTimer);
-      if (!v.paused) v.pause();
-      if (Math.abs(v.currentTime - s.pos) > 0.3) p.seek(s.pos);
-      p.rate(s.rate);
+      cancelPlay();
+      if (!v.paused) quietPause();
+      if (Math.abs(v.currentTime - s.pos) > PAUSE_TOL) p.seek(s.pos);
+      p.rate(baseRate);
       if (s.wait && p.isReady()) room.net.send('ready', { wait: s.wait });
       return;
     }
     const startLocal = toLocal(s.at, s.from);
-    if (startLocal > Date.now()) { if (Math.abs(v.currentTime - s.pos) > 0.3) p.seek(s.pos); p.rate(s.rate); p.playAt(startLocal); warmUntil = startLocal + WARM_MS; return; }
+    if (startLocal > Date.now() + 20) {
+      if (Math.abs(v.currentTime - s.pos) > PAUSE_TOL) p.seek(s.pos);
+      p.rate(baseRate);
+      p.playAt(startLocal, s.pos);
+      warmUntil = startLocal + WARM_MS;
+      return;
+    }
     const d = expected(s) - v.currentTime;
-    if (v.paused) { if (Math.abs(d) > 0.3) p.seekLive(s); p.rate(s.rate); v.play().catch(() => {}); warmUntil = Date.now() + WARM_MS; return; }
+    if (v.paused) {
+      if (Math.abs(d) > PAUSE_TOL) p.seekLive(s);
+      p.rate(baseRate);
+      playReqAt = Date.now();
+      v.play().catch(() => {});
+      warmUntil = Date.now() + WARM_MS;
+      return;
+    }
     if (v.seeking || v.readyState < 3 || (!hard && Date.now() < cooldown)) return;
     const warm = Date.now() < warmUntil;
-    if (Math.abs(d) > SEEK_AT || ((hard || warm) && Math.abs(d) > (warm ? WARM_SEEK : 0.8))) { p.seekLive(s); p.rate(s.rate); return; }
+    if (Math.abs(d) > SEEK_AT || ((hard || warm) && Math.abs(d) > (warm ? WARM_SEEK : 0.45))) {
+      p.seekLive(s);
+      p.rate(baseRate);
+      return;
+    }
     if (Math.abs(d) > DEAD) {
-      p.rate(s.rate * (1 + Math.max(-NUDGE_MAX, Math.min(NUDGE_MAX, d * 0.5))));
-      clearTimeout(nudgeTimer); nudgeTimer = setTimeout(() => p.rate(s.rate), 1000);
-    } else p.rate(s.rate);
+      const nudgeFactor = Math.max(-NUDGE_MAX, Math.min(NUDGE_MAX, d * 0.65));
+      p.rate(baseRate * (1 + nudgeFactor));
+    } else {
+      p.rate(baseRate);
+    }
   };
   if (room.player) room.player.unbind();
   room.player = p;
-  emit('player'); // открылся плеер комнаты — окно «Смотреть вместе» закрывается (party/ui.js)
+  emit('player');
   return p;
 }
 function syncPlayer(hard) { if (room && room.player && room.player.sync) room.player.sync(hard); }
@@ -454,54 +550,104 @@ export function fillersText(n) {
   const a = n % 100; const b = n % 10;
   return `${n} ${a > 10 && a < 20 ? 'филлеров' : b === 1 ? 'филлер' : b > 1 && b < 5 ? 'филлера' : 'филлеров'}`;
 }
-// Плеер загрузил серию: своя смена серии → команда комнате (с ожиданием всех); пришедшая от комнаты — синхронизация.
-// why — почему сменилась (остальным в уведомлении): 'fillers:N' — следующая серия через N пропущенных филлеров
-// at — с какого места и на паузе ли: когда комнату создают из открытого плеера посреди серии.
-// at.wait — серия с этого места, но с ожиданием всех (смена озвучки посреди серии, «Продолжить»)
+
+// Плеер загрузил серию: своя смена серии/озвучки → команда комнате; пришедшая от комнаты — синхронизация.
 export function playerEpisode(content, at = null, why = null) {
   if (!room || !room.player) return;
-  if (!room.synced) { room.pending = { content, at }; return; }
+  if (!room.synced) { room.pending = { content, at, why }; return; }
   const s = room.state;
   if (s && contentKey(s.content) === contentKey(content)) { syncPlayer(true); return; }
   if (!canControl() && s && s.content) { info('Серию выбирает хост'); applyToPlayer(null); return; }
-  if (at && at.wait) commit({ content, paused: true, pos: at.pos, wait: randomId(4), why });
-  else if (at) commit({ content, paused: at.paused, pos: at.pos, wait: null, why });
-  else if (s && s.content && s.content.releaseId === content.releaseId && s.content.position === content.position) {
-    // та же серия в другой озвучке — с того же места, а не с начала (озвучка входит в ключ серии): один в комнате —
-    // где остановился сам (сохранённое место прежней озвучки; закрытый плеер комнату не ставит на паузу, и её отсчёт
-    // успевал уйти вперёд), с другими — где сейчас комната
+  if (at && at.wait) commit({ content, paused: true, pos: Math.max(0, at.pos || 0), wait: randomId(4), why });
+  else if (at) commit({ content, paused: !!at.paused, pos: Math.max(0, at.pos || 0), wait: null, why });
+  else if (s && sameEpisode(s.content, content)) {
+    // Та же серия в другой озвучке — с того же места, а не с начала
     const alone = [...room.members.keys()].every((id) => id === room.peerId);
     const mine = db.getEpisode(s.content.releaseId, s.content.sourceId, s.content.position)?.playbackPosition;
     const pos = alone && mine > 0 ? mine / 1000 : expected(s);
-    commit({ content, paused: true, pos, wait: randomId(4), why });
+    const keepPaused = !alone && !!s.paused;
+    commit({ content, paused: true, pos, wait: keepPaused ? null : randomId(4), why: why || 'dub' });
   } else commit({ content, paused: true, pos: 0, wait: randomId(4), why });
 }
-// вошли в комнату с открытым плеером: в пустой комнате показываем свою серию, иначе — переходим на серию комнаты
 function flushPending() {
   const p = room && room.pending; if (!p) return;
   room.pending = null;
-  if (room.state && room.state.content) applyToPlayer(null); else playerEpisode(p.content, p.at);
+  if (room.state && room.state.content) applyToPlayer(null); else playerEpisode(p.content, p.at, p.why);
 }
 
-// Состояние изменилось: другая серия — открываем её (в открытом плеере или новом), иначе — подгоняем плеер
+// Состояние изменилось: другая серия или озвучка — открываем её (в открытом плеере или новом), иначе — подгоняем плеер
 async function applyToPlayer(prev) {
   const s = room && room.state; if (!s || !s.content) return;
   const pl = room.player;
   if (pl && contentKey(pl.ctl.content()) === contentKey(s.content)) { syncPlayer(true); return; }
   if (prev && contentKey(prev.content) === contentKey(s.content) && !pl) return; // плеер закрыт пользователем — не навязываем
-  if (pl && pl.ctl.loadPosition(s.content)) return; // та же озвучка — серия переключится в открытом плеере
+  if (pl && pl.ctl.loadPosition(s.content)) return; // та же озвучка и источник — серия переключится в открытом плеере
   await openContent(s.content);
 }
+
+// Надёжный подбор серии и озвучки комнаты: сначала точный (typeId, sourceId), при сбое — подбор по озвучке и источнику
+async function resolveRoomEpisodes(c) {
+  const sort = c.sort || 1;
+  // 1. Прямой точный запрос (99% случаев: совпадение typeId + sourceId 1-в-1)
+  if (c.typeId && c.sourceId) {
+    try {
+      const eps = await A.episodes(c.releaseId, c.typeId, c.sourceId, sort);
+      const list = eps.episodes || [];
+      const index = list.findIndex((e) => e.position === c.position);
+      if (index >= 0) return { episodes: list, index, typeId: c.typeId, dub: c.dub, exact: true };
+    } catch { /* пробуем подобрать по озвучке/источнику */ }
+  }
+  // 2. Если ID источника или озвучки разошёлся (например, зеркало или обновлённый источник) — подбираем ту же озвучку
+  try {
+    const tr = await A.types(c.releaseId);
+    const types = tr.types || [];
+    const wantDub = normName(c.dub);
+    const ty = types.find((x) => x.id === c.typeId)
+      || (wantDub && types.find((x) => normName(x.name) === wantDub))
+      || (wantDub && types.find((x) => normName(x.name).includes(wantDub) || wantDub.includes(normName(x.name))));
+    if (!ty) return null;
+    const sr = await A.sources(c.releaseId, ty.id);
+    const sources = sr.sources || [];
+    const wantSrc = normName(c.sourceName);
+    const ordered = [
+      ...sources.filter((x) => x.id === c.sourceId),
+      ...sources.filter((x) => x.id !== c.sourceId && wantSrc && normName(x.name) === wantSrc),
+      ...sources.filter((x) => x.id !== c.sourceId && (!wantSrc || normName(x.name) !== wantSrc)),
+    ];
+    for (const src of ordered) {
+      try {
+        const eps = await A.episodes(c.releaseId, ty.id, src.id, sort);
+        const list = eps.episodes || [];
+        const index = list.findIndex((e) => e.position === c.position);
+        if (index >= 0) return { episodes: list, index, typeId: ty.id, dub: ty.name || c.dub, exact: ty.id === c.typeId && src.id === c.sourceId };
+      } catch { /* следующий источник этой озвучки */ }
+    }
+  } catch { /* ignore */ }
+  return null;
+}
+
 // Серия комнаты другой озвучки или другого аниме: открытый плеер переключится на неё сам (player.js, replace)
 export async function openContent(c) {
   if (!c) return;
+  const r = room;
+  const seq = r ? ++r.openSeq : 0;
   try {
-    const [rel, eps] = await Promise.all([A.release(c.releaseId, true), A.episodes(c.releaseId, c.typeId, c.sourceId, c.sort || 1)]);
+    const [rel, found] = await Promise.all([A.release(c.releaseId, true).catch(() => ({})), resolveRoomEpisodes(c)]);
+    if (r && (room !== r || seq !== r.openSeq)) return; // пока грузили, комната уже выбрала другую серию/озвучку
+    if (!found) { info('Эта серия или озвучка у вас не открывается'); return; }
     const release = rel.release || { id: c.releaseId, title_ru: c.title, image: c.image };
-    const episodes = eps.episodes || [];
-    const index = episodes.findIndex((e) => e.position === c.position);
-    if (index < 0) { info('Эта серия у вас не открывается'); return; }
     const { openBuiltinPlayer } = await import('../player.js');
-    openBuiltinPlayer({ release, episodes, index, sort: c.sort || 1, typeId: c.typeId, dub: c.dub, keepMini: true });
+    const targetSec = r && r.state && contentKey(r.state.content) === contentKey(c) ? expected(r.state) : 0;
+    openBuiltinPlayer({
+      release,
+      episodes: found.episodes,
+      index: found.index,
+      sort: c.sort || 1,
+      typeId: found.typeId,
+      dub: found.dub || c.dub,
+      keepMini: true,
+      startAt: targetSec > 0.2 ? Math.round(targetSec * 1000) : 0,
+      partyContent: found.exact ? null : c, // если открыли через альтернативный источник той же озвучки — сохраняем ключ комнаты
+    });
   } catch { info('Не удалось открыть серию комнаты'); }
 }

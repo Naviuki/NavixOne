@@ -1951,6 +1951,7 @@ export function createFrameGen({
       if (mode !== 'off') update();
     },
     setSplit(v) {
+      if (v === split && (!v || hasOrigTex)) return;
       split = v;
       if (v > 0 && gl && isExternalDriven() && video.readyState >= 2) {
         try {

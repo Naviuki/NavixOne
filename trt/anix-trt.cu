@@ -1,4 +1,4 @@
-// anix-trt — апскейл кадров нейросетью на тензорных ядрах NVIDIA (TensorRT for RTX) для Anix Desktop.
+// anix-trt — апскейл кадров нейросетью на тензорных ядрах NVIDIA (TensorRT for RTX) для NavixOne.
 //
 // Отдельный процесс: падение драйвера или TensorRT не роняет приложение. Electron (electron/trt.js) запускает его
 // с --parent <pid главного процесса> --dlls <папка с tensorrt_rtx_*.dll> --cache <папка кэша движков>.

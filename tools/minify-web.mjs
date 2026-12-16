@@ -124,8 +124,10 @@ export function minifyJS(src) {
       continue;
     }
 
-    // Многострочный комментарий /* ... */
+    // Многострочный комментарий /* ... */ (сохраняем маркеры /*! ... */)
     if (c === '/' && next === '*') {
+      const keep = src[i + 2] === '!';
+      const start = i;
       let hasNewline = false;
       i += 2;
       while (i < n && !(src[i] === '*' && src[i + 1] === '/')) {
@@ -133,7 +135,7 @@ export function minifyJS(src) {
         i++;
       }
       i += 2;
-      out += hasNewline ? '\n' : ' ';
+      out += keep ? src.slice(start, i) : (hasNewline ? '\n' : ' ');
       continue;
     }
 
@@ -217,6 +219,9 @@ export function minifyCSS(css) {
   let lastCh = '';
   let pendingSpace = false;
 
+  let inAtRule = false;
+  let parenDepth = 0;
+
   while (i < n) {
     const c = css[i];
     const next = i + 1 < n ? css[i + 1] : '';
@@ -254,14 +259,20 @@ export function minifyCSS(css) {
 
     // Убираем лишние пробелы вокруг структурных разделителей, сохраняя пробелы внутри calc()/медиазапросов
     if (pendingSpace) {
+      const keepMediaColonSpace = inAtRule && parenDepth > 0 && lastCh === ':';
       const noSpaceBefore = c === '{' || c === '}' || c === ';' || c === ',' || c === '>' || c === '~';
-      const noSpaceAfter = lastCh === '' || lastCh === '{' || lastCh === '}' || lastCh === ';' || lastCh === ',' || lastCh === ':' || lastCh === '>' || lastCh === '~' || lastCh === '(';
+      const noSpaceAfter = lastCh === '' || lastCh === '{' || lastCh === '}' || lastCh === ';' || lastCh === ',' || (lastCh === ':' && !keepMediaColonSpace) || lastCh === '>' || lastCh === '~' || lastCh === '(';
       if (!noSpaceBefore && !noSpaceAfter) out += ' ';
       pendingSpace = false;
     }
 
     // Убираем последнюю `;` перед `}`
     if (c === '}' && out.endsWith(';')) out = out.slice(0, -1);
+
+    if (c === '@') inAtRule = true;
+    else if (c === '{' || c === ';') inAtRule = false;
+    if (c === '(') parenDepth++;
+    else if (c === ')' && parenDepth > 0) parenDepth--;
 
     out += c;
     lastCh = c;

@@ -1,6 +1,6 @@
 // Интерфейс совместного просмотра: кнопка «Смотреть вместе» (тулбар и плеер), вход по коду, панель комнаты —
 // код с копированием, участники, кто управляет, чат. Логика — party/room.js.
-import { h, icon, dialog, confirmDialog, containScroll, flySend, nudge, cssZoom } from '../ui.js';
+import { h, icon, dialog, confirmDialog, containScroll, flySend, nudge, cssZoom, copyText } from '../ui.js';
 import { copyIcon } from '../lottie.js';
 import { normCode } from './net.js';
 import { navigate, switchTab } from '../router.js';
@@ -99,7 +99,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
     const host = s && s.host;
     const amHost = isHost();
     const code = party.fmtCode(r.code);
-    const copy = (text, msg) => navigator.clipboard?.writeText(text).then(() => partyInfo(msg), () => partyInfo(code));
+    const copy = (text, msg) => copyText(text).then((ok) => partyInfo(ok ? msg : code));
     // https-ссылка: anixdesktop:// мессенджеры не делают кликабельной — страница-переходник (docs/watch) откроет приложение
     const invite = () => copy(`Смотрим аниме вместе в ${APP_NAME}: ${INVITE_URL}#${r.code}\nКод комнаты: ${code}`, 'Приглашение скопировано — отправьте его друзьям');
     const people = present().map((p) => h('div', { class: 'party-member', dataset: { id: p.id } },

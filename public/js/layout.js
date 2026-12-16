@@ -346,18 +346,8 @@ export function getGlassSettings() {
   };
 }
 
-export function applyGlass(settings = getGlassSettings()) {
-  const root = document.documentElement;
-  const active = !!settings.active;
-  const hasTint = active && settings.tint && settings.tint !== 'none' && settings.tintStrength > 0;
-  root.dataset.glass = active ? settings.resolved : 'off';
-  root.dataset.glassTint = hasTint ? '1' : '0';
-  root.style.setProperty('--glass-blur', `${settings.blur}px`);
-  root.style.setProperty('--glass-alpha', `${settings.alpha}%`);
-  root.style.setProperty('--glass-refract', (settings.refract / 100).toFixed(2));
-  root.style.setProperty('--glass-sat', `${settings.sat}%`);
-  root.style.setProperty('--glass-tint', hasTint ? settings.tint : 'transparent');
-  root.style.setProperty('--glass-tint-strength', `${hasTint ? settings.tintStrength : 0}%`);
+let glassPersistTimer = 0;
+function persistGlassResolved(settings, active, hasTint) {
   try {
     localStorage.setItem('anixart.glass.resolved', JSON.stringify({
       preset: active ? settings.resolved : 'off',
@@ -369,7 +359,30 @@ export function applyGlass(settings = getGlassSettings()) {
       tintStrength: hasTint ? settings.tintStrength : 0,
     }));
   } catch { /* ignore */ }
-  window.dispatchEvent(new CustomEvent('glass-changed', { detail: settings }));
+}
+
+export function applyGlass(settings = getGlassSettings(), { live = false } = {}) {
+  const root = document.documentElement;
+  const active = !!settings.active;
+  const hasTint = active && settings.tint && settings.tint !== 'none' && settings.tintStrength > 0;
+  root.dataset.glass = active ? settings.resolved : 'off';
+  root.dataset.glassTint = hasTint ? '1' : '0';
+  root.style.setProperty('--glass-blur', `${settings.blur}px`);
+  root.style.setProperty('--glass-alpha', `${settings.alpha}%`);
+  root.style.setProperty('--glass-refract', (settings.refract / 100).toFixed(2));
+  root.style.setProperty('--glass-sat', `${settings.sat}%`);
+  root.style.setProperty('--glass-tint', hasTint ? settings.tint : 'transparent');
+  root.style.setProperty('--glass-tint-strength', `${hasTint ? settings.tintStrength : 0}%`);
+  if (glassPersistTimer) { clearTimeout(glassPersistTimer); glassPersistTimer = 0; }
+  if (live) {
+    glassPersistTimer = setTimeout(() => {
+      glassPersistTimer = 0;
+      persistGlassResolved(settings, active, hasTint);
+    }, 160);
+  } else {
+    persistGlassResolved(settings, active, hasTint);
+    window.dispatchEvent(new CustomEvent('glass-changed', { detail: settings }));
+  }
   return settings;
 }
 
@@ -386,7 +399,7 @@ export function setGlassPreset(preset) {
   return applyGlass(getGlassSettings());
 }
 
-export function setGlassParam(key, value) {
+export function setGlassParam(key, value, opts = {}) {
   const map = {
     blur: ['GLASS_BLUR', 0, 40, 18],
     alpha: ['GLASS_ALPHA', 10, 90, 42],
@@ -406,12 +419,12 @@ export function setGlassParam(key, value) {
       prefs.set('GLASS_PRESET', 'custom');
     }
   }
-  return applyGlass(getGlassSettings());
+  return applyGlass(getGlassSettings(), opts);
 }
 
-export function setGlassTint(color) {
+export function setGlassTint(color, opts = {}) {
   prefs.set('GLASS_TINT', normalizeTint(color));
-  return applyGlass(getGlassSettings());
+  return applyGlass(getGlassSettings(), opts);
 }
 
 // ---------- Масштаб интерфейса (80%–130%) ----------

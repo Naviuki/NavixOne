@@ -28,9 +28,10 @@ export const trtUsable = (st) => !!(st && st.supported && st.installed && trtEna
 
 // --- Замеры: { key, trt, at, partial, ms: { 'сеть|класс|gpu|trt': мс на кадр исходника класса, -1 — слишком медленно } } ---
 export const gpuKey = (info) => `${info.vendor}|${info.architecture}|${info.description}`;
+const BENCH_VER = 3;
 const load = () => {
   const b = prefs.get('UPSCALE_BENCH') || null;
-  if (!b || !b.ms || b.v !== 2) return null;
+  if (!b || !b.ms || b.v !== BENCH_VER) return null;
   return b;
 };
 // бенчмарк пройден для этой видеокарты (и с TensorRT, если он сейчас доступен)
@@ -41,7 +42,7 @@ export function benchReset() { prefs.set('UPSCALE_BENCH', null); prefs.set('UPSC
 // время кадра (мс) пресета id на исходнике w x h; null — замера нет, Infinity — замерено «слишком медленно»
 export function measuredMs(key, id, w, h, backend) {
   const b = load();
-  if (!b || b.key !== key) return null;
+  if (!b || b.key !== key || !MODELS[id]) return null;
   const cls = sizeClass(h); const [cw, chh] = CLASS_SIZE[cls];
   const v = b.ms[`${MODELS[id].arch}|${cls}|${backend}`];
   if (v == null) return null;
@@ -50,9 +51,10 @@ export function measuredMs(key, id, w, h, backend) {
 // уточнение по реальным кадрам: время, приведённое к размеру класса, смешивается с сохранённым
 const LEARN_SLOWER = 1.3;
 export function learn(key, id, w, h, backend, ms) {
+  if (!MODELS[id]) return;
   const cls = sizeClass(h); const [cw, chh] = CLASS_SIZE[cls];
   const prev = load();
-  const b = prev && prev.key === key ? prev : { v: 2, key, trt: false, partial: true, at: Date.now(), ms: {} };
+  const b = prev && prev.key === key ? prev : { v: BENCH_VER, key, trt: false, partial: true, at: Date.now(), ms: {} };
   const k = `${MODELS[id].arch}|${cls}|${backend}`;
   const v = ms * (cw * chh) / (w * h);
   // заметно медленнее сохранённого — скорее всего, видеокарту занял кто-то ещё: такой замер не запоминаем
@@ -62,16 +64,16 @@ export function learn(key, id, w, h, backend, ms) {
 }
 
 // --- Сам бенчмарк ---
-const RUNS = 3;
-const TOO_SLOW = 120; // мс на 720p: такую сеть дальше не гоняем — всё равно не успеет
+const RUNS = 4;
+const TOO_SLOW = 180; // мс на 720p: такую сеть дальше не гоняем — всё равно не успеет
 export async function runBenchmark({ onProgress = () => {}, cancelled = () => false } = {}) {
   const gpu = await getGpu();
   const key = gpuKey(gpu.info);
   const st = await trtStatus(true);
   const withTrt = trtUsable(st);
-  // по одному пресету на сеть (кроме лёгкого шейдера без весов)
+  // по одному пресету на сеть
   const reps = {};
-  for (const [id, m] of Object.entries(MODELS)) if (!m.shader && (!reps[m.arch] || id === m.arch)) reps[m.arch] = id;
+  for (const [id, m] of Object.entries(MODELS)) if (!reps[m.arch] || id === m.arch) reps[m.arch] = id;
   const tasks = [];
   for (const [arch, id] of Object.entries(reps)) {
     for (const backend of ['gpu', ...(withTrt && MODELS[id].trt ? ['trt'] : [])]) {
@@ -104,11 +106,11 @@ export async function runBenchmark({ onProgress = () => {}, cancelled = () => fa
     }
   }
   onProgress(tasks.length, tasks.length, 'Готово');
-  const result = { v: 2, key, trt: withTrt, at: Date.now(), ms };
+  const result = { v: BENCH_VER, key, trt: withTrt, at: Date.now(), ms };
   prefs.set('UPSCALE_BENCH', result);
   // скорость WebGPU-движка (умножений в секунду) — для прикидок: по средней сети на 720p
   const ref = ms['janai-v31-perf|hd|gpu'];
-  if (ref > 0) prefs.set('UPSCALE_GPU', { v: 2, key, tput: Math.round(MODELS['janai-v31-perf'].macs * 1280 * 720 / (ref / 1000)) });
+  if (ref > 0) prefs.set('UPSCALE_GPU', { v: BENCH_VER, key, tput: Math.round(MODELS['janai-v31-perf'].macs * 1280 * 720 / (ref / 1000)) });
   return result;
 }
 
@@ -142,7 +144,7 @@ async function benchGpuOnce(device, id, w, h, useTex) {
       return performance.now() - t0;
     };
     const breathe = () => (MOBILE ? new Promise((ok) => setTimeout(ok, 120)) : null);
-    // Первый прогревочный прогон (компиляция шейдеров драйвером) не идёт в порог TOO_SLOW, иначе на холодном Vulkan/DX12 быстрая видеокарта бракуется
+    // Два прогревочных прогона (компиляция шейдеров драйвером + выход GPU из режима энергосбережения)
     const hasScope = typeof device.pushErrorScope === 'function' && typeof device.popErrorScope === 'function';
     if (hasScope) device.pushErrorScope('validation');
     await once();
@@ -151,10 +153,14 @@ async function benchGpuOnce(device, id, w, h, useTex) {
       if (valErr) throw new Error(valErr.message || 'WebGPU validation error');
     }
     await breathe();
+    await once();
+    await breathe();
     const first = await once();
     if (first > (MOBILE ? TOO_SLOW : TOO_SLOW * 3)) return -1;
     const ts = [first]; for (let i = 1; i < RUNS; i++) { await breathe(); ts.push(await once()); }
-    return median(ts);
+    ts.sort((x, y) => x - y);
+    // Нижний квартиль (2-й из 4) отсекает случайные всплески композитора ОС и точнее отражает реальную скорость GPU
+    return ts[Math.min(1, ts.length - 1)];
   } finally { if (src) src.close(); else frame.close(); up.destroy(); }
 }
 
@@ -259,7 +265,7 @@ export function benchRunDialog() {
 export function benchResultsDialog() {
   const b = load();
   if (!b || b.partial) { dialog({ title: 'Проверка видеокарты', content: h('p', null, 'Проверки ещё не было.'), actions: [{ label: 'OK', primary: true }] }); return; }
-  const archs = [...new Set(Object.values(MODELS).filter((m) => !m.shader).map((m) => m.arch))];
+  const archs = [...new Set(Object.values(MODELS).map((m) => m.arch))];
   const cell = (k) => { const v = b.ms[k]; return v == null ? '—' : v < 0 ? 'не тянет' : `${Math.round(v)} мс`; };
   const rows = archs.map((a) => {
     const m = Object.entries(MODELS).find(([id, x]) => x.arch === a && id === a) || Object.entries(MODELS).find(([, x]) => x.arch === a);

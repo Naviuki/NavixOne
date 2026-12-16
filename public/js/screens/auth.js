@@ -9,7 +9,7 @@
 //   auth/restore       data                                    → hash; 3 код уже отправлен
 //   auth/restore/verify  data, password (новый), hash, code
 //   auth/restore/resend  data, password, hash                  → timestampExpires; 4 рано запрашивать новый
-import { h, icon, toast, dialog } from '../ui.js';
+import { h, icon, toast, dialog, openExternalUrl } from '../ui.js';
 import { A, api, auth, forgetRecent } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, navigate, replace, switchTab } from '../router.js';
@@ -173,7 +173,7 @@ async function googleBrowserLogin(label) {
   const s = await (await fetch('/social/google/start')).json();
   if (s.error) throw new Error(s.error);
   let canceled = false;
-  const open = () => (window.anixartNative?.openExternal ? window.anixartNative.openExternal(s.url) : window.open(s.url, '_blank'));
+  const open = () => openExternalUrl(s.url);
   const wait = dialog({
     title: `Вход через ${label}`,
     content: waitRow('Продолжите вход в открывшемся браузере — приложение подхватит его само.'),

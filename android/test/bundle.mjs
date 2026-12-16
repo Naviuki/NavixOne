@@ -19,7 +19,7 @@ const out = fs.mkdtempSync(path.join(os.tmpdir(), 'anix-bundle-'));
 try {
   execFileSync('node', [path.join(root, 'android', 'tools', 'sync-web.mjs'), out], { stdio: 'ignore' });
   const src = fs.readFileSync(path.join(out, 'android', 'server.js'), 'utf8');
-  const cut = src.indexOf('// Android: то, что на ПК');
+  const cut = src.includes('/*! __ANIX_SHIM_START__ */') ? src.indexOf('/*! __ANIX_SHIM_START__ */') : src.indexOf('// Android: то, что на ПК');
   check('в сборке есть модули server/ и shim.js', cut > 0);
   const html = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
   check('index.html: server.js — первым скриптом, android.css — после app.css',
@@ -37,14 +37,14 @@ try {
   check('app.css для Android: без общей полосы прокрутки ПК', !/(^|\})\s*::-webkit-scrollbar/.test(conv) && /\.tabbar\.scrollable::-webkit-scrollbar/.test(conv));
   const balanced = (c) => { let d = 0; for (const ch of c) { if (ch === '{') d++; else if (ch === '}') d--; if (d < 0) return false; } return d === 0; };
   check('app.css для Android: скобки на месте', balanced(conv));
-  const outside = conv.replace(/@media \(hover: hover\) \{[^{}]*\{[^{}]*\} \}/g, '');
+  const outside = conv.replace(/@media\s*\(hover:\s*hover\)\s*\{[^{}]*\{[^{}]*\}\s*\}/g, '');
   check('app.css для Android: :hover — только внутри @media (hover: hover)', !/:hover/.test(outside), (outside.match(/[^{}]*:hover[^{]*/) || [''])[0].trim().slice(0, 80));
   const count = (c, re) => (c.match(re) || []).length;
   check('app.css для Android: ни одно правило с :hover не потерялось', count(conv, /:hover/g) === count(orig, /:hover/g), `${count(orig, /:hover/g)} → ${count(conv, /:hover/g)}`);
-  const decl = (c) => count(c.replace(/@media \(hover: hover\) \{/g, ''), /\{/g);
+  const decl = (c) => count(c.replace(/@media\s*\(hover:\s*hover\)\s*\{/g, ''), /\{/g);
   check('app.css для Android: правил столько же (плюс разделённые списки)', decl(conv) >= decl(orig) && decl(conv) <= decl(orig) + count(orig, /:hover/g), `${decl(orig)} → ${decl(conv)}`);
 
-  const ctx = vm.createContext({ atob, btoa, TextEncoder, TextDecoder, crypto: globalThis.crypto, console, URL, URLSearchParams, AbortSignal, setTimeout });
+  const ctx = vm.createContext({ atob, btoa, TextEncoder, TextDecoder, crypto: globalThis.crypto, console, URL, URLSearchParams, AbortSignal, AbortController, setTimeout, clearTimeout });
   vm.runInContext(`${src.slice(0, cut)}\nthis.R = __anixRequire;`, ctx);
   const { Buffer: B, crypto: C } = ctx.R.shims;
 

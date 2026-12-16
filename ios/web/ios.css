@@ -31,6 +31,7 @@ html {
   --stick-top: calc(var(--appbar-h, 48px) + var(--safe-t));
   padding-left: var(--safe-l);
   padding-right: var(--safe-r);
+  overscroll-behavior-y: contain;
   -webkit-overflow-scrolling: touch;
 }
 
@@ -129,3 +130,27 @@ html {
 }
 @keyframes ios-party-sheet-in { from { transform: translateX(100%); } }
 @keyframes ios-party-sheet-out { to { transform: translateX(100%); } }
+
+/* Плавная прокрутка WKWebView (60/120 FPS на всех экранах, включая настройки и длинные списки) */
+.ios #viewport .screen .appbar { will-change: transform; backface-visibility: hidden; }
+.ios .tabbar,
+.ios .settings-nav { will-change: transform; backface-visibility: hidden; }
+.ios .settings-in,
+.ios .settings-body { contain: layout style; }
+.ios .settings-body .scale-slider { touch-action: pan-x; }
+.ios .release-row, .ios .ep-row { contain: layout style; }
+.ios[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="dock"] #bottomnav,
+.ios[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-pill,
+.ios[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-search-btn {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+.ios .player-overlay:not(.mini) .p-mini-prog {
+  left: var(--safe-l, 0px);
+  right: var(--safe-r, 0px);
+  bottom: var(--safe-b, 0px);
+}
+.ios .screen[data-screen="settings"] .appbar::before {
+  will-change: transform;
+}
+

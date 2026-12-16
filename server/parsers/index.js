@@ -4,7 +4,7 @@
 // playback — для плеера, download — для скачивания (отличается только у Kodik).
 const crypto = require('crypto');
 const config = require('../config');
-const { parseKodikSkipButton, skipFromLibriaEpisode } = require('./skip-marks');
+const { parseKodikSkipButton, skipFromLibriaEpisode, inferConsistentEnding, sanitizeSkipMarks } = require('./skip-marks');
 
 // Источник с ключом, которого нет в конфиге (server/config.js)
 function needKey(name, value) {
@@ -24,10 +24,22 @@ const VKVIDEO = ['vkvideo.ru', 'vk.com'];
 const RUTUBE = ['rutube.ru'];
 const OKRU = ['ok.ru', 'm.ok.ru'];
 
+// Безопасный таймаут для старых WebView (Android < 103 / iOS < 16), где нет AbortSignal.timeout
+function timeoutSignal(ms) {
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return AbortSignal.timeout(ms);
+  }
+  if (typeof AbortController === 'undefined') return undefined;
+  const ctrl = new AbortController();
+  const id = setTimeout(() => ctrl.abort(new Error('Timeout')), ms);
+  if (id && typeof id.unref === 'function') id.unref();
+  return ctrl.signal;
+}
+
 // Запрос: новый клиент, таймаут 20 с, UA по умолчанию, тело возвращается при любом статусе.
 async function request(url, { follow = true, headers = {}, form = null, ua = '' } = {}) {
   const h = { 'User-Agent': ua || DEFAULT_UA, Accept: ACCEPT, ...headers };
-  const opts = { headers: h, redirect: follow ? 'follow' : 'manual', signal: AbortSignal.timeout(20000) };
+  const opts = { headers: h, redirect: follow ? 'follow' : 'manual', signal: timeoutSignal(20000) };
   if (form && Object.keys(form).length) {
     opts.method = 'POST';
     h['Content-Type'] = 'application/x-www-form-urlencoded';
@@ -109,7 +121,10 @@ async function kodik(r) {
   let html = await htmlP;
   r.skip = parseKodikSkipButton(html);
   if (!r.skip && u.host !== 'kodikplayer.com') {
-    const altHtml = await getText(r.input, { ua: KODIK_UA, headers: { Referer: `${u.origin}/` } });
+    const altHtml = await Promise.race([
+      getText(r.input, { ua: KODIK_UA, headers: { Referer: `${u.origin}/` } }),
+      new Promise((resolve) => setTimeout(() => resolve(''), 2500)),
+    ]);
     if (altHtml && altHtml !== html) r.skip = parseKodikSkipButton(altHtml);
   }
 }
@@ -200,15 +215,36 @@ async function allvideo(r, ctx) {
 }
 
 // ---------------- AniLibria ----------------
+const libriaByIdCache = new Map(); // id -> { at, data }
+const LIBRIA_ID_TTL = 5 * 60 * 1000;
+
 async function anilibria(r, ctx) {
   const m = /id=(\d+)&ep=(\d+)/.exec(r.input);
   if (!m) return;
   const [, id, ep] = m;
   try {
-    const j = JSON.parse(await getText(`https://anilibria.top/api/v1/anime/releases/${id}`));
-    const e = (j.episodes || []).find((o) => String(o.ordinal) === String(ep));
+    const cached = libriaByIdCache.get(id);
+    let j = cached && Date.now() - cached.at < LIBRIA_ID_TTL ? cached.data : null;
+    if (!j) {
+      j = JSON.parse(await getText(`https://anilibria.top/api/v1/anime/releases/${id}`));
+      if (j && Array.isArray(j.episodes)) libriaByIdCache.set(id, { at: Date.now(), data: j });
+    }
+    const eps = j.episodes || [];
+    const e = eps.find((o) => String(o.ordinal) === String(ep));
     if (e) {
-      r.skip = skipFromLibriaEpisode(e);
+      let skip = skipFromLibriaEpisode(e);
+      const dur = Number(e.duration) || 0;
+      if ((!skip || !skip.ending) && dur > 180) {
+        const ie = inferConsistentEnding(eps);
+        if (ie && Math.abs(dur - ie.duration) <= 65) {
+          const start = Math.max(0, Math.round((dur - ie.fromEnd) * 10) / 10);
+          const end = Math.min(dur, Math.round((start + ie.len) * 10) / 10);
+          if (end - start >= 22) {
+            skip = sanitizeSkipMarks({ opening: skip?.opening || null, ending: { start, end } }, dur);
+          }
+        }
+      }
+      r.skip = skip;
       if (e.hls_1080 && e.hls_1080.trim()) r.put('1080p', e.hls_1080);
       if (e.hls_720 && e.hls_720.trim()) r.put('720p', e.hls_720);
       if (e.hls_480 && e.hls_480.trim()) r.put('480p', e.hls_480);

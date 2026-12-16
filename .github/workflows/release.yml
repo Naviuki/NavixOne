@@ -7,7 +7,7 @@
 #
 # Автоматический релиз:
 #   При пуше версии в main (auto-release.yml) или пуше тега vX.Y.Z:
-#   git tag -a v1.2.7 -m "NavixOne 1.2.7" && git push origin v1.2.7
+#   git tag -a v1.2.8 -m "NavixOne 1.2.8" && git push origin v1.2.8
 #
 # Ручной запуск (Actions → Build & Release NavixOne → Run workflow):
 #   - platforms: all или через запятую (windows,macos,linux,android,ios)
@@ -124,7 +124,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: npm
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
@@ -236,7 +236,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: npm
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
@@ -368,7 +368,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: npm
       - name: Кэш Electron, electron-builder и XcodeGen
         uses: actions/cache@v4
         with:
@@ -524,7 +524,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
+          cache: npm
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:

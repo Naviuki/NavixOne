@@ -275,10 +275,51 @@ export function dialog({ title, content, actions = [], onClose, cls = '', dismis
     }, a.label))));
   }
   backdrop.append(box);
-  backdrop.addEventListener('mousedown', (e) => { if (e.target === backdrop && dismissible()) close(); });
+  backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop && dismissible()) close(); });
   document.addEventListener('keydown', onKey);
   overlayHost().append(backdrop);
   return { close, box };
+}
+
+export async function copyText(text) {
+  const value = String(text ?? '');
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch { /* fallback below */ }
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = value;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;top:-9999px;left:-9999px;opacity:0;pointer-events:none';
+    document.body.append(ta);
+    ta.select();
+    ta.setSelectionRange(0, value.length);
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
+
+export function openExternalUrl(url) {
+  if (typeof url !== 'string' || !/^https?:\/\//i.test(url)) return false;
+  if (window.anixartNative?.openExternal) {
+    window.anixartNative.openExternal(url);
+    return true;
+  }
+  const a = document.createElement('a');
+  a.href = url;
+  a.target = '_blank';
+  a.rel = 'noopener noreferrer';
+  document.body.append(a);
+  a.click();
+  a.remove();
+  return true;
 }
 
 // Куда вставлять диалоги и уведомления: в полноэкранном режиме браузер показывает только полноэкранный
@@ -530,9 +571,27 @@ export function errorView(err, retry) {
 // экрана CSS (app.css), здесь — нижний отступ: всё, что над заглушкой, плюс подъём; не больше, чем позволяет место.
 export function centerEmpties(viewport) {
   let raf = 0;
+  const syncEmptyClasses = () => {
+    const empties = viewport.querySelectorAll('.empty:not(.inline)');
+    const hosts = new Set();
+    const chains = new Set();
+    for (const e of empties) {
+      const scr = e.closest('.screen');
+      if (!scr) continue;
+      hosts.add(scr);
+      for (let p = e.parentElement; p && p !== scr; p = p.parentElement) chains.add(p);
+    }
+    const prevHosts = viewport.querySelectorAll('.has-empty-host');
+    for (let i = 0; i < prevHosts.length; i++) if (!hosts.has(prevHosts[i])) prevHosts[i].classList.remove('has-empty-host');
+    const prevChains = viewport.querySelectorAll('.has-empty-chain');
+    for (let i = 0; i < prevChains.length; i++) if (!chains.has(prevChains[i])) prevChains[i].classList.remove('has-empty-chain');
+    for (const el of hosts) el.classList.add('has-empty-host');
+    for (const el of chains) el.classList.add('has-empty-chain');
+    return empties;
+  };
   const fit = () => {
     raf = 0;
-    const empties = viewport.querySelectorAll('.empty:not(.inline)');
+    const empties = syncEmptyClasses();
     if (!empties.length) return;
     const vz = cssZoom(viewport);
     const vpH = viewport.getBoundingClientRect().height / vz;
@@ -560,7 +619,7 @@ export function centerEmpties(viewport) {
       const cl = n.classList;
       if (cl.contains('empty')) return true;
       // Быстрый пропуск обычных карточек/строк — внутри них .empty никогда не бывает
-      if (cl.contains('release-card') || cl.contains('release-row') || cl.contains('ep-row') || cl.contains('comment') || cl.contains('article')) continue;
+      if (cl.contains('release-card') || cl.contains('release-row') || cl.contains('ep-row') || cl.contains('comment') || cl.contains('article') || cl.contains('menu-item')) continue;
       if (n.querySelector('.empty:not(.inline)')) return true;
     }
     return false;
@@ -568,6 +627,7 @@ export function centerEmpties(viewport) {
   new MutationObserver((list) => {
     for (const m of list) {
       if ((m.addedNodes.length && hasEmpty(m.addedNodes)) || (m.removedNodes.length && hasEmpty(m.removedNodes))) {
+        syncEmptyClasses();
         later();
         break;
       }
@@ -1020,6 +1080,10 @@ const NOT_PAGES = '.appbar, .tabbar, .settings-nav, #bottomnav, .backdrop, .play
 function ownsSwipe(target) {
   for (let el = target; el && el !== document.documentElement; el = el.parentElement) {
     if (el.matches(OWN_SWIPE)) return true;
+    // Быстрый пропуск вертикальных контейнеров — они не листаются по горизонтали, избегаем getComputedStyle на каждом touchstart
+    const cl = el.classList;
+    if (el === document.body || el.id === 'viewport' || cl.contains('screen') || cl.contains('settings')
+      || cl.contains('settings-in') || cl.contains('settings-body') || cl.contains('menu-list') || cl.contains('swipe-pages')) continue;
     if (el.scrollWidth > el.clientWidth + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowX)) return true;
   }
   return false;
@@ -1040,15 +1104,32 @@ function routeSwipes() {
   if (swipeRouted) return;
   swipeRouted = true;
   let active = null;
+  let moveAttached = false;
+  const detachMove = () => {
+    if (!moveAttached) return;
+    moveAttached = false;
+    document.removeEventListener('touchmove', onMove, { passive: false });
+  };
+  // Не держим постоянный non-passive touchmove на document: на Android WebView он блокирует прокрутку на потоке компоновщика.
+  // Подключаем только на время распознавания касания в .swipe-pages и мгновенно снимаем, как только жест признан вертикальным скроллом.
+  const onMove = (e) => {
+    if (!active) { detachMove(); return; }
+    if (active.swipe.move(e) === false) { active = null; detachMove(); }
+  };
   document.addEventListener('touchstart', (e) => {
     active = null;
+    detachMove();
     if (e.touches.length !== 1) return;
     const p = swipeTarget(e.target, e.touches[0].clientY);
-    if (p?.swipe) { p.swipe.start(e); active = p; }
+    if (p?.swipe) {
+      p.swipe.start(e);
+      active = p;
+      moveAttached = true;
+      document.addEventListener('touchmove', onMove, { passive: false });
+    }
   }, { passive: true });
-  document.addEventListener('touchmove', (e) => active?.swipe.move(e), { passive: false });
-  document.addEventListener('touchend', () => { active?.swipe.end(); active = null; });
-  document.addEventListener('touchcancel', () => { active?.swipe.cancel(); active = null; });
+  document.addEventListener('touchend', () => { active?.swipe.end(); active = null; detachMove(); }, { passive: true });
+  document.addEventListener('touchcancel', () => { active?.swipe.cancel(); active = null; detachMove(); }, { passive: true });
 }
 // offset(i) — на сколько px ниже начала .tabbody показать соседнюю i, пока тянут (у вкладок своя прокрутка экрана)
 export function swipePages(body, { count, current, page, peek, select, offset = () => 0, ink = null, tabEls = () => [] }) {
@@ -1071,13 +1152,18 @@ export function swipePages(body, { count, current, page, peek, select, offset = 
     ink.style.transform = `translate3d(${box.x.toFixed(2)}px, 0, 0)`;
     ink.style.opacity = '1';
   };
-  // полоска между вкладкой i и соседней j: p — доля пути (0…1)
-  const inkBetween = (i, j, p) => {
-    const a = tabEls()[i]; const b = tabEls()[j];
-    const host = ink?.offsetParent || ink?.parentElement;
-    if (!a || !b || !ink || !host) return;
-    const ba = localBox(a, host);
-    const bb = localBox(b, host);
+  // полоска между вкладкой i и соседней j: p — доля пути (0…1), с кэшем геометрии на время жеста (без reflow в touchmove)
+  const inkBetween = (s, i, j, p) => {
+    if (!ink) return;
+    let ba = s?.inkBoxes?.[i];
+    let bb = s?.inkBoxes?.[j];
+    if (!ba || !bb) {
+      const a = tabEls()[i]; const b = tabEls()[j];
+      const host = ink.offsetParent || ink.parentElement;
+      if (!a || !b || !host) return;
+      ba = localBox(a, host);
+      bb = localBox(b, host);
+    }
     if (ba.w < 1 || bb.w < 1) return;
     ink.classList.remove('ready');
     ink.style.width = `${(ba.w + (bb.w - ba.w) * p).toFixed(2)}px`;
@@ -1093,18 +1179,23 @@ export function swipePages(body, { count, current, page, peek, select, offset = 
   };
   const start = (e) => {
     const p = e.touches[0];
-    g = { x: p.clientX, y: p.clientY, dx: 0, axis: null, lastX: p.clientX, lastT: e.timeStamp, v: 0, peek: null, peekI: null };
+    g = { x: p.clientX, y: p.clientY, dx: 0, axis: null, lastX: p.clientX, lastT: e.timeStamp, v: 0, peek: null, peekI: null, inkBoxes: null };
   };
   const move = (e) => {
-    if (!g) return;
-    if (e.touches.length !== 1) { cancel(); return; }
+    if (!g) return false;
+    if (e.touches.length !== 1) { cancel(); return false; }
     const p = e.touches[0];
     const dx = p.clientX - g.x; const dy = p.clientY - g.y;
     if (!g.axis) {
-      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
+      if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return true;
       // скорее вертикально или страница уже листается — это прокрутка, не свайп
-      if (Math.abs(dx) < Math.abs(dy) * 1.2 || !e.cancelable) { g = null; return; }
+      if (Math.abs(dx) < Math.abs(dy) * 1.2 || !e.cancelable) { g = null; return false; }
       g.axis = 'x'; g.el = page(); g.from = current(); g.w = body.clientWidth || 1;
+      const host = ink?.offsetParent || ink?.parentElement;
+      if (ink && host) {
+        const els = tabEls();
+        g.inkBoxes = els.map((el) => (el ? localBox(el, host) : null));
+      }
       body.classList.add('swiping');
     }
     e.preventDefault();
@@ -1115,7 +1206,7 @@ export function swipePages(body, { count, current, page, peek, select, offset = 
     g.v = 0.7 * ((p.clientX - g.lastX) / dt) + 0.3 * g.v; g.lastX = p.clientX; g.lastT = e.timeStamp;
     showPeek(g, edge ? null : to);
     shift(g.el, g.dx); shift(g.peek, g.dx + dir * g.w);
-    if (!edge) inkBetween(g.from, to, Math.min(1, Math.abs(dx) / g.w));
+    if (!edge) inkBetween(g, g.from, to, Math.min(1, Math.abs(dx) / g.w));
   };
   // не дотянули — всё на место, соседняя уезжает обратно за край
   const cancel = () => {

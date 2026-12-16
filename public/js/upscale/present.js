@@ -71,15 +71,15 @@ fn casSample(uv: vec2f) -> vec3f {
   mx = (mx + mx2) * 0.5;
 
   let amp = sqrt(clamp(min(mn, vec3f(1.0) - mx) / max(mx, vec3f(0.0001)), vec3f(0.0), vec3f(1.0)));
-  let wt = -amp * 0.175;
+  let wt = -amp * 0.245;
   var out = clamp((c + (n + s + w + e) * wt) / (vec3f(1.0) + 4.0 * wt), mn, mx);
 
-  // Деликатное подчёркивание тёмных аниме-контуров без ореолов на субтитрах
+  // Аниме-подчёркивание тёмных контуров и локальной чёткости без ореолов на субтитрах
   let lumaW = vec3f(0.2126, 0.7152, 0.0722);
   let lc = dot(out, lumaW);
   let avg = dot((n + s + w + e) * 0.25, lumaW);
-  let darkEdge = clamp(avg - lc, 0.0, 0.22);
-  out = clamp(out - vec3f(darkEdge * 0.22), vec3f(0.0), vec3f(1.0));
+  let darkEdge = clamp(avg - lc, 0.0, 0.26);
+  out = clamp(out - vec3f(darkEdge * 0.34), vec3f(0.0), vec3f(1.0));
   return out;
 }
 
@@ -127,13 +127,16 @@ export function createPresenter(device, canvas) {
     uf[0] = split;
     uu[1] = (color ? 1 : 0) | (luma ? 2 : 0) | (down(color) ? 4 : 0) | (down(luma) ? 8 : 0) | (colorFrame ? 16 : 0) | (cas ? 32 : 0);
     device.queue.writeBuffer(ubuf, 0, uv);
+    // Импортируем внешнюю текстуру видео один раз за кадр (двойной importExternalTexture на одном video избыточен и нестабилен на части драйверов)
+    const videoExt = device.importExternalTexture({ source: video });
+    const colorExt = colorFrame ? device.importExternalTexture({ source: colorFrame }) : videoExt;
     const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: samp },
-      { binding: 1, resource: device.importExternalTexture({ source: video }) },
+      { binding: 1, resource: videoExt },
       { binding: 2, resource: (color || dummy).createView() },
       { binding: 3, resource: (luma || dummy).createView() },
       { binding: 4, resource: { buffer: ubuf } },
-      { binding: 5, resource: device.importExternalTexture({ source: colorFrame || video }) },
+      { binding: 5, resource: colorExt },
     ] });
     const pass = encoder.beginRenderPass({ colorAttachments: [{ view: ctx.getCurrentTexture().createView(), loadOp: 'clear', storeOp: 'store', clearValue: { r: 0, g: 0, b: 0, a: 1 } }] });
     pass.setPipeline(pipe); pass.setBindGroup(0, bind); pass.draw(3); pass.end();

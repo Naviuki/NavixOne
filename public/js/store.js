@@ -131,6 +131,7 @@ const DEFAULTS = {
   // Перемотка с шагом 5 с (5, 10, 15, 20, ...) и переназначаемые клавиши плеера (hotkeys.js)
   PLAYER_SEEK_STEP: 10,
   PLAYER_HOTKEYS: null,
+  PLAYER_UI_CONFIG: null,
   // AI-помощник: провайдер (Google Gemini по умолчанию, Claude на ПК, либо любой свой), модель и глубина рассуждений
   AI_PROVIDER_ID: 'gemini',
   AI_GEMINI_MODEL: 'gemini-4-hydrogen',
@@ -417,6 +418,27 @@ export const db = {
     changed(releaseId, ['last']);
     try { window.dispatchEvent(new CustomEvent('watch-updated', { detail: { releaseId } })); } catch { /* ignore */ }
   },
+  // Обновляет время последнего просмотра (timestamp/at) текущей серии при сохранении прогресса,
+  // чтобы возврат к ранее открытому аниме сразу поднимал его наверх на всех устройствах
+  touchLastWatched(releaseId, sourceId, position, { title, image, epName } = {}) {
+    const all = load('anixart.db.lastWatched', {});
+    const prev = all[releaseId];
+    if (!prev) return;
+    const now = Date.now();
+    all[releaseId] = {
+      ...prev,
+      sourceId: sourceId ?? prev.sourceId,
+      position: position ?? prev.position,
+      title: title || prev.title || '',
+      image: image || prev.image || '',
+      epName: epName || prev.epName || '',
+      timestamp: Math.floor(now / 1000),
+      at: stamp(),
+    };
+    save('anixart.db.lastWatched', all);
+    changed(releaseId, ['last']);
+    try { window.dispatchEvent(new CustomEvent('watch-updated', { detail: { releaseId } })); } catch { /* ignore */ }
+  },
   lastWatched(releaseId) { return load('anixart.db.lastWatched', {})[releaseId] || null; },
   lastWatchedAll() { return load('anixart.db.lastWatched', {}); },
   // История аниме для синхронизации (sync-merge.js): { last, eps: { «источник:номер»: серия } }.
@@ -454,8 +476,14 @@ export const db = {
         if (epIndexSource === all) indexEpisode(k, e);
       }
       if (lastChanged) {
-        lw[r] = rel.last;
-        const { typeId, sourceId, typeName, sourceName, typeIcon } = rel.last;
+        const prevLw = lw[r] || {};
+        lw[r] = {
+          ...rel.last,
+          title: rel.last.title || prevLw.title || '',
+          image: rel.last.image || prevLw.image || '',
+          epName: rel.last.epName || prevLw.epName || '',
+        };
+        const { typeId, sourceId, typeName, sourceName, typeIcon } = lw[r];
         if (typeId && sourceId) choices[r] = { typeId, sourceId, typeName, sourceName, typeIcon };
       }
     }

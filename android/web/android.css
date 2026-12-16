@@ -81,3 +81,36 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 /* Полоса перемотки в плеере пальцем: поле нажатия выше самой полосы (22 px мало для пальца), вид тот же */
 .android .player-overlay:not(.mini) .seek::before { content: ''; position: absolute; left: 0; right: 0; top: -12px; bottom: -12px; }
 
+/* Плавная прокрутка Android WebView (60/120 FPS даже на бюджетных устройствах и в тяжёлых экранах настроек):
+   композитные слои для липкой шапки/вкладок, GPU-изоляция стекла и раскладки строк настроек */
+.android #viewport { overscroll-behavior-y: contain; -webkit-overflow-scrolling: touch; }
+.android #viewport .screen .appbar { will-change: transform; backface-visibility: hidden; }
+.android .tabbar,
+.android .settings-nav { will-change: transform; backface-visibility: hidden; }
+.android:not([data-glass]):not([data-glass="liquid"]):not([data-glass="soft"]):not([data-glass="custom"]) .settings-nav,
+.android[data-glass="off"] .settings-nav { box-shadow: 0 4px 12px rgba(0, 0, 0, .24); }
+.android .settings-in,
+.android .settings-body { contain: layout style; }
+.android .settings-body > .menu-list > .menu-item,
+.android .settings-body > .menu-list > .scale-control { contain: layout style; }
+.android .settings-body .scale-slider { touch-action: pan-x; }
+.android .release-row, .android .ep-row { contain: layout style; }
+/* Стеклянные плавающие панели на Android — отдельный GPU-слой, чтобы backdrop-filter не пересчитывался на весь viewport */
+.android[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="dock"] #bottomnav,
+.android[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-pill,
+.android[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-search-btn {
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+}
+.android[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .scale-control.is-foldable:not(.is-collapsed) .fold-inner {
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 4px 12px rgba(0, 0, 0, .18);
+}
+.android .player-overlay:not(.mini) .p-mini-prog {
+  left: var(--cut-l, 0px);
+  right: var(--cut-r, 0px);
+  bottom: var(--cut-b, 0px);
+}
+.android .screen[data-screen="settings"] .appbar::before {
+  will-change: transform;
+}
+

@@ -17,7 +17,7 @@ const { URL } = require('url');
 try { dns.setDefaultResultOrder('ipv4first'); } catch (_) { /* старая версия Node */ }
 const { apiHeaders, setCodecProfile, syncServerTime, VERSION_CODE } = require('./sign');
 const { parse } = require('./parsers');
-const { findFallbackEpisodes, lookupExternalSkipMarks } = require('./parsers/fallback');
+const { findFallbackEpisodes, lookupExternalSkipMarksDetailed } = require('./parsers/fallback');
 const social = require('./social');
 const config = require('./config');
 const ai = require('./ai');
@@ -324,7 +324,7 @@ async function handleFallbackEpisodes(req, res, url) {
 
 async function handleSkipMarks(req, res, url) {
   try {
-    const skip = await lookupExternalSkipMarks({
+    const data = await lookupExternalSkipMarksDetailed({
       title: url.searchParams.get('title') || '',
       orig: url.searchParams.get('orig') || '',
       alt: url.searchParams.get('alt') || '',
@@ -332,12 +332,15 @@ async function handleSkipMarks(req, res, url) {
       duration: Number(url.searchParams.get('duration') || 0),
       year: Number(url.searchParams.get('year') || 0),
       malId: Number(url.searchParams.get('mal_id') || 0),
+      dub: url.searchParams.get('dub') || '',
+      source: url.searchParams.get('source') || '',
+      episodesTotal: Number(url.searchParams.get('episodes_total') || 0),
       opStart: url.searchParams.get('op_start'),
       edStart: url.searchParams.get('ed_start'),
     });
-    sendJson(res, 200, { skip });
+    sendJson(res, 200, data);
   } catch (e) {
-    sendJson(res, 200, { skip: null, error: String(e && e.message || e) });
+    sendJson(res, 200, { skip: null, malId: null, source: null, error: String(e && e.message || e) });
   }
 }
 

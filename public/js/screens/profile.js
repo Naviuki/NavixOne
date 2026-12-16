@@ -1,5 +1,5 @@
 // Профиль и подэкраны (друзья, списки, оценки, комментарии)
-import { h, icon, actionIcon, iconButton, img, toast, tabs, pagedList, emptyView, sheet, confirmDialog, skeleton, markAppeared, morph, animationsOff } from '../ui.js';
+import { h, icon, actionIcon, iconButton, img, toast, tabs, pagedList, emptyView, sheet, confirmDialog, skeleton, markAppeared, morph, animationsOff, copyText } from '../ui.js';
 import { A, api, auth, remembered } from '../api.js';
 import { t, tp, prefs } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
@@ -446,7 +446,7 @@ async function profileView(id, { fromMain = false, blog = null, cover = '', anim
       p.vk_page ? iconButton('ic_vk', 'ВКонтакте', () => openExternal(`https://vk.com/${encodeURIComponent(p.vk_page)}`), 'sm') : null,
       p.tg_page ? iconButton('ic_telegram', 'Telegram', () => openExternal(`https://t.me/${encodeURIComponent(p.tg_page)}`), 'sm') : null,
       p.tt_page ? iconButton('ic_tiktok', 'TikTok', () => openExternal(`https://tiktok.com/@${encodeURIComponent(p.tt_page)}`), 'sm') : null,
-      p.discord_page ? iconButton('ic_discord', `Discord: ${p.discord_page}`, () => { navigator.clipboard?.writeText(p.discord_page); toast('Скопировано', { ok: true }); }, 'sm') : null,
+      p.discord_page ? iconButton('ic_discord', `Discord: ${p.discord_page}`, () => copyText(p.discord_page).then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)), 'sm') : null,
     ].filter(Boolean) : [];
 
     const coverSlot = h('div', { class: 'profile-cover-slot' });
@@ -557,13 +557,12 @@ function moreSheet(p) {
   sheet(p.login, [
     { label: 'История никнейма', icon: 'ic_history', onClick: () => navigate('login-history', { profile: p }) },
     // «Поделиться» — системное меню (телефон), как на странице аниме; без него — в буфер
-    navigator.share ? { label: 'Поделиться', icon: 'ic_export_variant', onClick: () => navigator.share({ text: `${p.login}
-${base}profile/${p.id}` }).catch(() => {}) } : null,
-    { label: 'Скопировать ссылку', icon: 'ic_link', onClick: () => { navigator.clipboard?.writeText(`${base}profile/${p.id}`); toast('Скопировано', { ok: true }); } },
+    navigator.share ? { label: 'Поделиться', icon: 'ic_export_variant', onClick: () => navigator.share({ text: `${p.login}\n${base}profile/${p.id}` }).catch(() => {}) } : null,
+    { label: 'Скопировать ссылку', icon: 'ic_link', onClick: () => copyText(`${base}profile/${p.id}`).then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)) },
     !p.is_my_profile ? { label: 'Пожаловаться', icon: 'ic_alert', onClick: () => report('profile', p.id) } : null,
     !p.is_my_profile && auth.loggedIn ? (p.is_blocked
-      ? { label: 'Разблокировать', icon: 'ic_lock', onClick: async () => { await A.blockRemove(p.id); p.is_blocked = false; toast('Пользователь убран из Вашего блоклиста'); } }
-      : { label: 'Заблокировать', icon: 'ic_lock', danger: true, onClick: async () => { if (await confirmDialog('Заблокировать', 'Вы действительно хотите заблокировать пользователя?', 'Заблокировать')) { await A.blockAdd(p.id); p.is_blocked = true; toast('Пользователь добавлен в Ваш блоклист'); } } }) : null,
+      ? { label: 'Разблокировать', icon: 'ic_lock', onClick: async () => { try { await A.blockRemove(p.id); p.is_blocked = false; toast('Пользователь убран из Вашего блоклиста'); } catch { toast(t('error_load')); } } }
+      : { label: 'Заблокировать', icon: 'ic_lock', danger: true, onClick: async () => { if (await confirmDialog('Заблокировать', 'Вы действительно хотите заблокировать пользователя?', 'Заблокировать')) { try { await A.blockAdd(p.id); p.is_blocked = true; toast('Пользователь добавлен в Ваш блоклист'); } catch { toast(t('error_load')); } } } }) : null,
   ]);
 }
 
@@ -622,7 +621,7 @@ registerScreen('friends', ({ profile }, ctx) => {
       render: () => pagedList({
         skeleton: 'profiles',
         load: (page) => A.friendRequestsIn(page),
-        render: (p) => { const row = profileRow(p); row.append(h('button', { type: 'button', class: 'btn btn-primary', onclick: async (e) => { e.stopPropagation(); await A.friendRequestSend(p.id); row.remove(); } }, 'Принять'), h('button', { type: 'button', class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); await A.friendRequestHide(p.id); row.remove(); } }, 'Скрыть')); return row; },
+        render: (p) => { const row = profileRow(p); row.append(h('button', { type: 'button', class: 'btn btn-primary', onclick: async (e) => { e.stopPropagation(); try { await A.friendRequestSend(p.id); row.remove(); } catch { toast(t('error_load')); } } }, 'Принять'), h('button', { type: 'button', class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); try { await A.friendRequestHide(p.id); row.remove(); } catch { toast(t('error_load')); } } }, 'Скрыть')); return row; },
         empty: () => emptyView('Заявок нет'),
       }),
     }, {
@@ -630,7 +629,7 @@ registerScreen('friends', ({ profile }, ctx) => {
       render: () => pagedList({
         skeleton: 'profiles',
         load: (page) => A.friendRequestsOut(page),
-        render: (p) => { const row = profileRow(p); row.append(h('button', { type: 'button', class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); await A.friendRequestRemove(p.id); row.remove(); } }, 'Отменить')); return row; },
+        render: (p) => { const row = profileRow(p); row.append(h('button', { type: 'button', class: 'btn btn-text', onclick: async (e) => { e.stopPropagation(); try { await A.friendRequestRemove(p.id); row.remove(); } catch { toast(t('error_load')); } } }, 'Отменить')); return row; },
         empty: () => emptyView('Заявок нет'),
       }),
     });

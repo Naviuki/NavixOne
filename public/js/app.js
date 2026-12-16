@@ -197,7 +197,7 @@ async function main() {
   initQuickContinue(); // плавающая панель «Продолжить просмотр»
   initQuickStrip(); // адаптивная быстрая лента закладок (широкие и горизонтальные экраны)
   if (MOBILE && window.anixartNative?.onDeepLink) {
-    const diag = (u) => { if (/^anixdesktop:\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
+    const diag = (u) => { if (/^(?:anixdesktop|navix):\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
     window.anixartNative.onDeepLink(diag); launchLink().then(diag);
   }
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 120));

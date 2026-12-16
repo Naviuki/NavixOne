@@ -12,28 +12,58 @@ const MOVING = '.appbar, .tabbar:not(.static), .comment-input.top.sticky, .setti
 const MOVE = { duration: 200, easing: 'cubic-bezier(.4, 0, .2, 1)', composite: 'add', id: 'bar-move' }; // --ease-std
 
 export function hideBarOnScroll(viewport) {
-  let last = 0; let hidden = false;
+  let last = 0;
+  let acc = 0;
+  let hidden = false;
+  let raf = 0;
+  const HIDE_DELTA = 18;
+  const SHOW_DELTA = 14;
   const set = (on, animate = true) => {
     if (on === hidden) return;
     hidden = on;
-    const els = animate && !document.documentElement.classList.contains('economy') && !document.documentElement.classList.contains('no-animations')
-      ? [...viewport.querySelectorAll(MOVING)].filter((e) => e.getClientRects().length) : [];
+    acc = 0;
+    const root = document.documentElement;
+    const doAnim = animate && !root.classList.contains('economy') && !root.classList.contains('no-animations');
+    if (!doAnim) {
+      root.classList.toggle('bar-hidden', on);
+      return;
+    }
+    const els = [...viewport.querySelectorAll(MOVING)].filter((e) => e.getClientRects().length);
+    if (!els.length) {
+      root.classList.toggle('bar-hidden', on);
+      return;
+    }
+    const z = cssZoom(viewport) || 1;
     const was = els.map((e) => e.getBoundingClientRect().top); // с текущим сдвигом (движение могло не доехать)
     for (const e of els) for (const a of e.getAnimations()) if (a.id === MOVE.id) a.cancel();
-    document.documentElement.classList.toggle('bar-hidden', on);
-    els.forEach((e, i) => {
-      const dy = (was[i] - e.getBoundingClientRect().top) / cssZoom(e);
+    root.classList.toggle('bar-hidden', on);
+    for (let i = 0; i < els.length; i++) {
+      const e = els[i];
+      const dy = (was[i] - e.getBoundingClientRect().top) / z;
       if (Math.abs(dy) > 0.5) e.animate([{ transform: `translateY(${dy}px)` }, { transform: 'translateY(0)' }], MOVE);
-    });
+    }
+  };
+  const onFrame = () => {
+    raf = 0;
+    const y = viewport.scrollTop;
+    const d = y - last;
+    last = y;
+    if (viewport.__jump) { viewport.__jump = false; acc = 0; return; }
+    if (y < 80) { set(false); return; }
+    if (Math.abs(d) > 300) { acc = 0; return; } // программный прыжок
+    if ((d > 0 && acc < 0) || (d < 0 && acc > 0)) acc = 0;
+    acc += d;
+    if (acc >= HIDE_DELTA) set(true);
+    else if (acc <= -SHOW_DELTA) set(false);
   };
   viewport.addEventListener('scroll', () => {
-    const y = viewport.scrollTop; const d = y - last; last = y;
-    if (viewport.__jump) { viewport.__jump = false; return; }
-    if (y < 80) set(false);
-    else if (Math.abs(d) > 300) { /* прыжок */ }
-    else if (d > 4) set(true);
-    else if (d < -4) set(false);
+    if (!raf) raf = requestAnimationFrame(onFrame);
   }, { passive: true });
   // новый экран — с шапкой, сразу (router.js render)
-  return () => { last = viewport.scrollTop; set(false, false); };
+  return () => {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    last = viewport.scrollTop;
+    acc = 0;
+    set(false, false);
+  };
 }

@@ -1,5 +1,5 @@
 // Коллекции: список, коллекция, коллекции профиля
-import { h, icon, actionIcon, iconButton, growBars, img, pagedList, emptyView, sheet, toast, confirmDialog, skeleton, skParts, guardClick, markAppeared, morph } from '../ui.js';
+import { h, icon, actionIcon, iconButton, growBars, img, pagedList, emptyView, sheet, toast, confirmDialog, skeleton, skParts, guardClick, markAppeared, morph, copyText } from '../ui.js';
 import { A, auth, remembered } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
@@ -131,8 +131,8 @@ registerScreen('collection', async ({ id }, ctx) => {
     h('div', { class: 'grow' }, h('div', { class: 'muted', style: { fontSize: '12px' } }, 'Автор коллекции'), profileName(c.creator)),
     iconButton('ic_more', 'Ещё', () => sheet(null, [
       // как на странице релиза: системное «Поделиться» (на Android — меню приложений), без него — в буфер
-      { label: 'Поделиться', icon: 'ic_export_variant', onClick: () => { const text = `Рекомендую ознакомиться с коллекцией: «${c.title}»\n${base}collection/${c.id}`; if (navigator.share) navigator.share({ text }).catch(() => {}); else { navigator.clipboard?.writeText(text); toast('Скопировано', { ok: true }); } } },
-      { label: 'Скопировать ссылку', icon: 'ic_link', onClick: () => { navigator.clipboard?.writeText(`${base}collection/${c.id}`); toast('Скопировано', { ok: true }); } },
+      { label: 'Поделиться', icon: 'ic_export_variant', onClick: () => { const text = `Рекомендую ознакомиться с коллекцией: «${c.title}»\n${base}collection/${c.id}`; if (navigator.share) navigator.share({ text }).catch(() => {}); else copyText(text).then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)); } },
+      { label: 'Скопировать ссылку', icon: 'ic_link', onClick: () => copyText(`${base}collection/${c.id}`).then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)) },
       // ярлык коллекции на рабочем столе телефона (как в Anixart)
       window.anixartNative?.pinShortcut ? { label: 'На рабочий стол', icon: 'ic_home', onClick: () => pinToHome(`collection-${c.id}`, c.title || 'Коллекция', `anixart://collection?id=${c.id}`, c.image || '') } : null,
       mine ? { label: 'Редактировать', icon: 'ic_pencil', onClick: () => navigate('collection-editor', { id: c.id }) } : null,

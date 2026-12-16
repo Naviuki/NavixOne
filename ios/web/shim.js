@@ -7,7 +7,7 @@
   const nativeFetch = window.fetch.bind(window);
   const { apiHeaders, setCodecProfile, syncServerTime, VERSION_CODE } = __anixRequire('/server/sign.js');
   const { parse } = __anixRequire('/server/parsers/index.js');
-  const { findFallbackEpisodes, lookupExternalSkipMarks } = __anixRequire('/server/parsers/fallback.js');
+  const { findFallbackEpisodes, lookupExternalSkipMarksDetailed } = __anixRequire('/server/parsers/fallback.js');
   const config = __anixRequire('/server/config.js');
   const social = __anixRequire('/server/social.js');
 
@@ -97,12 +97,19 @@
     if (i >= bytes.length) return true;
     return bytes[i] !== 0x7b && bytes[i] !== 0x5b;
   };
+  const timeoutSignal = (ms) => {
+    if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
+    if (typeof AbortController === 'undefined') return undefined;
+    const ctrl = new AbortController();
+    setTimeout(() => ctrl.abort(new Error('Timeout')), ms);
+    return ctrl.signal;
+  };
   let dynamicMirrors = [...API_MIRRORS];
   let mirrorPinned = false;
   async function resolveApiBase() {
     const candidates = [];
     try {
-      const j = await (await relayFetch(URLS_JSON, { signal: AbortSignal.timeout(4500) })).json();
+      const j = await (await relayFetch(URLS_JSON, { signal: timeoutSignal(4500) })).json();
       if (j && typeof j === 'object') {
         if (j.default && j.default.api_url) candidates.push(j.default.api_url);
         for (const entry of Object.values(j)) {
@@ -116,7 +123,7 @@
     for (const c of uniq) {
       try {
         const u = new URL(`config/urls?version_code=${VERSION_CODE}&is_beta=false`, c);
-        const r = await relayFetch(u, { headers: apiHeaders(), signal: AbortSignal.timeout(4500) });
+        const r = await relayFetch(u, { headers: apiHeaders(), signal: timeoutSignal(4500) });
         if (syncServerTime) syncServerTime(r.headers.get('date'));
         const buf = await r.arrayBuffer();
         if (r.ok && !isHtmlOrNonJson(r, buf)) {
@@ -171,7 +178,7 @@
       const target = new URL(relPath, base);
       const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
       try {
-        const r = await relayFetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 10000 : 25000) });
+        const r = await relayFetch(target, { ...reqOpts, signal: timeoutSignal(idempotent ? 10000 : 25000) });
         if (syncServerTime) syncServerTime(r.headers.get('date'));
         const buf = await r.arrayBuffer();
         const badJson = r.ok && isHtmlOrNonJson(r, buf);
@@ -264,7 +271,7 @@
     const target = url.searchParams.get('url') || '';
     if (!/^https?:\/\//i.test(target)) return json({ error: 'url required' }, 400);
     try {
-      const r = await relayFetch(target, { headers: { 'User-Agent': PLAYER_UA, Range: 'bytes=0-0' }, signal: AbortSignal.timeout(8000) });
+      const r = await relayFetch(target, { headers: { 'User-Agent': PLAYER_UA, Range: 'bytes=0-0' }, signal: timeoutSignal(8000) });
       return json({ status: r.status, host: new URL(r.url || target).host });
     } catch (e) { return json({ status: 0, error: String(e.message || e) }); }
   }
@@ -567,17 +574,17 @@
           const apiKey = String(pr.apiKey || '').trim();
           if (!apiKey) throw new Error('Укажите API-ключ');
           const base = pr.baseUrl ? aiValidateUrl(pr.baseUrl) : 'https://generativelanguage.googleapis.com';
-          const r = await relayFetch(`${base}/v1beta/models?key=${encodeURIComponent(apiKey)}`, { signal: AbortSignal.timeout(12000) });
+          const r = await relayFetch(`${base}/v1beta/models?key=${encodeURIComponent(apiKey)}`, { signal: timeoutSignal(12000) });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           const j = await r.json();
           const list = (j.models || []).map((m) => String(m.name || '').replace(/^models\//, '')).filter((n) => /gemini/i.test(n));
-          return json({ models: list.length ? list.slice(0, 40) : ['gemini-2.5-flash', 'gemini-2.5-pro'] });
+          return json({ models: list.length ? list.slice(0, 40) : ['gemini-4-hydrogen', 'gemini-3.1-flash-lite'] });
         }
         const base = aiValidateUrl(pr.baseUrl);
         const ep = /\/chat\/completions$/i.test(base) ? base.replace(/\/chat\/completions$/i, '/models') : `${base}/models`;
         const headers = {};
         if (String(pr.apiKey || '').trim()) headers.Authorization = `Bearer ${String(pr.apiKey).trim()}`;
-        const r = await relayFetch(ep, { headers, signal: AbortSignal.timeout(12000) });
+        const r = await relayFetch(ep, { headers, signal: timeoutSignal(12000) });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         const j = await r.json();
         const list = Array.isArray(j.data) ? j.data.map((m) => m.id).filter(Boolean) : Array.isArray(j.models) ? j.models.map((m) => m.name || m.id).filter(Boolean) : [];
@@ -589,11 +596,11 @@
           const apiKey = String(pr.apiKey || '').trim();
           if (!apiKey) throw new Error('Укажите API-ключ');
           const base = pr.baseUrl ? aiValidateUrl(pr.baseUrl) : 'https://generativelanguage.googleapis.com';
-          const model = String(pr.model || '').trim() || 'gemini-2.5-flash';
+          const model = String(pr.model || '').trim() || 'gemini-4-hydrogen';
           const r = await relayFetch(`${base}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text: 'Reply OK' }] }] }),
-            signal: AbortSignal.timeout(15000),
+            signal: timeoutSignal(15000),
           });
           if (!r.ok) throw new Error(`HTTP ${r.status}`);
           return json({ ok: true, model });
@@ -607,7 +614,7 @@
         const r = await relayFetch(ep, {
           method: 'POST', headers,
           body: JSON.stringify({ model, messages: [{ role: 'user', content: 'Say OK' }], max_tokens: 8, stream: false }),
-          signal: AbortSignal.timeout(15000),
+          signal: timeoutSignal(15000),
         });
         if (!r.ok) throw new Error(`HTTP ${r.status}`);
         return json({ ok: true, model });
@@ -645,7 +652,7 @@
   }
   async function skipMarksRoute(url) {
     try {
-      const skip = await lookupExternalSkipMarks({
+      const data = await lookupExternalSkipMarksDetailed({
         title: url.searchParams.get('title') || '',
         orig: url.searchParams.get('orig') || '',
         alt: url.searchParams.get('alt') || '',
@@ -653,12 +660,15 @@
         duration: Number(url.searchParams.get('duration') || 0),
         year: Number(url.searchParams.get('year') || 0),
         malId: Number(url.searchParams.get('mal_id') || 0),
+        dub: url.searchParams.get('dub') || '',
+        source: url.searchParams.get('source') || '',
+        episodesTotal: Number(url.searchParams.get('episodes_total') || 0),
         opStart: url.searchParams.get('op_start'),
         edStart: url.searchParams.get('ed_start'),
       });
-      return json({ skip });
+      return json(data);
     } catch (e) {
-      return json({ skip: null, error: String(e && e.message || e) });
+      return json({ skip: null, malId: null, source: null, error: String(e && e.message || e) });
     }
   }
 
@@ -682,8 +692,9 @@
       return json({ apiBase, mirrors: mirrorList() });
     }],
     [(p) => p === '/__info', async () => { await apiReady; const nv = (() => { try { return window.anixIOS?.nativeVersion?.() || ''; } catch { return ''; } })(); return json({ apiBase, mirrors: mirrorList(), versionCode: VERSION_CODE, appVersion: nv || APP_VERSION, platform: 'ios' }); }],
-    [(p) => p === '/__features', async () => json(features())],
+    [(p) => p === '/__features', async () => { const f = features(); return json({ ...f, social: { ...f.social, google: false } }); }],
     [(p) => p === '/external', async () => json({ ok: false, error: 'Сторонний плеер на iOS не поддерживается' })],
+    [(p) => p === '/social/google/start' || p === '/social/google/wait', async () => json({ error: 'Вход через Google недоступен на iOS' })],
     [(p) => p === '/social/request' || p === '/social/exchange', socialRoute],
     [(p) => p.startsWith('/ai/'), aiRoute],
     [(p) => p.startsWith('/discord/') || p.startsWith('/mcp/'), async () => json({ ok: false }, 404)],
@@ -750,18 +761,18 @@
     return false;
   };
   const gh = async (p) => {
-    const r = await relayFetch(`${FEED}${p}`, { headers: { 'User-Agent': 'NavixOneIOS', Accept: 'application/vnd.github+json' }, signal: AbortSignal.timeout(15000) });
+    const r = await relayFetch(`${FEED}${p}`, { headers: { 'User-Agent': 'NavixOneIOS', Accept: 'application/vnd.github+json' }, signal: timeoutSignal(15000) });
     if (!r.ok) throw new Error(`GitHub: HTTP ${r.status}`);
     return r.json();
   };
   const checkViaLatestRedirect = async (current) => {
-    const r = await relayFetch(REPO_LATEST, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'NavixOneIOS' }, signal: AbortSignal.timeout(12000) });
+    const r = await relayFetch(REPO_LATEST, { method: 'GET', redirect: 'manual', headers: { 'User-Agent': 'NavixOneIOS' }, signal: timeoutSignal(12000) });
     const loc = r.headers.get('location') || r.url || '';
     const m = /\/releases\/tag\/v?([\d.]+)/i.exec(loc);
     const version = m ? m[1] : '';
     if (!version || !newer(version, current)) return { supported: true, current, manualOnly: true };
     const candidate = `https://github.com/Naviuki/navixone/releases/download/v${version}/NavixOne-${version}.ipa`;
-    const head = await relayFetch(candidate, { method: 'HEAD', redirect: 'follow', headers: { 'User-Agent': 'NavixOneIOS' }, signal: AbortSignal.timeout(12000) }).catch(() => null);
+    const head = await relayFetch(candidate, { method: 'HEAD', redirect: 'follow', headers: { 'User-Agent': 'NavixOneIOS' }, signal: timeoutSignal(12000) }).catch(() => null);
     if (!head || !head.ok) return { supported: true, current, manualOnly: true };
     return {
       supported: true,

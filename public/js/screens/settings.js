@@ -44,6 +44,15 @@ import {
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
 import { syncSettingChanged } from '../sync.js';
 import { neuralState, runCheck, NEURAL_HINT, onNeuralChecked } from '../upscale/phone-check.js';
+import {
+  PLAYER_PRESETS, PLAYER_PRESET_MAP,
+  PLAYER_UI_SCALE_MIN, PLAYER_UI_SCALE_MAX, PLAYER_UI_SCALE_STEP,
+  PLAYER_HIDE_DELAYS, PLAYER_CENTER_MODES, PLAYER_BOTTOM_LAYOUTS,
+  PLAYER_TOP_STYLES, PLAYER_CHIPS_POSITIONS, PLAYER_SEEK_POSITIONS,
+  PLAYER_SEEK_HEIGHTS, PLAYER_TAP_ACTIONS, PLAYER_DIM_LEVELS, PLAYER_BUTTON_META,
+  getPlayerUi, setPlayerUiPreset, patchPlayerUi, setPlayerUiButton, resetPlayerUi,
+  playerUiSummary,
+} from '../player-ui.js';
 
 function item(ic, title, sub, onClick) {
   return h('div', { class: 'menu-item', onclick: onClick }, icon(ic), h('div', { class: 'grow' }, h('div', null, title), sub ? h('div', { class: 'sub' }, sub) : null));
@@ -85,6 +94,111 @@ function choice(ic, title, options, get, set) {
     icon(ic), h('div', { class: 'grow' }, h('div', null, title), sub));
 }
 const cat = (title) => h('div', { class: 'menu-cat' }, title);
+
+// Универсальный сворачиваемый пункт настроек: в свёрнутом виде идентичен обычной строке .menu-item.
+// На Android/iOS пропускаем затратную анимацию grid-template-rows (вызывавшую пересчёт раскладки всего списка),
+// заменяя её мгновенным раскрытием с плавным GPU-появлением содержимого.
+function foldableCard({ cls = '', iconName, title, subEl = null, headEnd = [], body = [], initialOpen = false, onToggle = null, onCleanup = null }) {
+  const chev = h('span', { class: 'fold-chev', 'aria-hidden': 'true' }, icon('ic_chevron_end', 'sm'));
+  const head = h('div', {
+    class: 'menu-item scale-head fold-toggle',
+    role: 'button',
+    tabindex: '0',
+    'aria-expanded': String(!!initialOpen),
+  },
+  icon(iconName),
+  h('div', { class: 'grow' }, h('div', null, title), subEl),
+  h('div', { class: 'scale-head-end' }, ...headEnd, chev));
+  const inner = h('div', { class: 'fold-inner' }, ...body);
+  const foldBody = h('div', { class: 'fold-body', hidden: !initialOpen }, inner);
+  const card = h('div', { class: `scale-control is-foldable${cls ? ` ${cls}` : ''}${initialOpen ? '' : ' is-collapsed'}` }, head, foldBody);
+  let hideTimer = 0;
+  let openRaf = 0;
+  const setOpen = (on) => {
+    const want = !!on;
+    if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+    if (openRaf) { cancelAnimationFrame(openRaf); openRaf = 0; }
+    head.setAttribute('aria-expanded', String(want));
+    const rootCl = document.documentElement.classList;
+    const noAnim = rootCl.contains('economy') || rootCl.contains('no-animations');
+    const fastMobile = MOBILE || rootCl.contains('android') || rootCl.contains('ios');
+    if (want) {
+      const wasHidden = foldBody.hidden;
+      foldBody.hidden = false;
+      if (fastMobile) {
+        card.classList.remove('is-collapsed');
+        if (wasHidden && !noAnim && card.isConnected) {
+          nudge(inner, [{ opacity: 0, transform: 'translate3d(0, -4px, 0)' }, { opacity: 1, transform: 'none' }], 170);
+        }
+      } else if (wasHidden && !noAnim && card.isConnected) {
+        card.classList.add('is-collapsed');
+        openRaf = requestAnimationFrame(() => {
+          openRaf = requestAnimationFrame(() => {
+            openRaf = 0;
+            card.classList.remove('is-collapsed');
+          });
+        });
+      } else {
+        card.classList.remove('is-collapsed');
+      }
+    } else {
+      card.classList.add('is-collapsed');
+      if (noAnim || fastMobile || !card.isConnected) {
+        foldBody.hidden = true;
+      } else {
+        hideTimer = setTimeout(() => {
+          hideTimer = 0;
+          if (card.classList.contains('is-collapsed')) foldBody.hidden = true;
+        }, 260);
+      }
+    }
+    if (onToggle) onToggle(want);
+  };
+  const isOpen = () => !card.classList.contains('is-collapsed');
+  const toggleFold = () => setOpen(!isOpen());
+  head.addEventListener('click', (e) => {
+    if (e.target.closest('button')) return;
+    toggleFold();
+  });
+  head.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      if (e.target.closest('button')) return;
+      e.preventDefault();
+      toggleFold();
+    }
+  });
+  if (typeof onCleanup === 'function') {
+    onCleanup(() => {
+      if (hideTimer) { clearTimeout(hideTimer); hideTimer = 0; }
+      if (openRaf) { cancelAnimationFrame(openRaf); openRaf = 0; }
+    });
+  }
+  card.setOpen = setOpen;
+  card.isOpen = isOpen;
+  return card;
+}
+
+// Объединяем частые события input ползунков в 1 вызов на кадр (60/120 FPS без рывков на Android)
+function bindSmoothRange(input, onFrame, onCommit = onFrame, onCleanup = null) {
+  let raf = 0;
+  let pending = null;
+  input.addEventListener('input', () => {
+    pending = input.value;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const val = pending;
+      pending = null;
+      if (val != null) onFrame(val);
+    });
+  });
+  input.addEventListener('change', () => {
+    if (raf) { cancelAnimationFrame(raf); raf = 0; }
+    pending = null;
+    onCommit(input.value);
+  });
+  onCleanup?.(() => { if (raf) { cancelAnimationFrame(raf); raf = 0; } });
+}
 
 // --- Разделы. Строки берутся при сборке раздела: strings.json грузится после импорта модулей ---
 
@@ -339,50 +453,20 @@ function navTabsEditorDialog(onDone) {
 }
 
 function lookSection(onCleanup) {
-  // Универсальный сворачиваемый пункт настроек: в свёрнутом виде идентичен обычной строке .menu-item
-  function foldableCard({ cls = '', iconName, title, subEl = null, headEnd = [], body = [], initialOpen = false, onToggle = null }) {
-    const chev = h('span', { class: 'fold-chev', 'aria-hidden': 'true' }, icon('ic_chevron_end', 'sm'));
-    const head = h('div', {
-      class: 'menu-item scale-head fold-toggle',
-      role: 'button',
-      tabindex: '0',
-      'aria-expanded': String(!!initialOpen),
-    },
-    icon(iconName),
-    h('div', { class: 'grow' }, h('div', null, title), subEl),
-    h('div', { class: 'scale-head-end' }, ...headEnd, chev));
-    const inner = h('div', { class: 'fold-inner' }, ...body);
-    const foldBody = h('div', { class: 'fold-body' }, inner);
-    const card = h('div', { class: `scale-control is-foldable${cls ? ` ${cls}` : ''}${initialOpen ? '' : ' is-collapsed'}` }, head, foldBody);
-    const setOpen = (on) => {
-      card.classList.toggle('is-collapsed', !on);
-      head.setAttribute('aria-expanded', String(!!on));
-      if (onToggle) onToggle(!!on);
-    };
-    const isOpen = () => !card.classList.contains('is-collapsed');
-    const toggleFold = () => setOpen(!isOpen());
-    head.addEventListener('click', (e) => {
-      if (e.target.closest('button')) return;
-      toggleFold();
-    });
-    head.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        if (e.target.closest('button')) return;
-        e.preventDefault();
-        toggleFold();
-      }
-    });
-    card.setOpen = setOpen;
-    card.isOpen = isOpen;
-    return card;
-  }
+  const fold = (opts) => foldableCard({ ...opts, onCleanup });
+  const smoothRange = (inp, onFrame, onCommit = onFrame) => bindSmoothRange(inp, onFrame, onCommit, onCleanup);
 
   // --- 1. Тема и «Жидкое стекло» ---
   const glassState = () => getGlassSettings();
   const glassSub = h('div', { class: 'sub' });
   let glassCard = null;
+  let localGlassWrite = false;
+  const runLocalGlass = (fn) => {
+    localGlassWrite = true;
+    try { return fn(); } finally { localGlassWrite = false; }
+  };
   const applyGlassPreset = (p, collapseOnOff = false) => {
-    const next = setGlassPreset(p);
+    const next = runLocalGlass(() => setGlassPreset(p));
     paintGlass();
     if (glassCard) {
       if (next.active) glassCard.setOpen(true);
@@ -415,10 +499,18 @@ function lookSection(onCleanup) {
   const sliderRefs = sliderSpecs.map((spec) => {
     const num = h('span', { class: 'glass-slider-val' });
     const inp = h('input', { type: 'range', class: 'scale-slider', min: spec.min, max: spec.max, step: spec.step, 'aria-label': spec.label });
-    inp.addEventListener('input', () => {
-      setGlassParam(spec.key, Number(inp.value));
-      paintGlass();
-    });
+    smoothRange(
+      inp,
+      (v) => {
+        const n = Number(v);
+        num.textContent = spec.fmt(n);
+        runLocalGlass(() => setGlassParam(spec.key, n, { live: true }));
+      },
+      (v) => {
+        runLocalGlass(() => setGlassParam(spec.key, Number(v), { live: false }));
+        paintGlass();
+      },
+    );
     slidersBox.append(h('div', { class: 'glass-slider-row' },
       h('div', { class: 'glass-slider-head' }, h('span', null, spec.label), num),
       inp));
@@ -434,7 +526,7 @@ function lookSection(onCleanup) {
     'aria-label': preset.label,
     dataset: { tint: preset.id },
     style: preset.color ? { '--sw': preset.color } : null,
-    onclick: () => { setGlassTint(preset.id); paintGlass(); },
+    onclick: () => { runLocalGlass(() => setGlassTint(preset.id)); paintGlass(); },
   }));
   const customColorInput = h('input', {
     type: 'color',
@@ -445,19 +537,35 @@ function lookSection(onCleanup) {
   const customSwatch = h('label', { class: 'glass-swatch is-custom', title: 'Свой цвет' },
     customColorInput,
     h('span', { class: 'glass-swatch-custom-dot', 'aria-hidden': 'true' }));
-  customColorInput.addEventListener('input', () => {
-    setGlassTint(customColorInput.value);
-    paintGlass();
-  });
+  smoothRange(
+    customColorInput,
+    (v) => {
+      runLocalGlass(() => setGlassTint(v, { live: true }));
+      customSwatch.style.setProperty('--sw', v);
+      tintNameEl.textContent = String(v).toUpperCase();
+    },
+    (v) => {
+      runLocalGlass(() => setGlassTint(v, { live: false }));
+      paintGlass();
+    },
+  );
 
   const tintStrengthVal = h('span', { class: 'glass-slider-val' });
   const tintStrengthInp = h('input', {
     type: 'range', class: 'scale-slider', min: 5, max: 80, step: 1, 'aria-label': 'Насыщенность оттенка стекла',
   });
-  tintStrengthInp.addEventListener('input', () => {
-    setGlassParam('tintStrength', Number(tintStrengthInp.value));
-    paintGlass();
-  });
+  smoothRange(
+    tintStrengthInp,
+    (v) => {
+      const n = Number(v);
+      tintStrengthVal.textContent = `${n}%`;
+      runLocalGlass(() => setGlassParam('tintStrength', n, { live: true }));
+    },
+    (v) => {
+      runLocalGlass(() => setGlassParam('tintStrength', Number(v), { live: false }));
+      paintGlass();
+    },
+  );
   const tintStrengthRow = h('div', { class: 'glass-slider-row glass-tint-strength' },
     h('div', { class: 'glass-slider-head' }, h('span', null, 'Насыщенность оттенка'), tintStrengthVal),
     tintStrengthInp);
@@ -516,7 +624,7 @@ function lookSection(onCleanup) {
         glassAutoHint.textContent = g.platform === 'android'
           ? 'В системе Android выключено размытие окон (или активна экономия заряда) — стекло автоматически отключено.'
           : g.platform === 'windows'
-            ? 'В Windows отключены «Эффекты прозрачности» — стекло автоматически выключено.'
+            ? 'В Windows отключены «Эффекты прозрачности» — стекло автоматически отключено.'
             : g.platform === 'linux'
               ? 'В текущем окружении Linux не активно системное размытие композитора — стекло автоматически выключено (можно включить вручную выше).'
               : `В системе ${platName} включено понижение прозрачности или высокая контрастность — стекло автоматически отключено.`;
@@ -546,7 +654,7 @@ function lookSection(onCleanup) {
   };
   paintGlass();
 
-  glassCard = foldableCard({
+  glassCard = fold({
     cls: 'glass-control',
     iconName: 'ic_preference_appearance',
     title: 'Режим «Жидкое стекло»',
@@ -562,10 +670,12 @@ function lookSection(onCleanup) {
     ],
   });
   const onGlassExternalChange = () => {
+    if (localGlassWrite) return;
     if (!glassCard.isConnected) { window.removeEventListener('glass-changed', onGlassExternalChange); return; }
     paintGlass();
   };
   window.addEventListener('glass-changed', onGlassExternalChange);
+  onCleanup?.(() => window.removeEventListener('glass-changed', onGlassExternalChange));
 
   // --- 2. Панель навигации и её кнопки ---
   const navTabsSub = h('div', { class: 'sub' });
@@ -615,9 +725,9 @@ function lookSection(onCleanup) {
     presets.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === s));
   };
   const updateScale = (v) => { const s = setUiScale(v); paintScale(s); };
-  scaleInput.addEventListener('input', () => updateScale(Number(scaleInput.value)));
+  smoothRange(scaleInput, (v) => updateScale(Number(v)));
   paintScale(getUiScale());
-  const scaleCard = foldableCard({
+  const scaleCard = fold({
     iconName: 'ic_tune_variant',
     title: 'Общий масштаб интерфейса',
     subEl: scaleSub,
@@ -656,9 +766,9 @@ function lookSection(onCleanup) {
     navScaleBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === s));
   };
   const updateNavScale = (v) => { const s = setNavScale(v); paintNavScale(s); };
-  navScaleInput.addEventListener('input', () => updateNavScale(Number(navScaleInput.value)));
+  smoothRange(navScaleInput, (v) => updateNavScale(Number(v)));
   paintNavScale(getNavScale());
-  const navSizeCard = foldableCard({
+  const navSizeCard = fold({
     iconName: 'ic_tune',
     title: 'Размер панели навигации',
     subEl: navSizeSub,
@@ -697,9 +807,9 @@ function lookSection(onCleanup) {
     cardScaleBtns.forEach((b) => b.classList.toggle('on', Number(b.dataset.pct) === s));
   };
   const updateCardScale = (v) => { const s = setCardScale(v); paintCardScale(s); };
-  cardScaleInput.addEventListener('input', () => updateCardScale(Number(cardScaleInput.value)));
+  smoothRange(cardScaleInput, (v) => updateCardScale(Number(v)));
   paintCardScale(getCardScale());
-  const cardSizeCard = foldableCard({
+  const cardSizeCard = fold({
     iconName: 'ic_preference_appearance',
     title: 'Размер карточек аниме',
     subEl: cardSizeSub,
@@ -742,7 +852,7 @@ function lookSection(onCleanup) {
     seasonBtns.forEach((b) => b.classList.toggle('on', b.dataset.season === mode));
   };
   paintSeason();
-  const seasonCard = foldableCard({
+  const seasonCard = fold({
     cls: 'season-control',
     iconName: 'ic_star_rate',
     title: 'Сезонное оформление',
@@ -800,7 +910,7 @@ function lookSection(onCleanup) {
     paintQc();
   };
   qcPinCb.onchange = () => { setQuickContinuePinned(qcPinCb.checked); paintQc(); };
-  qcScaleInput.addEventListener('input', () => { setQuickContinueScale(Number(qcScaleInput.value)); paintQc(); });
+  smoothRange(qcScaleInput, (v) => { setQuickContinueScale(Number(v)); paintQc(); });
   qcOptsWrap.append(
     h('label', { class: 'quick-inline-toggle' },
       h('div', { class: 'grow' },
@@ -817,7 +927,7 @@ function lookSection(onCleanup) {
     h('div', { class: 'scale-presets nav-scale-presets' }, ...qcScaleBtns),
   );
   paintQc();
-  const quickContinueCard = foldableCard({
+  const quickContinueCard = fold({
     iconName: 'ic_play_circle',
     title: 'Панель «Продолжить просмотр»',
     subEl: qcSub,
@@ -901,7 +1011,7 @@ function lookSection(onCleanup) {
     paintQs();
   };
   qsPinCb.onchange = () => { setQuickStripPinned(qsPinCb.checked); paintQs(); };
-  qsScaleInput.addEventListener('input', () => { setQuickStripScale(Number(qsScaleInput.value)); paintQs(); });
+  smoothRange(qsScaleInput, (v) => { setQuickStripScale(Number(v)); paintQs(); });
   qsOptsWrap.append(
     h('div', { class: 'quick-ctrl-label' }, 'Список закладок'),
     h('div', { class: 'quick-list-grid' }, ...qsListBtns),
@@ -921,7 +1031,7 @@ function lookSection(onCleanup) {
     h('div', { class: 'scale-presets nav-scale-presets' }, ...qsScaleBtns),
   );
   paintQs();
-  const quickStripCard = foldableCard({
+  const quickStripCard = fold({
     iconName: 'ic_bookmarks',
     title: 'Быстрая лента закладок',
     subEl: qsSub,
@@ -1003,7 +1113,216 @@ function lookSection(onCleanup) {
   ];
 }
 
-function playbackSection() {
+function playerUiCard(onCleanup) {
+  const subEl = h('div', { class: 'sub' });
+  const resetBtn = h('button', {
+    class: 'scale-reset', type: 'button', title: 'Сбросить интерфейс плеера к «Авто»',
+    onclick: (e) => { e.stopPropagation(); resetPlayerUi(); paint(); },
+  }, 'Сброс');
+
+  // Живой мини-предпросмотр плеера (16:9) — наглядно показывает раскладку, масштаб, центр и шкалу
+  const pvTopChips = h('div', { class: 'pui-pv-chips' },
+    h('span', { class: 'pui-pv-chip' }, 'AniLibria'),
+    h('span', { class: 'pui-pv-chip' }, '12 с.'));
+  const pvTopRight = h('div', { class: 'pui-pv-icons' },
+    h('i', { class: 'pui-pv-dot', dataset: { k: 'party' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { k: 'lock' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { k: 'mini' } }));
+  const pvTop = h('div', { class: 'pui-pv-top' },
+    h('div', { class: 'pui-pv-left' },
+      h('i', { class: 'pui-pv-dot is-back' }),
+      h('div', { class: 'pui-pv-title' }, h('b', null, 'Аниме · 12 серия'), h('span', null, 'AniLibria'))),
+    pvTopChips,
+    pvTopRight);
+  const pvCenter = h('div', { class: 'pui-pv-center' },
+    h('span', { class: 'pui-pv-cbtn sm', dataset: { ck: 'prev' } }, '⏮'),
+    h('span', { class: 'pui-pv-cbtn md', dataset: { ck: 'rew' } }, '−10'),
+    h('span', { class: 'pui-pv-cbtn lg', dataset: { ck: 'play' } }, '▶'),
+    h('span', { class: 'pui-pv-cbtn md', dataset: { ck: 'fwd' } }, '+10'),
+    h('span', { class: 'pui-pv-cbtn sm', dataset: { ck: 'next' } }, '⏭'));
+  const pvSeek = h('div', { class: 'pui-pv-seek' }, h('span', { class: 'pui-pv-seek-fill' }, h('i')));
+  const pvBottomChips = h('div', { class: 'pui-pv-bchips' },
+    h('span', { class: 'pui-pv-chip' }, 'AniLibria'),
+    h('span', { class: 'pui-pv-chip' }, '12 с.'));
+  const pvBarLeft = h('div', { class: 'pui-pv-bar-g' },
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'prev' } }),
+    h('i', { class: 'pui-pv-dot is-play', dataset: { bk: 'play' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'next' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'step' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'vol' } }),
+    h('span', { class: 'pui-pv-time' }, '08:14 / 23:40'));
+  const pvBarRight = h('div', { class: 'pui-pv-bar-g' },
+    h('span', { class: 'pui-pv-pill', dataset: { bk: 'speed' } }, '1x'),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'fit' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'pip' } }),
+    h('i', { class: 'pui-pv-dot is-gear' }),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'fs' } }));
+  const pvBar = h('div', { class: 'pui-pv-bar' }, pvBarLeft, h('span', { class: 'pui-pv-grow' }), pvBarRight);
+  const pvBottom = h('div', { class: 'pui-pv-bottom' }, pvBottomChips, pvSeek, pvBar);
+  const pvMiniLine = h('div', { class: 'pui-pv-miniprog' }, h('span'));
+  const preview = h('div', { class: 'pui-preview', 'aria-label': 'Предпросмотр интерфейса плеера' },
+    pvTop, pvCenter, pvBottom, pvMiniLine);
+
+  const presetDesc = h('div', { class: 'scale-sub pui-preset-desc' });
+  const presetBtns = PLAYER_PRESETS.map((p) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { preset: p.id }, title: p.desc,
+    onclick: () => { setPlayerUiPreset(p.id); paint(); },
+  }, p.short));
+
+  // Размер кнопок и элементов плеера (75%–135%)
+  const scaleLabel = h('div', { class: 'quick-ctrl-label' });
+  const scaleInp = h('input', {
+    type: 'range', class: 'scale-slider',
+    min: PLAYER_UI_SCALE_MIN, max: PLAYER_UI_SCALE_MAX, step: PLAYER_UI_SCALE_STEP,
+    value: getPlayerUi().scale, 'aria-label': 'Размер кнопок плеера',
+  });
+  const scaleQuickBtns = [85, 100, 115, 130].map((pct) => h('button', {
+    class: 'scale-chip', type: 'button', dataset: { pct: String(pct) },
+    onclick: () => { patchPlayerUi({ scale: pct }); paint(); },
+  }, `${pct}%`));
+  bindSmoothRange(scaleInp, (v) => { patchPlayerUi({ scale: Number(v) }); paint(); }, undefined, onCleanup);
+
+  const makeChoiceGroup = (label, options, key, cols = 2) => {
+    const btns = options.map(([val, lbl]) => h('button', {
+      class: 'scale-chip pui-opt', type: 'button', dataset: { val: String(val) },
+      onclick: () => { patchPlayerUi({ [key]: typeof val === 'number' ? Number(val) : val }); paint(); },
+    }, lbl));
+    return {
+      key,
+      btns,
+      el: h('div', { class: 'pui-group' },
+        h('div', { class: 'quick-ctrl-label' }, label),
+        h('div', { class: `pui-grid cols-${cols}` }, ...btns)),
+    };
+  };
+
+  const groups = [
+    makeChoiceGroup('Центральные кнопки', PLAYER_CENTER_MODES, 'centerMode', 2),
+    makeChoiceGroup('Нижняя панель', PLAYER_BOTTOM_LAYOUTS, 'bottomLayout', 2),
+    makeChoiceGroup('Верхняя шапка', PLAYER_TOP_STYLES, 'topStyle', 3),
+    makeChoiceGroup('Озвучка и выбор серии', PLAYER_CHIPS_POSITIONS, 'chipsPos', 2),
+    makeChoiceGroup('Положение шкалы перемотки', PLAYER_SEEK_POSITIONS, 'seekPos', 3),
+    makeChoiceGroup('Толщина шкалы', PLAYER_SEEK_HEIGHTS, 'seekHeight', 3),
+    makeChoiceGroup('Одиночное нажатие на видео', PLAYER_TAP_ACTIONS, 'tapAction', 1),
+    makeChoiceGroup('Автоскрытие панели', PLAYER_HIDE_DELAYS, 'hideDelay', 3),
+    makeChoiceGroup('Затемнение под панелями', PLAYER_DIM_LEVELS, 'dimLevel', 3),
+  ];
+
+  const miniProgCb = h('input', { type: 'checkbox' });
+  miniProgCb.onchange = () => { patchPlayerUi({ miniProgress: miniProgCb.checked }); paint(); };
+  const miniProgRow = h('label', { class: 'quick-inline-toggle' },
+    h('div', { class: 'grow' },
+      h('div', { class: 'title' }, 'Тонкая линия прогресса'),
+      h('div', { class: 'sub' }, 'Остаётся у нижнего края, когда интерфейс плеера скрыт')),
+    h('span', { class: 'switch' }, miniProgCb, h('span')));
+
+  const btnCbs = new Map();
+  const btnToggles = PLAYER_BUTTON_META.map(([key, lbl]) => {
+    const cb = h('input', { type: 'checkbox' });
+    cb.onchange = () => { setPlayerUiButton(key, cb.checked); paint(); };
+    btnCbs.set(key, cb);
+    return h('label', { class: 'pui-toggle' },
+      h('span', { class: 'pui-toggle-lbl' }, lbl),
+      h('span', { class: 'switch' }, cb, h('span')));
+  });
+
+  const paint = () => {
+    const cfg = getPlayerUi();
+    const b = cfg.buttons || {};
+    subEl.textContent = playerUiSummary(cfg);
+    resetBtn.hidden = cfg.preset === 'auto';
+    presetBtns.forEach((btn) => btn.classList.toggle('on', btn.dataset.preset === cfg.preset));
+    if (cfg.preset === 'custom') {
+      presetDesc.textContent = 'Свой набор настроек — все изменения сразу применяются к плееру на текущем устройстве.';
+    } else {
+      presetDesc.textContent = PLAYER_PRESET_MAP[cfg.preset]?.desc || '';
+    }
+    scaleInp.value = String(cfg.scale);
+    scaleLabel.textContent = `Размер кнопок и подписей: ${cfg.scale}%`;
+    scaleQuickBtns.forEach((btn) => btn.classList.toggle('on', Number(btn.dataset.pct) === cfg.scale));
+    groups.forEach(({ key, btns }) => {
+      const cur = String(cfg[key]);
+      btns.forEach((btn) => btn.classList.toggle('on', btn.dataset.val === cur));
+    });
+    miniProgCb.checked = !!cfg.miniProgress;
+    btnCbs.forEach((cb, key) => { cb.checked = !!b[key]; });
+
+    // Обновляем живой предпросмотр
+    preview.dataset.top = cfg.topStyle;
+    preview.dataset.chips = cfg.chipsPos;
+    preview.dataset.bottom = cfg.bottomLayout;
+    preview.dataset.seekPos = cfg.seekPos;
+    preview.dataset.seekH = cfg.seekHeight;
+    preview.dataset.dim = cfg.dimLevel;
+    preview.dataset.center = cfg.centerMode;
+    preview.style.setProperty('--pv-scale', String((cfg.scale || 100) / 100));
+    pvTopChips.hidden = cfg.chipsPos === 'bottom' || cfg.chipsPos === 'menu';
+    pvBottomChips.hidden = cfg.chipsPos !== 'bottom';
+    pvMiniLine.hidden = !cfg.miniProgress;
+    if (cfg.seekPos === 'inline') {
+      if (pvSeek.parentNode !== pvBar) pvBar.insertBefore(pvSeek, pvBar.querySelector('.pui-pv-grow'));
+    } else if (pvSeek.parentNode !== pvBottom) {
+      pvBottom.insertBefore(pvSeek, pvBar);
+    }
+    const cm = cfg.centerMode;
+    pvCenter.hidden = cm === 'off';
+    pvCenter.querySelector('[data-ck="prev"]').hidden = !(cm === 'transport' || cm === 'full') || !b.prevNext;
+    pvCenter.querySelector('[data-ck="next"]').hidden = !(cm === 'transport' || cm === 'full') || !b.prevNext;
+    pvCenter.querySelector('[data-ck="rew"]').hidden = !(cm === 'seek' || cm === 'full');
+    pvCenter.querySelector('[data-ck="fwd"]').hidden = !(cm === 'seek' || cm === 'full');
+    const hideMob = cfg.bottomLayout === 'mobile';
+    const hideMin = cfg.bottomLayout === 'minimal';
+    pvBarLeft.querySelector('[data-bk="play"]').hidden = hideMob;
+    pvBarLeft.querySelector('[data-bk="prev"]').hidden = !b.prevNext || hideMob || hideMin;
+    pvBarLeft.querySelector('[data-bk="next"]').hidden = !b.prevNext || hideMob || hideMin;
+    pvBarLeft.querySelector('[data-bk="step"]').hidden = !b.seekStep || hideMob || hideMin;
+    pvBarLeft.querySelector('[data-bk="vol"]').hidden = !b.volume || hideMin;
+    pvBarRight.querySelector('[data-bk="speed"]').hidden = !b.speedBtn || hideMin;
+    pvBarRight.querySelector('[data-bk="fit"]').hidden = !b.fit || hideMin;
+    pvBarRight.querySelector('[data-bk="pip"]').hidden = !b.pip || hideMin;
+    pvBarRight.querySelector('[data-bk="fs"]').hidden = !b.fullscreen;
+    pvTopRight.querySelector('[data-k="party"]').hidden = !b.party;
+    pvTopRight.querySelector('[data-k="lock"]').hidden = !b.lock;
+    pvTopRight.querySelector('[data-k="mini"]').hidden = !b.mini;
+  };
+  paint();
+
+  const card = foldableCard({
+    cls: 'pui-card',
+    iconName: 'ic_tune_variant',
+    title: 'Интерфейс плеера',
+    subEl,
+    headEnd: [resetBtn],
+    initialOpen: false,
+    onCleanup,
+    body: [
+      preview,
+      h('div', { class: 'quick-ctrl-label' }, 'Готовые пресеты'),
+      h('div', { class: 'pui-presets' }, ...presetBtns),
+      presetDesc,
+      scaleLabel,
+      h('div', { class: 'scale-bar' },
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить кнопки плеера', onclick: () => { patchPlayerUi({ scale: getPlayerUi().scale - PLAYER_UI_SCALE_STEP }); paint(); } }, '−'),
+        scaleInp,
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить кнопки плеера', onclick: () => { patchPlayerUi({ scale: getPlayerUi().scale + PLAYER_UI_SCALE_STEP }); paint(); } }, '+')),
+      h('div', { class: 'scale-presets' }, ...scaleQuickBtns),
+      ...groups.map((g) => g.el),
+      miniProgRow,
+      h('div', { class: 'quick-ctrl-label' }, 'Кнопки на панелях'),
+      h('div', { class: 'pui-toggles' }, ...btnToggles),
+    ],
+  });
+
+  const onExtChange = () => {
+    if (!card.isConnected) { window.removeEventListener('player-ui-changed', onExtChange); return; }
+    paint();
+  };
+  window.addEventListener('player-ui-changed', onExtChange);
+  onCleanup?.(() => window.removeEventListener('player-ui-changed', onExtChange));
+  return card;
+}
+
+function playbackSection(onCleanup) {
   // от лучшего качества к худшему, как в чипе плеера над сериями; «спрашивать» — диалог перед каждой серией
   const PLAYERS = [[2, t('player_embedded')], [3, t('player_third_party')], [1, t('player_web')], [0, 'Спрашивать перед каждой серией']]
     .filter(([id]) => id !== 3 || has.externalPlayer);
@@ -1020,15 +1339,16 @@ function playbackSection() {
   });
   return [
     choice('ic_play_circle', t('player'), PLAYERS, () => prefs.get('SELECTED_PLAYER'), (v) => prefs.set('SELECTED_PLAYER', v)),
-    choice('ic_quality', t('video_quality_priority'), QUALITY, () => prefs.get('SELECTED_VIDEO_QUALITY_V2'), (v) => prefs.set('SELECTED_VIDEO_QUALITY_V2', v)),
+    choice('ic_quality', t('video_quality_priority'), QUALITY, () => prefs.get('SELECTED_VIDEO_QUALITY_V2'), (v) => { prefs.set('SELECTED_VIDEO_QUALITY_V2', v); window.dispatchEvent(new CustomEvent('player-prefs-changed', { detail: { key: 'SELECTED_VIDEO_QUALITY_V2' } })); }),
     // скорость запоминается и из шестерёнки плеера
-    choice('ic_play_speed', 'Скорость воспроизведения', SPEEDS.map((s, i) => [i, s === 1 ? 'Обычная' : speedName(s)]), () => prefs.get('SELECTED_PLAYER_SPEED') ?? 3, (v) => prefs.set('SELECTED_PLAYER_SPEED', v)),
+    choice('ic_play_speed', 'Скорость воспроизведения', SPEEDS.map((s, i) => [i, s === 1 ? 'Обычная' : speedName(s)]), () => prefs.get('SELECTED_PLAYER_SPEED') ?? 3, (v) => { prefs.set('SELECTED_PLAYER_SPEED', v); window.dispatchEvent(new CustomEvent('player-prefs-changed', { detail: { key: 'SELECTED_PLAYER_SPEED' } })); }),
     toggle('ic_voice', t('remember_type_source'), t('remember_type_source_summary'), 'IS_REMEMBERING_TYPE_SOURCE'),
     // sync.js: серия, озвучка и место в серии — общие для ПК и телефона (нужен вход в аккаунт)
     toggle('ic_history', 'Синхронизировать историю просмотра', 'Серия, озвучка и место в серии — общие для компьютера и телефона, когда вы вошли в аккаунт',
       'SYNC_HISTORY', (on) => { if (on) syncSettingChanged(); }),
     has.externalPlayer ? ext : null,
-    cat('Управление и перемотка'),
+    cat('Интерфейс и управление'),
+    playerUiCard(onCleanup),
     choice('ic_player_forward_10', 'Шаг перемотки', SEEK_STEPS.map((s) => [s, `${s} секунд`]),
       () => getSeekStep(), (v) => setSeekStep(v)),
     item('ic_tune', 'Горячие клавиши плеера',
@@ -1273,32 +1593,44 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     if (!built.has(s.id)) built.set(s.id, h('div', { class: 'menu-list', 'data-section': s.id }, h('h2', { class: 'settings-title' }, s.title), ...s.render(registerCleanup)));
     return built.get(s.id);
   };
-  const placeInk = (animate) => {
-    if (!nav.isConnected) return;
-    const isRow = getComputedStyle(nav).flexDirection === 'row';
-    nav.classList.toggle('has-ink', isRow);
-    const b = buttons.get(current);
-    if (!isRow || !b) {
-      ink.style.opacity = '0';
+  let cachedIsRow = null;
+  const detectIsRow = (force = false) => {
+    if (!nav.isConnected) return false;
+    if (force || cachedIsRow === null) cachedIsRow = getComputedStyle(nav).flexDirection === 'row';
+    return cachedIsRow;
+  };
+  const updateNavEdges = () => {
+    if (!nav.isConnected || !detectIsRow()) {
+      nav.classList.remove('is-fade-l', 'is-fade-r');
       return;
     }
-    const box = localBox(b, nav);
-    if (box.w < 1) {
+    const max = nav.scrollWidth - nav.clientWidth;
+    nav.classList.toggle('is-fade-l', max > 4 && nav.scrollLeft > 4);
+    nav.classList.toggle('is-fade-r', max > 4 && nav.scrollLeft < max - 4);
+  };
+  const placeInk = (animate, precomputedBox = null, forceRowCheck = false) => {
+    if (!nav.isConnected) return null;
+    const isRow = detectIsRow(forceRowCheck);
+    const b = buttons.get(current);
+    const box = precomputedBox || ((isRow && b) ? localBox(b, nav) : null);
+    nav.classList.toggle('has-ink', isRow);
+    if (!isRow || !box || box.w < 1) {
       ink.style.opacity = '0';
-      return;
+      return null;
     }
     ink.classList.toggle('ready', !!animate && ink.dataset.placed === '1');
     ink.style.width = `${box.w.toFixed(2)}px`;
     ink.style.transform = `translate3d(${box.x.toFixed(2)}px, 0, 0)`;
     ink.style.opacity = '1';
     ink.dataset.placed = '1';
+    return box;
   };
-  const centerActive = (smooth) => {
+  const centerActive = (smooth, cachedBox = null) => {
     if (!nav.isConnected) return;
     const b = buttons.get(current);
     if (!b || nav.scrollWidth <= nav.clientWidth + 1) return;
-    const box = localBox(b, nav);
-    if (box.w < 1) return;
+    const box = cachedBox || localBox(b, nav);
+    if (!box || box.w < 1) return;
     scrollToX(nav, box.x - (box.innerW - box.w) / 2, smooth);
   };
   // swiped — раздел сменили свайпом (swipePages): новый въезжает сбоку сам, без проявления
@@ -1306,14 +1638,25 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     const s = SECTIONS.find((x) => x.id === id) || SECTIONS[0];
     if (s.id === current) return;
     current = s.id; lastSection = s.id;
+    // Читаем геометрию активной вкладки ДО перестройки DOM правой колонки, чтобы не провоцировать forced reflow
+    const activeBtn = buttons.get(s.id);
+    const preBox = (nav.isConnected && detectIsRow() && activeBtn) ? localBox(activeBtn, nav) : null;
     buttons.forEach((b, k) => { const on = k === s.id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
-    body.replaceChildren(build(s));
-    placeInk(!!byUser);
-    if (!byUser) { requestAnimationFrame(() => { placeInk(false); centerActive(false); }); return; } // первый показ — без своей анимации: идёт въезд экрана
-    if (!swiped) nudge(built.get(s.id), [{ opacity: 0, transform: 'translate3d(0, 6px, 0)' }, { opacity: 1, transform: 'none' }], 220);
+    const box = placeInk(!!byUser, preBox);
+    const nextList = build(s);
+    body.replaceChildren(nextList);
+    if (!byUser) { requestAnimationFrame(() => { const b0 = placeInk(false, null, true); centerActive(false, b0); updateNavEdges(); }); return; } // первый показ — без своей анимации: идёт въезд экрана
+    if (!swiped) {
+      // На Android/iOS — только opacity на композиторе без сдвига высокого списка (без рывков 60/120 Гц)
+      const kf = (MOBILE || touch)
+        ? [{ opacity: 0 }, { opacity: 1 }]
+        : [{ opacity: 0, transform: 'translate3d(0, 6px, 0)' }, { opacity: 1, transform: 'none' }];
+      nudge(nextList, kf, (MOBILE || touch) ? 140 : 210);
+    }
     const vp = document.getElementById('viewport');
     if (vp && vp.scrollTop > 0) { vp.__jump = true; vp.scrollTop = 0; } // новый раздел — с начала (прыжок, не жест: hidebar.js)
-    centerActive(true);
+    centerActive(true, box);
+    updateNavEdges();
   }
   for (const s of SECTIONS) {
     const b = h('button', { type: 'button', class: 'settings-tab', role: 'tab', 'data-section': s.id, onclick: () => select(s.id, true) }, icon(s.icon), h('span', null, s.title));
@@ -1322,11 +1665,18 @@ registerScreen('settings', ({ section } = {}, ctx) => {
   }
   nav.append(ink);
   let navRaf = 0;
+  let edgeRaf = 0;
+  const onNavScroll = () => {
+    if (edgeRaf || disposed) return;
+    edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; updateNavEdges(); });
+  };
+  nav.addEventListener('scroll', onNavScroll, { passive: true });
   const runNavSync = () => {
     navRaf = 0;
     if (disposed || !nav.isConnected) return;
-    placeInk(false);
-    centerActive(false);
+    const box = placeInk(false, null, true);
+    centerActive(false, box);
+    updateNavEdges();
   };
   const resyncNav = () => {
     if (disposed || !nav.isConnected || navRaf) return;
@@ -1334,6 +1684,8 @@ registerScreen('settings', ({ section } = {}, ctx) => {
   };
   const cleanup = () => {
     if (navRaf) { cancelAnimationFrame(navRaf); navRaf = 0; }
+    if (edgeRaf) { cancelAnimationFrame(edgeRaf); edgeRaf = 0; }
+    nav.removeEventListener('scroll', onNavScroll);
     ro.disconnect();
     window.removeEventListener('viewport-orientation-changed', resyncNav);
     window.removeEventListener('uiscale-changed', resyncNav);
@@ -1343,9 +1695,18 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     window.removeEventListener('screen-shown', resyncNav);
     while (sectionCleanups.length) { try { sectionCleanups.pop()(); } catch { /* ignore */ } }
   };
-  const ro = new ResizeObserver(resyncNav);
+  let lastNavW = -1;
+  let lastNavH = -1;
+  const ro = new ResizeObserver(() => {
+    const w = nav.clientWidth;
+    const ht = nav.clientHeight;
+    if (w === lastNavW && ht === lastNavH) return;
+    lastNavW = w;
+    lastNavH = ht;
+    cachedIsRow = null;
+    resyncNav();
+  });
   ro.observe(nav);
-  buttons.forEach((b) => ro.observe(b));
   window.addEventListener('viewport-orientation-changed', resyncNav);
   window.addEventListener('uiscale-changed', resyncNav);
   window.addEventListener('layout-changed', resyncNav);
@@ -1497,10 +1858,15 @@ function changePassword() {
         if (cur.value.length < 6 || cur.value.length > 32) { toast('Текущий пароль введен неверно.'); return true; }
         if (n1.value.length < 6 || n1.value.length > 32) { toast('Новый пароль слишком короткий или слишком длинный, или содержит недопустимые символы.'); return true; }
         if (n1.value !== n2.value) { toast('Вы ошиблись при повторном вводе пароля.'); return true; }
-        const r = await A.changePassword(cur.value, n1.value);
-        if (r.code === 0) { if (r.token) auth.save(r.token, auth.profile); toast('Пароль успешно изменен'); return false; }
-        toast(r.code === 3 ? 'Текущий пароль введен неверно.' : 'Пароль слишком короткий');
-        return true;
+        try {
+          const r = await A.changePassword(cur.value, n1.value);
+          if (r.code === 0) { if (r.token) auth.save(r.token, auth.profile); toast('Пароль успешно изменен', { ok: true }); return false; }
+          toast(r.code === 3 ? 'Текущий пароль введен неверно.' : 'Пароль слишком короткий');
+          return true;
+        } catch {
+          toast(t('error_load'));
+          return true;
+        }
       },
     }],
   });

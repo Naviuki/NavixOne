@@ -1,21 +1,33 @@
 'use strict';
 // Резервный поиск серий для лицензированных/ограниченных релизов (если Anixart скрыл озвучки/серии)
-// и точный фоновый добор таймкодов опенинга/эндинга (AniList -> AniSkip + строгий AniLibria)
-// с учётом сезона, части, формата и сдвига преролла/бампера озвучки.
-const { skipFromLibriaEpisode, sanitizeSkipMarks } = require('./skip-marks');
+// и быстрый точный добор таймкодов опенинга/эндинга (параллельно AniList + Shikimori -> AniSkip [op/mixed-op/ed/mixed-ed]
+// + кэшируемый AniLibria) с учётом сезона, части, формата, озвучки и точной калибровки бампера/преролла.
+const { skipFromLibriaEpisode, sanitizeSkipMarks, inferConsistentEnding } = require('./skip-marks');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+const SHIKI_UA = 'NavixOne/1.2.8';
+
 const fallbackCache = new Map(); // key -> { at, data }
-const rawSkipCache = new Map(); // key -> { at, data: { aniSkip, libria } }
+const rawSkipCache = new Map(); // key -> { at, data: { aniSkip, libria, malId } }
 const malCache = new Map(); // key -> { at, id }
+const libriaReleaseCache = new Map(); // key -> { at, rel }
+
+// Дедупликация одновременных сетевых запросов (ранний прогрев + добор после loadedmetadata не дублируют HTTP)
+const inflightMal = new Map();
+const inflightLibria = new Map();
+const inflightRawSkip = new Map();
+
 const TTL = 15 * 60 * 1000;
+const LIBRIA_TTL = 30 * 60 * 1000;
+const MAL_TTL = 60 * 60 * 1000;
 
 const STOP_WORDS = new Set([
   'о', 'об', 'в', 'во', 'на', 'с', 'со', 'и', 'к', 'ко', 'по', 'из', 'за', 'от', 'до', 'для', 'про', 'под', 'над', 'при',
   'моем', 'моей', 'мое', 'мой', 'моя', 'мои', 'его', 'ее', 'их', 'это', 'эта', 'этот', 'как', 'что', 'где', 'когда',
   'the', 'of', 'in', 'to', 'a', 'an', 'and', 'or', 'for', 'as', 'at', 'by', 'on', 'with', 'from', 'that', 'this', 'my', 'i', 'got', 'was',
   'no', 'wa', 'ga', 'ni', 'wo', 'de', 'to', 'mo', 'kara', 'made',
-  'tv', 'тв', 'anime', 'аниме', 'season', 'сезон', 'part', 'часть', 'cour', 'кур', 'nd', 'rd', 'th', 'st',
+  'tv', 'тв', 'anime', 'аниме', 'season', 'сезон', 'part', 'часть', 'cour', 'кур',
+  'nd', 'rd', 'th', 'st', 'й', 'я', 'е', 'го', 'ый', 'ий', 'ой', 'ая', 'ое',
 ]);
 
 const ROMAN_MAP = { ii: 2, iii: 3, iv: 4, v: 5, vi: 6, vii: 7, viii: 8, ix: 9, x: 10 };
@@ -25,50 +37,65 @@ function norm(s) {
     .toLowerCase()
     .replace(/ё/g, 'е')
     .replace(/[’'`]/g, '')
+    .replace(/(\d+)\s*-\s*(?:й|я|е|го|ый|ий|ой|ая|ое|st|nd|rd|th)(?![a-zа-я0-9])/gi, '$1')
     .replace(/[^a-zа-я0-9]+/gi, ' ')
     .trim();
 }
 
-// Извлекаем сезон, часть, формат (фильм/OVA/спин-офф) и очищенные смысловые токены названия
+// Извлекаем сезон, часть, финал, формат (фильм/OVA/спин-офф) и очищенные смысловые токены названия
+// Внимание: в JS \b не работает с кириллицей, поэтому на нормализованной строке (слова через пробел) используем (^|\s) и (?=\s|$).
 function parseTitleMeta(raw) {
   const s = norm(raw);
-  if (!s) return { raw: '', clean: '', tokens: [], season: null, part: null, format: 'tv' };
+  if (!s) return { raw: '', clean: '', tokens: [], season: null, part: null, isFinal: false, format: 'tv' };
 
   let format = 'tv';
-  if (/\b(movie|film|gekijouban|фильм|полнометраж\w*)\b/.test(s)) format = 'movie';
-  else if (/\b(ova|oad|ona|special|recap|спэшл|спешл|ова|дайджест|дневник\w*|nikki|diaries|coleus|колейус)\b/.test(s)) format = 'special';
+  if (/(?:^|\s)(?:movie|film|gekijouban|фильм|полнометраж[a-zа-я0-9]*)(?=\s|$)/.test(s)) format = 'movie';
+  else if (/(?:^|\s)(?:ova|oad|ona|special|recap|спэшл|спешл|ова|дайджест|дневник[a-zа-я0-9]*|nikki|diaries|coleus|колейус)(?=\s|$)/.test(s)) format = 'special';
 
   let season = null;
   let part = null;
+  const isFinal = /(?:^|\s)(?:final\s+season|the\s+final|финальн[a-zа-я0-9]*\s+сезон|заключител[a-zа-я0-9]*\s+сезон|финал)(?=\s|$)/.test(s);
 
-  // Часть / кур: "part 2", "часть 2", "2 часть", "cour 2"
-  const partM = s.match(/\b(?:part|cour|часть|кур)\s*(\d+)\b/) || s.match(/\b(\d+)(?:st|nd|rd|th)?\s*(?:part|cour|часть|кур)\b/);
+  // Часть / кур: "part 2", "часть 2", "2 часть", "cour 2", "2-я часть"
+  const partM = s.match(/(?:^|\s)(?:part|cour|часть|кур)\s+(\d+)(?=\s|$)/)
+    || s.match(/(?:^|\s)(\d+)(?:st|nd|rd|th)?\s+(?:part|cour|часть|кур)(?=\s|$)/);
   if (partM) part = Number(partM[1]);
 
-  // Явный сезон: "4th season", "season 4", "4 сезон", "сезон 4", "s4"
-  const seasonM = s.match(/\b(\d+)(?:st|nd|rd|th)?\s*(?:season|сезон)\b/)
-    || s.match(/\b(?:season|сезон)\s*(\d+)\b/)
-    || s.match(/\bs(\d+)\b/);
+  // Явный сезон: "4th season", "season 4", "4 сезон", "сезон 4", "s4", "tv 2", "тв 2", "season ii"
+  const seasonM = s.match(/(?:^|\s)(\d+)(?:st|nd|rd|th)?\s+(?:season|сезон)(?=\s|$)/)
+    || s.match(/(?:^|\s)(?:season|сезон|tv|тв)\s+(\d+)(?=\s|$)/)
+    || s.match(/(?:^|\s)s(\d+)(?=\s|$)/);
   if (seasonM) {
     season = Number(seasonM[1]);
   } else {
-    // Римская цифра или одиночное число в конце названия ("Слизь 4", "Overlord IV", "Меч 2")
-    const withoutPart = s.replace(/\b(?:part|cour|часть|кур)\s*\d+\b/g, '').replace(/\b\d+(?:st|nd|rd|th)?\s*(?:part|cour|часть|кур)\b/g, '').trim();
-    const tailNum = withoutPart.match(/(?:^|\s)([2-9]|1\d)$/);
-    if (tailNum) {
-      season = Number(tailNum[1]);
+    const seasonRomanM = s.match(/(?:^|\s)(?:season|сезон)\s+(ii|iii|iv|v|vi|vii|viii|ix|x)(?=\s|$)/);
+    if (seasonRomanM) {
+      season = ROMAN_MAP[seasonRomanM[1]] || null;
     } else {
-      const tailRoman = withoutPart.match(/(?:^|\s)(ii|iii|iv|v|vi|vii|viii|ix|x)$/);
-      if (tailRoman) season = ROMAN_MAP[tailRoman[1]] || null;
+      // Римская цифра или одиночное число в конце названия ("Слизь 4", "Overlord IV", "Меч 2")
+      const withoutPart = s
+        .replace(/(?:^|\s)(?:part|cour|часть|кур)\s+\d+(?=\s|$)/g, ' ')
+        .replace(/(?:^|\s)\d+(?:st|nd|rd|th)?\s+(?:part|cour|часть|кур)(?=\s|$)/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const tailNum = withoutPart.match(/(?:^|\s)([2-9]|1\d)$/);
+      if (tailNum) {
+        season = Number(tailNum[1]);
+      } else {
+        const tailRoman = withoutPart.match(/(?:^|\s)(ii|iii|iv|v|vi|vii|viii|ix|x)$/);
+        if (tailRoman) season = ROMAN_MAP[tailRoman[1]] || null;
+      }
     }
   }
 
   // Убираем маркеры сезона/части/формата из текста перед токенизацией
   const stripped = s
-    .replace(/\b\d+(?:st|nd|rd|th)?\s*(?:season|сезон|part|часть|cour|кур)\b/g, ' ')
-    .replace(/\b(?:season|сезон|part|часть|cour|кур)\s*\d+\b/g, ' ')
-    .replace(/\bs\d+\b/g, ' ')
-    .replace(/\b(?:movie|film|gekijouban|фильм|ova|oad|special|спэшл|спешл|ова|tv|тв)\b/g, ' ')
+    .replace(/(?:^|\s)\d+(?:st|nd|rd|th)?\s+(?:season|сезон|part|часть|cour|кур)(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)(?:season|сезон|part|часть|cour|кур|tv|тв)\s+\d+(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)(?:season|сезон)\s+(?:ii|iii|iv|v|vi|vii|viii|ix|x)(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)(?:final\s+season|the\s+final|финальн[a-zа-я0-9]*\s+сезон|заключител[a-zа-я0-9]*\s+сезон|финал)(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)s\d+(?=\s|$)/g, ' ')
+    .replace(/(?:^|\s)(?:movie|film|gekijouban|фильм|ova|oad|special|спэшл|спешл|ова|tv|тв)(?=\s|$)/g, ' ')
     .replace(/(?:^|\s)(?:[2-9]|1\d|ii|iii|iv|v|vi|vii|viii|ix|x)(?=\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -77,20 +104,23 @@ function parseTitleMeta(raw) {
   const meaningful = allTokens.filter((w) => !STOP_WORDS.has(w));
   const tokens = meaningful.length ? meaningful : allTokens;
 
-  return { raw: s, clean: stripped, tokens, season, part, format };
+  return { raw: s, clean: stripped, tokens, season, part, isFinal, format };
 }
 
-// Строгое сравнение двух названий с учётом сезона, части, формата и отличимых ключевых слов
+// Строгое сравнение двух названий с учётом сезона, части, финала, формата и ключевых слов
 function compareTitles(queryMeta, candMeta) {
   if (!queryMeta.tokens.length || !candMeta.tokens.length) return 0;
 
   // Разные форматы (ТВ vs фильм/OVA/спин-офф вроде «Дневники слизи») — жёсткий отказ
   if (queryMeta.format !== candMeta.format) return 0;
 
-  // Строгая проверка сезона: если в запросе указан сезон > 1, кандидат ОБЯЗАН быть тем же сезоном!
+  // Строгая проверка сезона: если указаны разные сезоны — отказ (исключение: Final Season без номера против пронумерованного финала)
   const qS = queryMeta.season || 1;
   const cS = candMeta.season || 1;
-  if (qS !== cS) return 0;
+  const finalCompatible = (queryMeta.isFinal && candMeta.isFinal)
+    || (queryMeta.isFinal && !queryMeta.season && cS >= 2)
+    || (candMeta.isFinal && !candMeta.season && qS >= 2);
+  if (qS !== cS && !finalCompatible) return 0;
 
   // Если обе стороны явно указали часть (Part 1 vs Part 2) — должны совпадать
   if (queryMeta.part && candMeta.part && queryMeta.part !== candMeta.part) return 0;
@@ -107,24 +137,26 @@ function compareTitles(queryMeta, candMeta) {
   const jaccard = hit / union;
   const dice = (2 * hit) / (sa.size + sb.size);
 
-  // Критично: если значимое «якорное» слово запроса отсутствует (например «слизь» vs «меч»),
-  // короткие названия с 2–3 токенами не должны проходить только за счёт общей фразы «перерождении»
-  if (sa.size <= 3 && hit < sa.size) {
-    // Разрешаем, только если у кандидата много слов и почти все слова запроса совпали, но не 1 из 2
-    if (hit / sa.size < 0.75) return Math.min(jaccard, 0.45);
+  // Префиксное совпадение с подзаголовком ("Title" vs "Title: Subtitle") при >= 2 совпавших смысловых словах
+  const isSubsetMatch = (hit === sa.size && sa.size >= 2 && candMeta.clean.startsWith(queryMeta.clean + ' '))
+    || (hit === sb.size && sb.size >= 2 && queryMeta.clean.startsWith(candMeta.clean + ' '));
+
+  if (sa.size <= 3 && hit < sa.size && hit / sa.size < 0.75) {
+    return Math.min(jaccard, 0.45);
   }
   if (sb.size <= 3 && hit < sb.size && hit / sb.size < 0.75) {
     return Math.min(jaccard, 0.45);
   }
 
-  // Взвешиваем Jaccard и Dice — штрафует лишние отличающиеся слова (в отличие от прежнего includes -> 0.85)
   let score = 0.55 * dice + 0.45 * jaccard;
+  if (isSubsetMatch) score = Math.max(score, 0.78);
   if (queryMeta.season && candMeta.season === queryMeta.season) score += 0.04;
   if (queryMeta.part && candMeta.part === queryMeta.part) score += 0.04;
+  if (queryMeta.isFinal && candMeta.isFinal) score += 0.05;
   return Math.min(1, score);
 }
 
-function scoreCandidateNames(candNames, queryMetas, candYear, queryYear, candFormat = null) {
+function scoreCandidateNames(candNames, queryMetas, candYear, queryYear, candFormat = null, candEpisodes = 0, queryEpisodes = 0) {
   if (!candNames.length || !queryMetas.length) return 0;
   const qFormat = queryMetas[0].format;
   if (candFormat) {
@@ -132,7 +164,6 @@ function scoreCandidateNames(candNames, queryMetas, candYear, queryYear, candFor
     const isMovie = f === 'MOVIE';
     const isSpecial = f === 'OVA' || f === 'ONA' || f === 'SPECIAL' || f === 'MUSIC';
     if (qFormat === 'tv' && (isMovie || isSpecial)) {
-      // ONA иногда используется для ТВ-сериалов, но MOVIE/OVA/SPECIAL — точно не ТВ-сезон
       if (f !== 'ONA') return 0;
     }
     if (qFormat === 'movie' && !isMovie) return 0;
@@ -156,6 +187,15 @@ function scoreCandidateNames(candNames, queryMetas, candYear, queryYear, candFor
     else if (diff === 1) best += 0.03;
     else if (diff >= 2) best -= 0.30;
   }
+
+  // Дополнительный ти-брейкер по количеству серий (различает основной сезон и OVA/спэшлы того же года)
+  const qe = Number(queryEpisodes) || 0;
+  const ce = Number(candEpisodes) || 0;
+  if (qe >= 4 && ce >= 1) {
+    if (Math.abs(qe - ce) <= 1) best += 0.04;
+    else if (ce <= 2 && qe >= 8) best -= 0.12;
+  }
+
   return best;
 }
 
@@ -166,41 +206,54 @@ function buildQueryList({ title, orig, alt }) {
     .filter((s) => s.length >= 2);
   const out = [...base];
   for (const s of base) {
-    if (s.length > 35 && s.includes(':')) {
+    if (s.length > 30 && s.includes(':')) {
       const head = s.split(':')[0].trim();
-      if (head.length >= 6) out.push(head);
+      if (head.length >= 5) out.push(head);
     }
   }
   return [...new Set(out)];
 }
 
-async function fetchJson(url, opts = {}, timeoutMs = 9000) {
+// WebView-безопасный fetchJson с таймаутом (работает в Node.js, Android WebView и iOS WKWebView)
+async function fetchJson(url, opts = {}, timeoutMs = 4500) {
   const { headers = {}, method = 'GET', body } = opts;
-  const r = await fetch(url, {
-    method,
-    headers: { 'User-Agent': UA, Accept: 'application/json', ...headers },
-    body,
-    signal: AbortSignal.timeout(timeoutMs),
-  });
-  if (!r.ok) return null;
-  return r.json();
+  const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch {} }, timeoutMs) : null;
+  try {
+    const r = await fetch(url, {
+      method,
+      headers: { 'User-Agent': UA, Accept: 'application/json', ...headers },
+      body,
+      signal: ctrl ? ctrl.signal : undefined,
+    });
+    if (!r.ok) return null;
+    return await r.json();
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
-async function searchLibriaRelease({ title, orig, alt, year }, minScore = 0.72) {
+async function searchLibriaRelease({ title, orig, alt, year, episodesTotal = 0 }, minScore = 0.72) {
   const queries = buildQueryList({ title, orig, alt });
   if (!queries.length) return null;
-  const queryMetas = queries.map(parseTitleMeta).filter((m) => m.tokens.length);
-  if (!queryMetas.length) return null;
+  const cacheKey = `${norm(title)}|${norm(orig)}|${Number(year) || 0}|${minScore}`;
+  const cached = libriaReleaseCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < LIBRIA_TTL) return cached.rel;
 
-  let bestItem = null;
-  let bestScore = 0;
-  // Сначала ищем по русскому названию (для AniLibria оно основное), затем по оригиналу и укороченному заголовку до двоеточия
-  const shortRu = String(title || '').includes(':') ? String(title).split(':')[0].trim() : '';
-  const searchTerms = [...new Set([title, orig, shortRu, alt].map((s) => String(s || '').trim()).filter((s) => s.length >= 2))];
-  for (const q of searchTerms.slice(0, 3)) {
-    try {
-      const list = await fetchJson(`https://anilibria.top/api/v1/app/search/releases?query=${encodeURIComponent(q)}`, {}, 8000);
-      if (!Array.isArray(list)) continue;
+  if (inflightLibria.has(cacheKey)) return inflightLibria.get(cacheKey);
+
+  const task = (async () => {
+    const queryMetas = queries.map(parseTitleMeta).filter((m) => m.tokens.length);
+    if (!queryMetas.length) return null;
+
+    let bestItem = null;
+    let bestScore = 0;
+
+    const shortRu = String(title || '').includes(':') ? String(title).split(':')[0].trim() : '';
+    const searchTerms = [...new Set([title, orig, shortRu, alt].map((s) => String(s || '').trim()).filter((s) => s.length >= 2))];
+
+    const evalList = (list) => {
+      if (!Array.isArray(list)) return;
       for (const it of list.slice(0, 10)) {
         const names = [
           it?.name?.main,
@@ -209,16 +262,38 @@ async function searchLibriaRelease({ title, orig, alt, year }, minScore = 0.72) 
           it?.alias?.replace(/-/g, ' '),
         ].filter(Boolean);
         const typeVal = it?.type?.value || it?.type?.description || null;
-        const sc = scoreCandidateNames(names, queryMetas, it?.year, year, typeVal);
+        const sc = scoreCandidateNames(names, queryMetas, it?.year, year, typeVal, it?.episodes_total || 0, episodesTotal);
         if (sc > bestScore) { bestScore = sc; bestItem = it; }
       }
-      if (bestScore >= 0.92) break;
-    } catch { /* пробуем следующий запрос */ }
-  }
-  if (!bestItem || bestScore < minScore) return null;
-  try {
-    return await fetchJson(`https://anilibria.top/api/v1/anime/releases/${bestItem.id}`, {}, 8000);
-  } catch { return null; }
+    };
+
+    // Запрашиваем первые 2 термина параллельно (русское название + оригинал) — вдвое быстрее
+    const primary = searchTerms.slice(0, 2);
+    const settled = await Promise.allSettled(
+      primary.map((q) => fetchJson(`https://anilibria.top/api/v1/app/search/releases?query=${encodeURIComponent(q)}`, {}, 4200)),
+    );
+    for (const s of settled) if (s.status === 'fulfilled') evalList(s.value);
+
+    // Если уверенного совпадения нет — пробуем укороченный/альтернативный запрос
+    if (bestScore < Math.max(minScore, 0.82) && searchTerms[2]) {
+      try {
+        const list = await fetchJson(`https://anilibria.top/api/v1/app/search/releases?query=${encodeURIComponent(searchTerms[2])}`, {}, 4000);
+        evalList(list);
+      } catch { /* сеть */ }
+    }
+
+    let rel = null;
+    if (bestItem && bestScore >= minScore) {
+      try {
+        rel = await fetchJson(`https://anilibria.top/api/v1/anime/releases/${bestItem.id}`, {}, 4500);
+      } catch { rel = null; }
+    }
+    libriaReleaseCache.set(cacheKey, { at: Date.now(), rel });
+    return rel;
+  })().finally(() => { inflightLibria.delete(cacheKey); });
+
+  inflightLibria.set(cacheKey, task);
+  return task;
 }
 
 // Резервные серии (AniLibria) — возвращают структуру, совместимую с экраном серий и встроенным плеером
@@ -291,72 +366,161 @@ const ANILIST_QUERY = `query ($search: String) {
   }
 }`;
 
-// Поиск точного MAL ID: сначала быстрый AniList GraphQL, при неудаче — Jikan v4
-async function resolveMalId({ title, orig, alt, year }) {
+async function searchAniListMal(q, queryMetas, year, episodesTotal) {
+  try {
+    const j = await fetchJson('https://graphql.anilist.co', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: ANILIST_QUERY, variables: { search: q } }),
+    }, 4000);
+    const list = j?.data?.Page?.media;
+    if (!Array.isArray(list)) return { id: null, score: 0 };
+    let bestId = null; let bestSc = 0;
+    for (const m of list) {
+      if (!m?.idMal) continue;
+      const names = [m.title?.romaji, m.title?.english, m.title?.native, ...(m.synonyms || [])].filter(Boolean);
+      const sc = scoreCandidateNames(names, queryMetas, m.seasonYear, year, m.format, m.episodes || 0, episodesTotal);
+      if (sc > bestSc) { bestSc = sc; bestId = Number(m.idMal); }
+    }
+    return { id: bestId, score: bestSc };
+  } catch {
+    return { id: null, score: 0 };
+  }
+}
+
+// Shikimori API: id === MyAnimeList ID, отлично знает русские названия (russian) и точный год выхода
+async function searchShikimoriMal(q, queryMetas, year, episodesTotal) {
+  try {
+    const list = await fetchJson(
+      `https://shikimori.one/api/animes?search=${encodeURIComponent(q)}&limit=10`,
+      { headers: { 'User-Agent': SHIKI_UA } },
+      4000,
+    );
+    if (!Array.isArray(list)) return { id: null, score: 0 };
+    let bestId = null; let bestSc = 0;
+    for (const it of list) {
+      const id = Number(it?.id);
+      if (!id) continue;
+      const names = [it.russian, it.name].filter(Boolean);
+      const candYear = it.aired_on ? Number(String(it.aired_on).slice(0, 4)) : 0;
+      const sc = scoreCandidateNames(names, queryMetas, candYear, year, it.kind, it.episodes || it.episodes_aired || 0, episodesTotal);
+      if (sc > bestSc) { bestSc = sc; bestId = id; }
+    }
+    return { id: bestId, score: bestSc };
+  } catch {
+    return { id: null, score: 0 };
+  }
+}
+
+// Поиск точного MAL ID: параллельно AniList (оригинал) + Shikimori (русское/оригинал), резерв Jikan v4
+async function resolveMalId({ title, orig, alt, year, episodesTotal = 0 }) {
   const queries = buildQueryList({ title, orig, alt });
   if (!queries.length) return null;
   const key = `${norm(orig || title)}|${Number(year) || 0}`;
-  const c = malCache.get(key);
-  if (c && Date.now() - c.at < TTL * 4) return c.id;
+  const altKey = title ? `${norm(title)}|${Number(year) || 0}` : '';
 
-  const queryMetas = queries.map(parseTitleMeta).filter((m) => m.tokens.length);
-  if (!queryMetas.length) return null;
+  const c = malCache.get(key) || (altKey ? malCache.get(altKey) : null);
+  if (c && Date.now() - c.at < MAL_TTL) return c.id;
+  if (inflightMal.has(key)) return inflightMal.get(key);
 
-  let bestId = null;
-  let bestSc = 0;
+  const task = (async () => {
+    const queryMetas = queries.map(parseTitleMeta).filter((m) => m.tokens.length);
+    if (!queryMetas.length) return null;
 
-  // 1. AniList GraphQL (быстрый, надёжный, знает romaji/english/synonyms и точный seasonYear)
-  for (const q of queries.slice(0, 3)) {
-    try {
-      const j = await fetchJson('https://graphql.anilist.co', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: ANILIST_QUERY, variables: { search: q } }),
-      }, 6500);
-      const list = j?.data?.Page?.media;
-      if (!Array.isArray(list)) continue;
-      for (const m of list) {
-        if (!m?.idMal) continue;
-        const names = [m.title?.romaji, m.title?.english, m.title?.native, ...(m.synonyms || [])].filter(Boolean);
-        const sc = scoreCandidateNames(names, queryMetas, m.seasonYear, year, m.format);
-        if (sc > bestSc) { bestSc = sc; bestId = Number(m.idMal); }
-      }
-      if (bestSc >= 0.90) break;
-    } catch { /* AniList недоступен */ }
-  }
+    let bestId = null;
+    let bestSc = 0;
+    const consider = (res) => {
+      if (res && res.id && res.score > bestSc) { bestSc = res.score; bestId = res.id; }
+    };
 
-  // 2. Резерв: Jikan API v4 (если AniList не дал уверенного совпадения)
-  if (!bestId || bestSc < 0.72) {
-    for (const q of queries.slice(0, 2)) {
-      try {
-        const j = await fetchJson(`https://api.jikan.moe/v4/anime?q=${encodeURIComponent(q)}&limit=10&sfw=false`, {}, 6500);
-        const items = Array.isArray(j?.data) ? j.data : [];
-        for (const it of items) {
-          if (!it?.mal_id) continue;
-          const names = [it.title, it.title_english, it.title_japanese, ...(it.title_synonyms || [])].filter(Boolean);
-          const sc = scoreCandidateNames(names, queryMetas, it.year || it.aired?.prop?.from?.year, year, it.type);
-          if (sc > bestSc) { bestSc = sc; bestId = Number(it.mal_id); }
-        }
-        if (bestSc >= 0.90) break;
-      } catch { /* сеть/лимит Jikan */ }
+    // 1. Параллельный раунд: AniList (по оригиналу/первому запросу) + Shikimori (по русскому/оригиналу)
+    const anilistQ = orig && orig.trim().length >= 2 ? orig.trim() : queries[0];
+    const shikiQ = title && title.trim().length >= 2 ? title.trim() : queries[0];
+    const round1 = [
+      searchAniListMal(anilistQ, queryMetas, year, episodesTotal),
+      searchShikimoriMal(shikiQ, queryMetas, year, episodesTotal),
+    ];
+    if (orig && title && norm(orig) !== norm(title)) {
+      round1.push(searchShikimoriMal(orig.trim(), queryMetas, year, episodesTotal));
     }
-  }
+    const r1 = await Promise.allSettled(round1);
+    for (const s of r1) if (s.status === 'fulfilled') consider(s.value);
 
-  const resolved = bestSc >= 0.72 ? bestId : null;
-  malCache.set(key, { at: Date.now(), id: resolved });
-  return resolved;
+    // 2. Если раунд 1 не дал уверенного совпадения — параллельно пробуем альтернативный запрос на AniList + Jikan v4
+    if (!bestId || bestSc < 0.72) {
+      const round2 = [];
+      const extraQ = queries.find((q) => q !== anilistQ && q !== shikiQ);
+      if (extraQ) round2.push(searchAniListMal(extraQ, queryMetas, year, episodesTotal));
+      round2.push((async () => {
+        try {
+          const j = await fetchJson(`https://api.jikan.moe/v4/anime?q=${encodeURIComponent(anilistQ)}&limit=10&sfw=false`, {}, 4500);
+          const items = Array.isArray(j?.data) ? j.data : [];
+          let jId = null; let jSc = 0;
+          for (const it of items) {
+            if (!it?.mal_id) continue;
+            const names = [it.title, it.title_english, it.title_japanese, ...(it.title_synonyms || [])].filter(Boolean);
+            const sc = scoreCandidateNames(names, queryMetas, it.year || it.aired?.prop?.from?.year, year, it.type, it.episodes || 0, episodesTotal);
+            if (sc > jSc) { jSc = sc; jId = Number(it.mal_id); }
+          }
+          return { id: jId, score: jSc };
+        } catch { return { id: null, score: 0 }; }
+      })());
+      const r2 = await Promise.allSettled(round2);
+      for (const s of r2) if (s.status === 'fulfilled') consider(s.value);
+    }
+
+    const resolved = bestSc >= 0.72 ? bestId : null;
+    const entry = { at: Date.now(), id: resolved };
+    malCache.set(key, entry);
+    if (altKey && resolved) malCache.set(altKey, entry);
+    return resolved;
+  })().finally(() => { inflightMal.delete(key); });
+
+  inflightMal.set(key, task);
+  return task;
 }
 
-// Выбор лучшего результата AniSkip по близости episodeLength к реальной длительности видео
-function pickBestAniSkipEntry(list, skipType, duration) {
+// Выбор лучшего результата AniSkip: поддерживает op + mixed-op и ed + mixed-ed,
+// предпочитает чистый op/ed при близкой длительности серии.
+function pickBestAniSkipEntry(list, kind, duration) {
+  const allowed = kind === 'op' ? ['op', 'mixed-op'] : ['ed', 'mixed-ed'];
+  const preferred = allowed[0];
+  const d = Number(duration);
+  const hasDur = Number.isFinite(d) && d > 60;
+  const shortEp = hasDur && d <= 360;
+  const minDur = shortEp ? 14 : 24;
+  const maxDur = kind === 'op' ? 215 : 230;
+
   const items = (list || []).filter((r) => {
-    if (r?.skipType !== skipType || !r?.interval) return false;
+    if (!allowed.includes(r?.skipType) || !r?.interval) return false;
     const dur = Number(r.interval.endTime) - Number(r.interval.startTime);
-    return skipType === 'op' ? (dur >= 25 && dur <= 210) : (dur >= 25 && dur <= 225);
+    return dur >= minDur && dur <= maxDur;
   });
   if (!items.length) return null;
-  const d = Number(duration);
-  if (!(d > 60)) return items[0];
+
+  const sortBest = (arr) => arr.slice().sort((a, b) => {
+    const ea = Number(a.episodeLength) || 0;
+    const eb = Number(b.episodeLength) || 0;
+    if (hasDur) {
+      const da = ea > 60 ? Math.abs(d - ea) : 999;
+      const db = eb > 60 ? Math.abs(d - eb) : 999;
+      // Если одна запись сильно ближе по длительности серии — она приоритетнее
+      if (Math.abs(da - db) > 3) return da - db;
+    }
+    // При близкой длительности предпочитаем чистый op/ed над mixed-op/mixed-ed
+    const typeA = a.skipType === preferred ? 0 : 1;
+    const typeB = b.skipType === preferred ? 0 : 1;
+    if (typeA !== typeB) return typeA - typeB;
+    if (hasDur) {
+      // Предпочитаем запись, где видео >= episodeLength (русский бампер в начале)
+      const pa = ea > 60 && d >= ea - 2 ? 0 : 1;
+      const pb = eb > 60 && d >= eb - 2 ? 0 : 1;
+      return pa - pb;
+    }
+    return 0;
+  });
+
+  if (!hasDur) return sortBest(items)[0];
 
   // Отсекаем совсем другую нарезку (например, 48-минутный спэшл vs 24-минутная серия)
   const compatible = items.filter((r) => {
@@ -364,167 +528,192 @@ function pickBestAniSkipEntry(list, skipType, duration) {
     return el <= 60 || Math.abs(d - el) <= 65;
   });
   if (!compatible.length) return null;
-
-  compatible.sort((a, b) => {
-    const ea = Number(a.episodeLength) || 0;
-    const eb = Number(b.episodeLength) || 0;
-    const da = ea > 60 ? Math.abs(d - ea) : 999;
-    const db = eb > 60 ? Math.abs(d - eb) : 999;
-    // Предпочитаем записи с близкой длиной; при равенстве — где видео >= episodeLength (русский бампер в начале)
-    if (Math.abs(da - db) > 2) return da - db;
-    const pa = ea > 60 && d >= ea - 2 ? 0 : 1;
-    const pb = eb > 60 && d >= eb - 2 ? 0 : 1;
-    return pa - pb;
-  });
-  return compatible[0];
+  return sortBest(compatible)[0];
 }
 
 function shiftRange(r, delta, duration) {
   if (!r) return null;
+  const d = Number(duration) || 0;
   const start = Math.max(0, r.start + delta);
-  const end = duration > 60 ? Math.min(duration, r.end + delta) : (r.end + delta);
-  return end - start >= 20 ? { start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10 } : null;
+  const end = d > 60 ? Math.min(d, r.end + delta) : (r.end + delta);
+  const minDur = d > 60 && d <= 360 ? 14 : 20;
+  return end - start >= minDur ? { start: Math.round(start * 10) / 10, end: Math.round(end * 10) / 10 } : null;
 }
 
-function median(arr) {
-  const s = arr.slice().sort((a, b) => a - b);
-  const m = Math.floor(s.length / 2);
-  return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
-}
-
-// Если у свежей серии ещё нет своих меток на AniLibria/AniSkip, но в том же релизе минимум у 3 серий
-// эндинг стоит в одном и том же месте от конца (разброс <= 8 с) — можно безопасно вывести эндинг для текущей серии.
-// Опенинг так никогда не угадываем: длина пролога до опенинга меняется от серии к серии.
-function inferConsistentEnding(episodes) {
-  const samples = [];
-  for (const o of episodes || []) {
-    const dur = Number(o?.duration) || 0;
-    if (dur <= 180) continue;
-    const sk = skipFromLibriaEpisode(o);
-    if (!sk?.ending) continue;
-    const len = sk.ending.end - sk.ending.start;
-    if (len < 25 || len > 225) continue;
-    samples.push({ fromEnd: dur - sk.ending.start, len, dur });
+function computeDelta(refOp, refEd, refLen, knownOp, knownEd, dur) {
+  if (knownOp != null && refOp) {
+    const d = knownOp - refOp.start;
+    if (d >= -12 && d <= 48) return d;
   }
-  if (samples.length < 3) return null;
-  const fromEnds = samples.map((x) => x.fromEnd);
-  const lens = samples.map((x) => x.len);
-  const durs = samples.map((x) => x.dur);
-  if (Math.max(...fromEnds) - Math.min(...fromEnds) > 8) return null;
-  if (Math.max(...lens) - Math.min(...lens) > 8) return null;
-  return {
-    fromEnd: Math.round(median(fromEnds) * 10) / 10,
-    len: Math.round(median(lens) * 10) / 10,
-    duration: Math.round(median(durs)),
-  };
+  if (knownEd != null && refEd) {
+    const d = knownEd - refEd.start;
+    if (d >= -12 && d <= 48) return d;
+  }
+  if (dur > 60 && refLen > 60) {
+    const diff = dur - refLen;
+    if (Math.abs(diff) <= 1.2) return 0; // мелкая погрешность контейнера — не сдвигаем
+    if (diff > 1.2 && diff <= 38) return diff; // типичный бампер/преролл русской озвучки в начале серии
+    if (diff < -1.2 && diff >= -12) return diff;
+  }
+  return 0;
 }
 
-// Загружаем «сырые» данные AniSkip и строго совпадающей AniLibria (кэшируем без привязки к длительности озвучки)
-async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId }) {
+// Загружаем «сырые» данные AniSkip и AniLibria ПАРАЛЛЕЛЬНО (с дедупликацией и кэшем)
+async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId, episodesTotal = 0 }) {
   const key = `${Number(malId) || norm(orig || title)}|${Number(year) || 0}|${episode}`;
   const cached = rawSkipCache.get(key);
   if (cached && Date.now() - cached.at < TTL * 2) return cached.data;
+  if (inflightRawSkip.has(key)) return inflightRawSkip.get(key);
 
-  let aniSkip = null;
-  try {
-    const id = Number(malId) || await resolveMalId({ title, orig, alt, year });
-    if (id) {
-      // episodeLength=0 возвращает все подтверждённые метки серии, чтобы мы сами точно совместили их с бампером озвучки
-      const j = await fetchJson(`https://api.aniskip.com/v2/skip-times/${id}/${episode}?types[]=op&types[]=ed&episodeLength=0`, {}, 7000);
-      if (j && j.found && Array.isArray(j.results) && j.results.length) {
-        aniSkip = j.results;
+  const task = (async () => {
+    const aniSkipTask = (async () => {
+      try {
+        const id = Number(malId) || await resolveMalId({ title, orig, alt, year, episodesTotal });
+        if (!id) return { aniSkip: null, malId: null };
+        const j = await fetchJson(
+          `https://api.aniskip.com/v2/skip-times/${id}/${episode}?types[]=op&types[]=mixed-op&types[]=ed&types[]=mixed-ed&episodeLength=0`,
+          {},
+          4200,
+        );
+        const results = j && j.found && Array.isArray(j.results) && j.results.length ? j.results : null;
+        return { aniSkip: results, malId: id };
+      } catch {
+        return { aniSkip: null, malId: Number(malId) || null };
       }
+    })();
+
+    const libriaTask = (async () => {
+      try {
+        // Строгий порог 0.78: никогда не подставлять метки чужого тайтла/сезона!
+        const rel = await searchLibriaRelease({ title, orig, alt, year, episodesTotal }, 0.78);
+        const eps = Array.isArray(rel?.episodes) ? rel.episodes : [];
+        const ep = eps.find((o) => Number(o.ordinal) === episode);
+        const skip = skipFromLibriaEpisode(ep);
+        const inferredEnding = (!skip || !skip.ending) ? inferConsistentEnding(eps) : null;
+        if (skip || inferredEnding) {
+          return { skip, duration: Number(ep?.duration) || 0, inferredEnding };
+        }
+        return null;
+      } catch {
+        return null;
+      }
+    })();
+
+    const [aniRes, libRes] = await Promise.allSettled([aniSkipTask, libriaTask]);
+    const aniObj = aniRes.status === 'fulfilled' ? aniRes.value : { aniSkip: null, malId: Number(malId) || null };
+    const libria = libRes.status === 'fulfilled' ? libRes.value : null;
+
+    const data = { aniSkip: aniObj.aniSkip, libria, malId: aniObj.malId };
+    rawSkipCache.set(key, { at: Date.now(), data });
+    if (aniObj.malId && !malId) {
+      rawSkipCache.set(`${aniObj.malId}|${Number(year) || 0}|${episode}`, { at: Date.now(), data });
     }
-  } catch { /* AniSkip недоступен */ }
+    return data;
+  })().finally(() => { inflightRawSkip.delete(key); });
 
-  let libria = null;
-  const hasAniOp = aniSkip && aniSkip.some((r) => r.skipType === 'op');
-  const hasAniEd = aniSkip && aniSkip.some((r) => r.skipType === 'ed');
-  if (!hasAniOp || !hasAniEd) {
-    try {
-      // Строгий порог 0.78: никогда не подставлять метки чужого тайтла/сезона!
-      const rel = await searchLibriaRelease({ title, orig, alt, year }, 0.78);
-      const eps = Array.isArray(rel?.episodes) ? rel.episodes : [];
-      const ep = eps.find((o) => Number(o.ordinal) === episode);
-      const skip = skipFromLibriaEpisode(ep);
-      const inferredEnding = (!skip || !skip.ending) ? inferConsistentEnding(eps) : null;
-      if (skip || inferredEnding) libria = { skip, duration: Number(ep?.duration) || 0, inferredEnding };
-    } catch { /* игнор */ }
-  }
-
-  const data = { aniSkip, libria };
-  rawSkipCache.set(key, { at: Date.now(), data });
-  return data;
+  inflightRawSkip.set(key, task);
+  return task;
 }
 
-// Внешние таймкоды опенинга и эндинга (AniList -> AniSkip + строгий AniLibria) с компенсацией преролла/бампера
-async function lookupExternalSkipMarks({
-  title = '', orig = '', alt = '', episode = 1, duration = 0, year = 0, malId = 0, opStart = null, edStart = null,
+// Подробный добор таймкодов OP/ED с учётом источника/озвучки, длительности и преролла.
+// Возвращает { skip: { opening, ending } | null, malId: number | null, source: string | null }
+async function lookupExternalSkipMarksDetailed({
+  title = '', orig = '', alt = '', episode = 1, duration = 0, year = 0, malId = 0,
+  dub = '', source = '', episodesTotal = 0, opStart = null, edStart = null,
 } = {}) {
   const epNum = Number(episode);
-  if (!Number.isFinite(epNum) || epNum <= 0) return null;
+  if (!Number.isFinite(epNum) || epNum <= 0) return { skip: null, malId: Number(malId) || null, source: null };
   const dur = Number(duration) || 0;
   const knownOp = opStart !== null && opStart !== '' && Number.isFinite(Number(opStart)) ? Number(opStart) : null;
   const knownEd = edStart !== null && edStart !== '' && Number.isFinite(Number(edStart)) ? Number(edStart) : null;
 
-  const raw = await fetchRawExternalSkip({ title, orig, alt, episode: epNum, year, malId });
-  let opening = null;
-  let ending = null;
+  const raw = await fetchRawExternalSkip({ title, orig, alt, episode: epNum, year, malId, episodesTotal });
 
+  // Кандидат от AniSkip
+  let aniCandidate = null;
   if (raw.aniSkip) {
     const opEntry = pickBestAniSkipEntry(raw.aniSkip, 'op', dur);
     const edEntry = pickBestAniSkipEntry(raw.aniSkip, 'ed', dur);
     const aniOp = opEntry ? { start: Number(opEntry.interval.startTime), end: Number(opEntry.interval.endTime) } : null;
     const aniEd = edEntry ? { start: Number(edEntry.interval.startTime), end: Number(edEntry.interval.endTime) } : null;
     const refLen = Number(opEntry?.episodeLength || edEntry?.episodeLength) || 0;
-
-    // Вычисляем точный сдвиг преролла/бампера озвучки (например, +4 с у AniLibria, +12 с у других студий)
-    let delta = 0;
-    if (knownOp != null && aniOp && knownOp - aniOp.start >= -10 && knownOp - aniOp.start <= 45) {
-      delta = knownOp - aniOp.start;
-    } else if (knownEd != null && aniEd && knownEd - aniEd.start >= -10 && knownEd - aniEd.start <= 45) {
-      delta = knownEd - aniEd.start;
-    } else if (dur > 60 && refLen > 60) {
-      const diff = dur - refLen;
-      if (diff >= 1.5 && diff <= 42) delta = diff;
-      else if (diff <= -1.5 && diff >= -12) delta = diff;
+    const delta = computeDelta(aniOp, aniEd, refLen, knownOp, knownEd, dur);
+    const op = aniOp ? shiftRange(aniOp, delta, dur) : null;
+    const ed = aniEd ? shiftRange(aniEd, delta, dur) : null;
+    if (op || ed) {
+      aniCandidate = { opening: op, ending: ed, refLen, diff: dur > 60 && refLen > 60 ? Math.abs(dur - refLen) : 999 };
     }
-
-    if (aniOp) opening = shiftRange(aniOp, delta, dur);
-    if (aniEd) ending = shiftRange(aniEd, delta, dur);
   }
 
-  if ((!opening || !ending) && raw.libria?.skip) {
-    let delta = 0;
-    const libDur = raw.libria.duration;
-    let compatible = true;
-    if (dur > 60 && libDur > 60) {
-      const diff = dur - libDur;
-      if (Math.abs(diff) > 65) compatible = false;
-      else if (diff >= 1.5 && diff <= 42) delta = diff;
-      else if (diff <= -1.5 && diff >= -12) delta = diff;
-    }
+  // Кандидат от AniLibria
+  let libCandidate = null;
+  if (raw.libria?.skip) {
+    const libDur = Number(raw.libria.duration) || 0;
+    const compatible = !(dur > 60 && libDur > 60 && Math.abs(dur - libDur) > 65);
     if (compatible) {
-      if (!opening && raw.libria.skip.opening) opening = shiftRange(raw.libria.skip.opening, delta, dur);
-      if (!ending && raw.libria.skip.ending) ending = shiftRange(raw.libria.skip.ending, delta, dur);
+      const libOp = raw.libria.skip.opening || null;
+      const libEd = raw.libria.skip.ending || null;
+      const delta = computeDelta(libOp, libEd, libDur, knownOp, knownEd, dur);
+      const op = libOp ? shiftRange(libOp, delta, dur) : null;
+      const ed = libEd ? shiftRange(libEd, delta, dur) : null;
+      if (op || ed) {
+        libCandidate = { opening: op, ending: ed, refLen: libDur, diff: dur > 60 && libDur > 60 ? Math.abs(dur - libDur) : 999 };
+      }
     }
   }
 
+  // Приоритет источника:
+  // 1) Если пользователь смотрит AniLibria / AniLiberty — приоритет у родных меток AniLibria (0 с сдвига!)
+  // 2) Если видео-файл на Kodik/др. по длительности идеально совпадает с AniLibria (<= 2 с), а AniSkip сильно расходится (> 6 с) — тоже приоритет AniLibria
+  // 3) В остальных случаях приоритет у AniSkip, недостающее добираем из AniLibria
+  const isLibriaStream = /(libria|liberty|анилибр)/i.test(`${dub} ${source}`);
+  const preferLibria = !!libCandidate && (
+    isLibriaStream
+    || (!aniCandidate)
+    || (knownOp == null && knownEd == null && libCandidate.diff <= 2.0 && aniCandidate.diff > 6.0)
+  );
+
+  const primary = preferLibria ? libCandidate : aniCandidate;
+  const secondary = preferLibria ? aniCandidate : libCandidate;
+
+  let opening = primary?.opening || secondary?.opening || null;
+  let ending = primary?.ending || secondary?.ending || null;
+  let usedSource = null;
+
+  if (primary && (primary.opening || primary.ending)) {
+    const pName = preferLibria ? 'anilibria' : 'aniskip';
+    const filledFromSec = (!primary.opening && !!secondary?.opening) || (!primary.ending && !!secondary?.ending);
+    usedSource = filledFromSec ? 'mixed' : pName;
+  } else if (secondary && (secondary.opening || secondary.ending)) {
+    usedSource = preferLibria ? 'aniskip' : 'anilibria';
+  }
+
+  // Запасной вывод эндинга, если серия свежая, а у >= 3 серий того же релиза эндинг на одном и том же расстоянии от конца
   if (!ending && raw.libria?.inferredEnding && dur > 180) {
     const ie = raw.libria.inferredEnding;
     if (Math.abs(dur - ie.duration) <= 65) {
       const start = Math.max(0, Math.round((dur - ie.fromEnd) * 10) / 10);
       const end = Math.min(dur, Math.round((start + ie.len) * 10) / 10);
-      if (end - start >= 25) ending = { start, end };
+      if (end - start >= 22) {
+        ending = { start, end };
+        usedSource = usedSource || 'inferred';
+      }
     }
   }
 
-  return sanitizeSkipMarks({ opening, ending }, dur);
+  const skip = sanitizeSkipMarks({ opening, ending }, dur);
+  return { skip, malId: raw.malId || Number(malId) || null, source: skip ? usedSource : null };
+}
+
+async function lookupExternalSkipMarks(params = {}) {
+  const res = await lookupExternalSkipMarksDetailed(params);
+  return res.skip;
 }
 
 module.exports = {
   findFallbackEpisodes,
   lookupExternalSkipMarks,
+  lookupExternalSkipMarksDetailed,
   parseTitleMeta,
   compareTitles,
   resolveMalId,

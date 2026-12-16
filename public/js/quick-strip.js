@@ -144,28 +144,36 @@ function isFloating(mode) {
   return FLOATING_MODES.has(mode);
 }
 
+const AUTH_HIDDEN_SCREENS = new Set(['auth', 'signup', 'verify', 'restore', 'restore-verify', 'social-register']);
+const FLOAT_HIDDEN_SCREENS = new Set(['comments', 'replies', 'collection-editor']);
+
 function computeMode() {
   if (!prefs.get('QUICK_STRIP_ENABLED')) return 'hidden';
   const listId = activeListId();
   if (!auth.loggedIn && listId !== 'custom') return 'hidden';
-  if (currentScreen === 'auth') return 'hidden';
+  if (AUTH_HIDDEN_SCREENS.has(currentScreen)) return 'hidden';
   if (document.querySelector('.player-overlay:not(.mini)')) return 'hidden';
   const pos = getQuickStripPos();
-  if (pos !== 'auto') return pos;
-  const root = document.documentElement;
-  const rawW = Math.round(window.visualViewport?.width || window.innerWidth || 0);
-  const nav = root.dataset.nav || 'side';
-  if (nav === 'side') {
-    // На узком экране (<= 720px без ТВ-режима) боковая панель схлопывается в нижнюю — выводим выезжающую полосу слева
-    if (rawW <= 720 && !root.classList.contains('tv-mode')) return 'left';
-    return 'rail';
-  }
-  if (nav === 'top') {
-    if (rawW < 640) return 'left';
-    return 'topnav';
-  }
-  // bottom / dock / capsule (включая вертикальный и горизонтальный телефон) — выезжающая стеклянная полоса слева
-  return 'left';
+  const resolveMode = () => {
+    if (pos !== 'auto') return pos;
+    const root = document.documentElement;
+    const rawW = Math.round(window.visualViewport?.width || window.innerWidth || 0);
+    const nav = root.dataset.nav || 'side';
+    if (nav === 'side') {
+      // На узком экране (<= 720px без ТВ-режима) боковая панель схлопывается в нижнюю — выводим выезжающую полосу слева
+      if (rawW <= 720 && !root.classList.contains('tv-mode')) return 'left';
+      return 'rail';
+    }
+    if (nav === 'top') {
+      if (rawW < 640) return 'left';
+      return 'topnav';
+    }
+    // bottom / dock / capsule (включая вертикальный и горизонтальный телефон) — выезжающая стеклянная полоса слева
+    return 'left';
+  };
+  const mode = resolveMode();
+  if (isFloating(mode) && FLOAT_HIDDEN_SCREENS.has(currentScreen)) return 'hidden';
+  return mode;
 }
 
 function hidePopover() {

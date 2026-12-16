@@ -1,5 +1,5 @@
 // Общие элементы интерфейса: релизы, карточки, комментарии и т. п.
-import { h, icon, bump, rollTo, flySend, nudge, iconButton, img, toast, dialog, sheet, prompt, confirmDialog, hintOnce, animationsOff, localSize, cssZoom } from '../ui.js';
+import { h, icon, bump, rollTo, flySend, nudge, iconButton, img, toast, dialog, sheet, prompt, confirmDialog, hintOnce, animationsOff, localSize, cssZoom, copyText } from '../ui.js';
 import { bellIcon, eyeIcon } from '../lottie.js';
 import { A, auth, prefetchRelease, dropPrefetchedRelease, patchCachedRelease } from '../api.js';
 import { t, tp } from '../store.js';
@@ -624,19 +624,17 @@ function commentMenu(c, kind, prefix, { onEdited, onDeleted } = {}) {
   if (c.is_deleted) return;
   const mine = auth.profileId && c.profile?.id === auth.profileId;
   sheet('Комментарий', [
-    { label: 'Скопировать', icon: 'ic_copy', onClick: () => { navigator.clipboard?.writeText(c.message || ''); toast('Скопировано', { ok: true }); } },
+    { label: 'Скопировать', icon: 'ic_copy', onClick: () => copyText(c.message || '').then((ok) => toast(ok ? 'Скопировано' : t('error_load'), ok ? { ok: true } : undefined)) },
     mine ? {
       label: 'Редактировать', icon: 'ic_edit_outline',
       onClick: async () => {
         const text = await prompt('Редактировать', { value: c.message, multiline: true, okLabel: 'Сохранить' });
         if (text == null) return;
-        const fn = kind === 'collection' ? (id, b) => A.api?.post(`collection/comment/edit/${id}`, b) : null;
         try {
           const path = `${prefix}/comment/edit/${c.id}`;
           const { api } = await import('../api.js');
           const r = await api.post(path, { message: text, spoiler: !!c.is_spoiler });
           if (r.code === 0) { c.message = text; c.is_edited = true; onEdited && onEdited(); toast('Сохранено', { ok: true }); } else toast(t('error_load'));
-          void fn;
         } catch { toast(t('error_load')); }
       },
     } : null,
