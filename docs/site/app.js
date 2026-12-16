@@ -4,7 +4,7 @@
   'use strict';
   const REPO = 'Naviuki/navixone';
   const API = 'https://api.github.com/repos/' + REPO;
-  const CACHE_KEY = 'navixone-site-release-v2'; // v2 — файл платформы из последнего релиза, где он есть
+  const CACHE_KEY = 'navixone-site-release-v3'; // v3 — файл платформы + список релизов для ченджлога
   const CACHE_MS = 30 * 60 * 1000; // без входа GitHub отвечает одному адресу до 60 раз в час
   const $ = (s, el = document) => el.querySelector(s);
   const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -63,6 +63,14 @@
       apk: pick(isApk),
       downloads,
       stars: repo ? repo.stargazers_count : null,
+      recent: published.slice(0, 6).map((r) => ({
+        ver: r.tag_name.replace(/^v/, ''),
+        tag: r.tag_name,
+        name: (r.name || r.tag_name).replace(/^v?\d+\.\d+\.\d+\s*[-—·]?\s*/i, '').trim(),
+        date: r.published_at,
+        url: r.html_url,
+        body: r.body || '',
+      })),
     };
     store.set(data);
     return data;
@@ -93,6 +101,116 @@
       const li = $('[data-downloads]');
       if (li) { $('span', li).textContent = nf.format(d.downloads) + ' ' + words[plural.select(d.downloads)]; li.hidden = false; }
     }
+    syncChangelog(d.recent);
+  }
+
+  function formatFullDate(iso) {
+    if (!iso) return '';
+    return new Date(iso).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }).replace(/\s*г\.?$/, '');
+  }
+
+  function extractReleaseBullets(markdown) {
+    const out = [];
+    for (const raw of (markdown || '').split(/\r?\n/)) {
+      const m = raw.match(/^\s*[-*]\s+(.+)/);
+      if (m && m[1].trim().length > 4) {
+        out.push(m[1].replace(/\*\*/g, '').replace(/`/g, '').trim());
+      }
+      if (out.length >= 6) break;
+    }
+    return out;
+  }
+
+  function cmpVer(a, b) {
+    const pa = String(a || '').split('.').map((n) => parseInt(n, 10) || 0);
+    const pb = String(b || '').split('.').map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < Math.max(pa.length, pb.length); i++) {
+      const d = (pa[i] || 0) - (pb[i] || 0);
+      if (d !== 0) return d;
+    }
+    return 0;
+  }
+
+  function syncChangelog(recent) {
+    const list = $('[data-changelog-list]');
+    if (!list || !Array.isArray(recent) || !recent.length) return;
+    const topStaticVer = list.querySelector('[data-release-ver]')?.dataset.releaseVer || '0.0.0';
+    const toAdd = [];
+    for (const rel of recent) {
+      const existing = list.querySelector(`[data-release-ver="${CSS.escape(rel.ver)}"]`);
+      if (existing) {
+        const link = $('.release-foot a', existing);
+        if (link && rel.url) link.href = rel.url;
+        const dateEl = $('.release-date', existing);
+        if (dateEl && rel.date) dateEl.textContent = formatFullDate(rel.date);
+        continue;
+      }
+      if (cmpVer(rel.ver, topStaticVer) > 0 && toAdd.length < 3) {
+        const bullets = extractReleaseBullets(rel.body);
+        if (bullets.length) toAdd.push({ rel, bullets });
+      }
+    }
+    for (const { rel, bullets } of toAdd.reverse()) {
+      const details = document.createElement('details');
+      details.className = 'release-item';
+      details.dataset.releaseVer = rel.ver;
+      details.open = true;
+
+      const summary = document.createElement('summary');
+      const sum = document.createElement('span');
+      sum.className = 'release-sum';
+      const verEl = document.createElement('span');
+      verEl.className = 'release-ver';
+      verEl.textContent = 'v' + rel.ver;
+      const titleEl = document.createElement('span');
+      titleEl.className = 'release-title';
+      titleEl.textContent = rel.name || 'Новый релиз';
+      sum.append(verEl, titleEl);
+
+      const dateEl = document.createElement('span');
+      dateEl.className = 'release-date';
+      dateEl.textContent = formatFullDate(rel.date);
+      summary.append(sum, dateEl);
+
+      const body = document.createElement('div');
+      body.className = 'release-body';
+      const group = document.createElement('div');
+      group.className = 'release-group';
+      const h4 = document.createElement('h4');
+      h4.textContent = 'Что нового';
+      const ul = document.createElement('ul');
+      for (const b of bullets) {
+        const li = document.createElement('li');
+        li.textContent = b;
+        ul.append(li);
+      }
+      group.append(h4, ul);
+
+      const foot = document.createElement('p');
+      foot.className = 'release-foot';
+      const a = document.createElement('a');
+      a.className = 'link';
+      a.href = rel.url || ('https://github.com/' + REPO + '/releases/tag/' + rel.tag);
+      a.textContent = 'Открыть релиз v' + rel.ver + ' на GitHub';
+      foot.append(a);
+
+      body.append(group, foot);
+      details.append(summary, body);
+      $$('.release-item[open]', list).forEach((el) => { el.open = false; });
+      list.prepend(details);
+    }
+  }
+
+  /* ---------- Бейдж сборки GitHub Actions ---------- */
+  const ciImg = $('[data-ci-img]');
+  const ciFallback = $('[data-ci-fallback]');
+  if (ciImg && ciFallback) {
+    const showFallback = () => {
+      ciImg.hidden = true;
+      ciFallback.hidden = false;
+    };
+    ciImg.addEventListener('error', showFallback);
+    if (ciImg.complete && ciImg.naturalWidth === 0) showFallback();
   }
 
   loadRelease().then(applyRelease).catch((e) => console.warn('[anix-site] релиз не загрузился, ссылки ведут на страницу релиза:', e));
@@ -224,7 +342,7 @@
 
   /* ---------- Проявление при прокрутке ---------- */
   if (!reduceMotion && 'IntersectionObserver' in window) {
-    const items = $$('.sec-head, .feature, .card, .dl-card, .table-wrap, .faq, .final-in')
+    const items = $$('.sec-head, .feature, .card, .dl-card, .table-wrap, .changelog-list, .faq, .final-in')
       .filter((el) => el.getBoundingClientRect().top > innerHeight); // то, что уже на экране, не прячем
     const io = new IntersectionObserver((entries) => {
       for (const en of entries) if (en.isIntersecting) { en.target.classList.add('in'); io.unobserve(en.target); }

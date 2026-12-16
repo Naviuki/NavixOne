@@ -65,6 +65,7 @@
         <a href="#features">Возможности</a>
         <a href="#screens">Скриншоты</a>
         <a href="#download">Скачать</a>
+        <a href="#changelog">Изменения</a>
         <a href="#faq">Вопросы</a>
       </nav>
       <a class="btn btn-ghost btn-sm" href="https://github.com/Naviuki/navixone" data-gh-link>
@@ -81,11 +82,17 @@
       <div class="hero-glow" aria-hidden="true"></div>
       <div class="wrap hero-in">
         <div class="hero-copy">
-          <a class="pill" href="https://github.com/Naviuki/navixone/releases/latest" data-release-link>
-            <span class="pill-dot" aria-hidden="true"></span>
-            <span>Версия <b data-version>1.3.0</b><span data-date></span></span>
-            <svg class="ico ico-xs"><use href="#i-arrow"/></svg>
-          </a>
+          <div class="hero-meta-row">
+            <a class="pill" href="https://github.com/Naviuki/navixone/releases/latest" data-release-link>
+              <span class="pill-dot" aria-hidden="true"></span>
+              <span>Версия <b data-version>1.2.8</b><span data-date></span></span>
+              <svg class="ico ico-xs"><use href="#i-arrow"/></svg>
+            </a>
+            <a class="ci-badge" href="https://github.com/Naviuki/navixone/actions/workflows/release.yml" target="_blank" rel="noopener noreferrer" data-ci-badge aria-label="Статус сборки GitHub Actions">
+              <img src="https://github.com/Naviuki/navixone/actions/workflows/release.yml/badge.svg" alt="Статус сборки GitHub Actions" height="20" referrerpolicy="no-referrer" data-ci-img>
+              <span class="ci-fallback" hidden data-ci-fallback>GitHub Actions · сборки</span>
+            </a>
+          </div>
           <h1>Anixart на&nbsp;компьютере, телефоне и&nbsp;ТВ. <span class="grad">Только удобнее.</span></h1>
           <p class="lead">NavixOne (коротко — Navix): тот же каталог, аккаунт, закладки и история, что в Anixart. Плюс своё: картинка чётче
             благодаря нейросети, генератор кадров v6, режим Android TV, «Смотреть вместе» с друзьями, мини-плеер и AI-помощник.</p>
@@ -278,9 +285,13 @@
                 <img src="site/img/release-960.webp" width="960" height="601" loading="lazy" alt="Страница аниме с кнопкой «Продолжить»">
                 <span class="slide-cap">Страница аниме</span>
               </button>
-              <button class="slide shot" type="button" data-zoom="site/img/player-1600.webp" data-caption="Плеер: озвучка, серия и плеер сверху, меню настроек справа">
-                <img src="site/img/player-960.webp" width="960" height="601" loading="lazy" alt="Плеер с открытым меню настроек">
+              <button class="slide shot" type="button" data-zoom="site/img/player-1600.webp" data-caption="Плеер v1.2.8: выбор озвучки и серии, быстрый пропуск опенинга, меню настроек">
+                <img src="site/img/player-960.webp" width="960" height="600" loading="lazy" alt="Плеер NavixOne с открытым меню настроек и кнопкой пропуска опенинга">
                 <span class="slide-cap">Плеер</span>
+              </button>
+              <button class="slide shot" type="button" data-zoom="site/img/settings-1600.webp" data-caption="Конструктор интерфейса плеера с пресетами и живым предпросмотром">
+                <img src="site/img/settings-960.webp" width="960" height="600" loading="lazy" alt="Настройки NavixOne: конструктор интерфейса плеера, пресеты и масштаб">
+                <span class="slide-cap">Конструктор плеера</span>
               </button>
               <button class="slide shot" type="button" data-zoom="site/img/upscale-1600.webp" data-caption="Улучшение картинки: слева исходный кадр, справа улучшенный">
                 <img src="site/img/upscale-960.webp" width="960" height="600" loading="lazy" alt="Кадр, разделённый на исходный и улучшенный">
@@ -329,6 +340,12 @@
               <span class="slide-cap">Смотреть вместе</span>
             </button>
           </div>
+          <div class="phone-land-wrap">
+            <button class="phone-btn phone-land-btn" type="button" data-zoom="site/img/mobile-player-1600.webp" data-caption="Мобильный плеер: быстрые кнопки перемотки, переключение серий и смена озвучки">
+              <span class="phone phone-land"><img src="site/img/mobile-player-960.webp" width="960" height="444" loading="lazy" alt="Мобильный плеер на Android в горизонтальном режиме"></span>
+              <span class="slide-cap">Мобильный плеер (горизонтальный режим)</span>
+            </button>
+          </div>
         </div>
       </div>
     </section>
@@ -351,7 +368,7 @@
               <tr><th scope="row">Мини-плеер и «Картинка в картинке»</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
               <tr><th scope="row">Смотреть вместе (общие комнаты)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
               <tr><th scope="row">Улучшение картинки</th><td>WebGPU + NVIDIA RTX</td><td>Anime4K + резкость</td></tr>
-              <tr><th scope="row">Генератор кадров v2 (2× / 60 / Авто)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="no" aria-label="нет">—</span></td></tr>
+              <tr><th scope="row">Генератор кадров v6 (2× / 60 / Авто)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="no" aria-label="нет">—</span></td></tr>
               <tr><th scope="row">Режим Android TV и управление пультом</th><td><span class="yes" aria-label="есть"></span></td><td>Android TV (авто)</td></tr>
               <tr><th scope="row">AI-помощник (Gemini, OpenRouter/Ollama, Claude на ПК)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
               <tr><th scope="row">Горячие клавиши, mpv / VLC, статус в Discord</th><td><span class="yes" aria-label="есть"></span></td><td>клавиатура</td></tr>
@@ -366,7 +383,7 @@
       <div class="wrap">
         <header class="sec-head sec-center">
           <p class="eyebrow">Скачать</p>
-          <h2>Последняя версия — <span data-version>1.3.0</span></h2>
+          <h2>Последняя версия — <span data-version>1.2.8</span></h2>
           <p class="sub">Все версии бесплатные и обновляются сами: приложение покажет, что нового, и обновится по кнопке.</p>
         </header>
         <div class="dl-grid">
@@ -415,8 +432,145 @@
       </div>
     </section>
 
+    <!-- История изменений и ченджлог -->
+    <section class="section" id="changelog">
+      <div class="wrap wrap-narrow">
+        <header class="sec-head sec-head-row">
+          <div>
+            <p class="eyebrow">Ченджлог</p>
+            <h2>История изменений</h2>
+            <p class="sub">Основные обновления, улучшения интерфейса и исправления последних релизов NavixOne.</p>
+          </div>
+          <a class="link" href="https://github.com/Naviuki/navixone/blob/main/CHANGELOG.md">Полный CHANGELOG.md<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+        </header>
+
+        <div class="changelog-list" data-changelog-list>
+          <details class="release-item" open data-release-ver="1.2.8">
+            <summary>
+              <span class="release-sum">
+                <span class="release-ver">v1.2.8</span>
+                <span class="release-title">Плеер, конструктор интерфейса и 60 FPS</span>
+              </span>
+              <span class="release-date">15 декабря 2026</span>
+            </summary>
+            <div class="release-body">
+              <div class="release-group">
+                <h4>Плеер, апскейл и «Смотреть вместе»</h4>
+                <ul>
+                  <li><b>Конструктор интерфейса плеера и мобильное управление:</b> живой предпросмотр, пресеты («Как в YouTube», «Как на ПК», «Мобильный», «Кинотеатр», «Pro»), настройка масштаба кнопок и скрытие панели плеера по касанию.</li>
+                  <li><b>Сохранение скорости и качества:</b> выбранные скорость воспроизведения и разрешение не сбрасываются при смене озвучки или источника.</li>
+                  <li><b>Точная синхронизация:</b> быстрый перенос прогресса между ПК, веб-версией, Android и iOS и выровненный тайминг и озвучка в «Смотреть вместе».</li>
+                  <li><b>Быстрый пропуск OP/ED и шторка сравнения:</b> параллельный добор таймкодов и корректный разделитель «Оригинал / Улучшено».</li>
+                </ul>
+              </div>
+              <div class="release-group">
+                <h4>Дизайн и 60 FPS на Android</h4>
+                <ul>
+                  <li><b>Бесшовный дизайн и нейтральное выделение:</b> сглажены стыки на страницах релиза, профиля и серий; без «Жидкого стекла» активная вкладка оформлена в спокойном цвете панели.</li>
+                  <li><b>Плавность прокрутки и стекла:</b> <code>content-visibility</code> и изоляция раскладки в настройках, покадровое обновление ползунков и автопауза сезонных эффектов во время скролла.</li>
+                </ul>
+              </div>
+              <p class="release-foot">
+                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.8">Открыть релиз v1.2.8 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+              </p>
+            </div>
+          </details>
+
+          <details class="release-item" data-release-ver="1.2.7">
+            <summary>
+              <span class="release-sum">
+                <span class="release-ver">v1.2.7</span>
+                <span class="release-title">TensorRT, устойчивый вход и авторелиз</span>
+              </span>
+              <span class="release-date">13 декабря 2026</span>
+            </summary>
+            <div class="release-body">
+              <div class="release-group">
+                <h4>Основные изменения</h4>
+                <ul>
+                  <li><b>Мгновенное переключение апскейлера:</b> обновление статуса и отрисовка улучшенного кадра TensorRT/WebGPU на паузе и при перемотке, исправлена гонка текстур в Electron.</li>
+                  <li><b>Надёжная авторизация и зеркала:</b> автосинхронизация подписи по времени сервера, 4 зеркала API Anixart и переключение сервера с экрана входа.</li>
+                  <li><b>Облегчённый старт:</b> ленивая загрузка <code>hls.min.js</code> и вторичных экранов, кэш байткода V8 (−40…80 МБ ОЗУ) и дозапуск недостающих платформ в CI.</li>
+                </ul>
+              </div>
+              <p class="release-foot">
+                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.7">Открыть релиз v1.2.7 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+              </p>
+            </div>
+          </details>
+
+          <details class="release-item" data-release-ver="1.2.6">
+            <summary>
+              <span class="release-sum">
+                <span class="release-ver">v1.2.6</span>
+                <span class="release-title">Встроенный TensorRT, Linux и восстановление iOS</span>
+              </span>
+              <span class="release-date">11 декабря 2026</span>
+            </summary>
+            <div class="release-body">
+              <div class="release-group">
+                <h4>Основные изменения</h4>
+                <ul>
+                  <li><b>NVIDIA TensorRT из коробки:</b> автоматическая сборка <code>anix-trt.exe</code> в Windows-релизах и уточнённая проверка видеокарты для WebGPU на Linux Dawn.</li>
+                  <li><b>Плавность на Linux и слабых ПК:</b> убран принудительный программный рендер на Linux, добавлено умное автоопределение «Жидкого стекла».</li>
+                  <li><b>iOS и навигация:</b> исключён белый экран после сворачивания, добавлены «История» и «Моя вкладка» в быструю ленту, живой предпросмотр кнопок навигации.</li>
+                </ul>
+              </div>
+              <p class="release-foot">
+                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.6">Открыть релиз v1.2.6 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+              </p>
+            </div>
+          </details>
+
+          <details class="release-item" data-release-ver="1.2.5">
+            <summary>
+              <span class="release-sum">
+                <span class="release-ver">v1.2.5</span>
+                <span class="release-title">Кастомизация панелей и точные индикаторы</span>
+              </span>
+              <span class="release-date">9 декабря 2026</span>
+            </summary>
+            <div class="release-body">
+              <div class="release-group">
+                <h4>Основные изменения</h4>
+                <ul>
+                  <li><b>Гибкая «Быстрая лента» и «Продолжить просмотр»:</b> произвольное расположение, независимый масштаб (75–140%), закрепление и скрытие в стеклянный язычок на любых экранах.</li>
+                  <li><b>Идеальное выравнивание:</b> точный расчёт скользящих индикаторов при любом масштабе интерфейса (80–130%) и очистка ресурсов при смене экранов.</li>
+                </ul>
+              </div>
+              <p class="release-foot">
+                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.5">Открыть релиз v1.2.5 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+              </p>
+            </div>
+          </details>
+
+          <details class="release-item" data-release-ver="1.2.4">
+            <summary>
+              <span class="release-sum">
+                <span class="release-ver">v1.2.4</span>
+                <span class="release-title">Адаптивность доков, жесты и сборка Apple</span>
+              </span>
+              <span class="release-date">8 декабря 2026</span>
+            </summary>
+            <div class="release-body">
+              <div class="release-group">
+                <h4>Основные изменения</h4>
+                <ul>
+                  <li><b>Доки и поворот экрана:</b> компактные пропорции нижней панели, режим круглых значков, парящая капсула «Продолжить просмотр» и сохранение геометрии при повороте экрана.</li>
+                  <li><b>Производительность и CI:</b> предпрогрев статики с Brotli, мгновенный отклик касаний и стабильная сборка macOS + iOS в GitHub Actions.</li>
+                </ul>
+              </div>
+              <p class="release-foot">
+                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.4">Открыть релиз v1.2.4 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+              </p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
     <!-- Вопросы -->
-    <section class="section" id="faq">
+    <section class="section section-alt" id="faq">
       <div class="wrap wrap-narrow">
         <header class="sec-head">
           <p class="eyebrow">Вопросы</p>

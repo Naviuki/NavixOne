@@ -124,7 +124,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
@@ -140,7 +140,15 @@ jobs:
           $ErrorActionPreference = 'Stop'
           for ($i = 1; $i -le 3; $i++) {
             try {
-              if (Test-Path package-lock.json) { npm ci } else { npm install --no-audit --no-fund }
+              if (Test-Path package-lock.json) {
+                npm ci
+                if ($LASTEXITCODE -ne 0) {
+                  Write-Warning "npm ci завершился с кодом $LASTEXITCODE — пробую npm install..."
+                  npm install --no-audit --no-fund
+                }
+              } else {
+                npm install --no-audit --no-fund
+              }
               if ($LASTEXITCODE -eq 0) { break }
             } catch {}
             if ($i -eq 3) { exit 1 }
@@ -200,6 +208,10 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
+          if (-not (Test-Path build/icon.ico)) {
+            $svg = if (Test-Path build/icon.svg) { 'build/icon.svg' } else { 'docs/site/icon.svg' }
+            if (Test-Path $svg) { node tools/build-icons.mjs $svg }
+          }
           for ($i = 1; $i -le 2; $i++) {
             if (Test-Path release) { Remove-Item -Recurse -Force release }
             npx electron-builder --win nsis msi --x64 --publish never
@@ -236,7 +248,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
@@ -249,7 +261,7 @@ jobs:
       - name: Установка зависимостей
         run: |
           for i in 1 2 3; do
-            if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi && break
+            if [ -f package-lock.json ]; then npm ci || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi && break
             [ "$i" -eq 3 ] && exit 1
             sleep $((5 * i))
           done
@@ -263,6 +275,13 @@ jobs:
           fi
       - name: Сборка Linux (.AppImage, .deb, .rpm, .pacman, .tar.gz)
         run: |
+          if [ ! -d build/icons ] || [ ! -f build/icons/512x512.png ]; then
+            svg="build/icon.svg"; [ -f "$svg" ] || svg="docs/site/icon.svg"
+            if [ -f "$svg" ]; then
+              command -v rsvg-convert >/dev/null 2>&1 || (sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends librsvg2-bin)
+              node tools/build-icons.mjs "$svg"
+            fi
+          fi
           for i in 1 2; do
             rm -rf release
             npx electron-builder --linux AppImage deb rpm pacman tar.gz --x64 --publish never && break
@@ -368,7 +387,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron, electron-builder и XcodeGen
         uses: actions/cache@v4
         with:
@@ -393,7 +412,7 @@ jobs:
         continue-on-error: true
         run: |
           for i in 1 2 3; do
-            if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi && break
+            if [ -f package-lock.json ]; then npm ci || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi && break
             [ "$i" -eq 3 ] && exit 1
             sleep $((5 * i))
           done
@@ -405,6 +424,15 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
           set -euo pipefail
+          if [ ! -f build/icon.icns ]; then
+            svg="build/icon.svg"; [ -f "$svg" ] || svg="docs/site/icon.svg"
+            if [ -f "$svg" ]; then
+              if ! command -v rsvg-convert >/dev/null 2>&1 && ! command -v resvg >/dev/null 2>&1 && ! command -v magick >/dev/null 2>&1; then
+                HOMEBREW_NO_AUTO_UPDATE=1 brew install librsvg
+              fi
+              node tools/build-icons.mjs "$svg"
+            fi
+          fi
           for i in 1 2; do
             for vol in /Volumes/NavixOne*; do
               [ -d "$vol" ] && hdiutil detach -force "$vol" >/dev/null 2>&1 || true
@@ -524,7 +552,7 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: 24
-          cache: npm
+          cache: ${{ hashFiles('package-lock.json') != '' && 'npm' || '' }}
       - name: Кэш Electron и electron-builder
         uses: actions/cache@v4
         with:
@@ -548,7 +576,7 @@ jobs:
         continue-on-error: true
         run: |
           for i in 1 2 3; do
-            if [ -f package-lock.json ]; then npm ci; else npm install --no-audit --no-fund; fi && break
+            if [ -f package-lock.json ]; then npm ci || npm install --no-audit --no-fund; else npm install --no-audit --no-fund; fi && break
             [ "$i" -eq 3 ] && exit 1
             sleep $((5 * i))
           done
@@ -560,6 +588,15 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: false
         run: |
           set -euo pipefail
+          if [ ! -f build/icon.icns ]; then
+            svg="build/icon.svg"; [ -f "$svg" ] || svg="docs/site/icon.svg"
+            if [ -f "$svg" ]; then
+              if ! command -v rsvg-convert >/dev/null 2>&1 && ! command -v resvg >/dev/null 2>&1 && ! command -v magick >/dev/null 2>&1; then
+                HOMEBREW_NO_AUTO_UPDATE=1 brew install librsvg
+              fi
+              node tools/build-icons.mjs "$svg"
+            fi
+          fi
           for i in 1 2; do
             for vol in /Volumes/NavixOne*; do
               [ -d "$vol" ] && hdiutil detach -force "$vol" >/dev/null 2>&1 || true
