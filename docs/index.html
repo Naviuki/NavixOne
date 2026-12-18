@@ -503,7 +503,7 @@
 
         <nav class="build-nav" aria-label="Перейти к сборке" hidden></nav>
         <div class="dl-grid" tabindex="0" role="region" aria-label="Скачать для платформ">
-          <article class="dl-card" data-platform="win">
+          <article class="dl-card" id="win" data-platform="win">
             <div class="dl-head">
               <h3><svg class="ico" aria-hidden="true"><use href="#i-windows"/></svg>Windows</h3>
               <p class="muted">Windows 10 или 11, 64-бит</p>
@@ -518,7 +518,7 @@
             <p class="dl-note">SmartScreen: <b>«Подробнее»</b>, затем <b>«Выполнить в любом случае»</b>. Подписи нет, она платная.</p>
           </article>
 
-          <article class="dl-card" data-platform="mac">
+          <article class="dl-card" id="mac" data-platform="mac">
             <div class="dl-head">
               <h3><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg>macOS</h3>
               <p class="muted">Apple Silicon и Intel</p>
@@ -533,7 +533,7 @@
             <p class="dl-note">Перетащите в «Программы». Если не запускается: <code>xattr -cr /Applications/NavixOne.app</code></p>
           </article>
 
-          <article class="dl-card" data-platform="linux">
+          <article class="dl-card" id="linux" data-platform="linux">
             <div class="dl-head">
               <h3><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg>Linux</h3>
               <p class="muted">Дистрибутивы x64</p>
@@ -551,7 +551,7 @@
             <p class="dl-note">AppImage: <code>chmod +x NavixOne-*.AppImage &amp;&amp; ./NavixOne-*.AppImage</code>. Для остальных пакетов обычная установка.</p>
           </article>
 
-          <article class="dl-card" data-platform="android">
+          <article class="dl-card" id="android" data-platform="android">
             <div class="dl-head">
               <h3><svg class="ico" aria-hidden="true"><use href="#i-android"/></svg>Android и Android TV</h3>
               <p class="muted">Android 11 и новее</p>
@@ -563,7 +563,7 @@
             <p class="dl-note">Разрешите установку из браузера один раз. На Android TV кинотеатральный режим включается сам.</p>
           </article>
 
-          <article class="dl-card" data-platform="ios">
+          <article class="dl-card" id="ios" data-platform="ios">
             <div class="dl-head">
               <h3><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg>iOS и iPadOS</h3>
               <p class="muted">iOS 15 и новее</p>

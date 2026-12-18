@@ -299,6 +299,30 @@
     }
   }
 
+  /* ---------- Ссылки на конкретную сборку: #win, #mac, #linux, #android, #ios ---------- */
+  const ALL_PLATFORMS = ['win', 'mac', 'linux', 'android', 'ios'];
+  const pickPlatform = () => {
+    const key = location.hash.replace(/^#/, '').toLowerCase();
+    const card = ALL_PLATFORMS.includes(key) ? $(`.dl-card[data-platform="${key}"]`) : null;
+    // выбранная из README сборка важнее автоопределённой платформы — две карточки не подсвечиваем
+    $$('.dl-card').forEach((c) => {
+      c.classList.toggle('picked', c === card);
+      c.classList.toggle('suggested', c.dataset.platform === suggested && (!card || c === card));
+    });
+    return card;
+  };
+  const initialPick = pickPlatform();
+  if (initialPick && document.fonts && document.fonts.ready) {
+    // после загрузки шрифтов высота блоков выше меняется — доводим якорь до карточки
+    document.fonts.ready.then(() => {
+      if (location.hash) pickPlatform()?.scrollIntoView({ block: 'start', behavior: 'auto' });
+    });
+  }
+  addEventListener('hashchange', () => {
+    const card = pickPlatform();
+    if (card) scrollToEl(card, card);
+  });
+
   /* ---------- Кнопки «Скачать» и «наверх» ---------- */
   const scrollToEl = (el, focusEl) => {
     const smooth = !matchMedia('(prefers-reduced-motion: reduce)').matches;

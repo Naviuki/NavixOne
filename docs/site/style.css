@@ -675,15 +675,16 @@ code {
 .dl-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: var(--space-md); }
 .dl-card { grid-column: span 2; display: flex; flex-direction: column; gap: var(--space-md); min-width: 0; padding: 20px; border: 1px solid var(--color-rule); border-radius: var(--radius-card); background: var(--color-paper-2); color: var(--color-ink); }
 .dl-card:nth-child(4), .dl-card:nth-child(5) { grid-column: span 3; }
-.dl-card.suggested { border-color: color-mix(in srgb, var(--color-accent) 60%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent); }
-.dl-card.suggested .btn-outline { background: var(--color-primary); border-color: transparent; color: var(--color-primary-ink); }
-.dl-card.suggested .btn-outline:hover { background: var(--color-primary-hover); }
-.dl-card.suggested .btn-outline .btn-txt > small { color: var(--color-primary-ink); opacity: 0.78; }
+.dl-card.suggested, .dl-card.picked { border-color: color-mix(in srgb, var(--color-accent) 60%, transparent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 28%, transparent); }
+.dl-card.suggested .btn-outline, .dl-card.picked .btn-outline { background: var(--color-primary); border-color: transparent; color: var(--color-primary-ink); }
+.dl-card.suggested .btn-outline:hover, .dl-card.picked .btn-outline:hover { background: var(--color-primary-hover); }
+.dl-card.suggested .btn-outline .btn-txt > small, .dl-card.picked .btn-outline .btn-txt > small { color: var(--color-primary-ink); opacity: 0.78; }
 .dl-head { display: flex; flex-direction: column; gap: 4px; }
 .dl-head h3 { display: flex; align-items: center; gap: 10px; font-size: 19px; line-height: 1.25; }
 .dl-head h3 .ico { width: 20px; height: 20px; color: var(--color-accent-text); }
 .dl-head p { color: var(--color-ink-2); font-size: 13px; }
 .dl-card.suggested .dl-head p::after { content: " · ваше устройство"; color: var(--color-accent-text); }
+.dl-card.picked:not(.suggested) .dl-head p::after { content: " · выбранная сборка"; color: var(--color-accent-text); }
 .dl-alt { display: flex; flex-wrap: wrap; gap: 8px; }
 .dl-note { color: var(--color-muted); font-size: 13px; line-height: 1.45; }
 .dl-note b { color: var(--color-ink); font-weight: 500; }
@@ -1214,7 +1215,7 @@ code {
 .plat:hover h3 .ico { animation: icon-pop 420ms var(--ease-spring); }
 @keyframes icon-pop { 0% { transform: scale(1) rotate(0); } 45% { transform: scale(1.14) rotate(-6deg); } 100% { transform: scale(1) rotate(0); } }
 .dl-card:hover { border-color: var(--color-rule-strong); transform: translateY(-2px); }
-.dl-card.suggested:hover { border-color: var(--color-accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent), 0 16px 36px -18px var(--color-accent-glow); }
+.dl-card.suggested:hover, .dl-card.picked:hover { border-color: var(--color-accent); box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-accent) 45%, transparent), 0 16px 36px -18px var(--color-accent-glow); }
 .dl-card:hover .dl-head h3 .ico { animation: icon-pop 420ms var(--ease-spring); }
 .dl-card .dl-head h3 .ico, .plat h3 .ico { transform-origin: 50% 50%; }
 

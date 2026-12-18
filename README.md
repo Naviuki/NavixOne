@@ -14,9 +14,7 @@
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%26%20TV%20%7C%20iOS-0ea5e9?style=flat-square)](#скачать)
 [![License](https://img.shields.io/github/license/Naviuki/navixone?style=flat-square&color=22c55e)](LICENSE)
 
-🌐 **[Сайт проекта](https://naviuki.github.io/NavixOne/)**
-
-[**Windows (.exe / .msi)**](https://github.com/Naviuki/navixone/releases/latest) · [**macOS (.dmg)**](https://github.com/Naviuki/navixone/releases/latest) · [**Linux (.AppImage / .deb / .rpm / .pacman)**](https://github.com/Naviuki/navixone/releases/latest) · [**Android / TV (.apk)**](https://github.com/Naviuki/navixone/releases/latest) · [**iOS (.ipa)**](https://github.com/Naviuki/navixone/releases/latest)
+[**Windows (.exe / .msi)**](https://naviuki.github.io/NavixOne/#win) · [**macOS (.dmg)**](https://naviuki.github.io/NavixOne/#mac) · [**Linux (.AppImage / .deb / .rpm / .pacman)**](https://naviuki.github.io/NavixOne/#linux) · [**Android / TV (.apk)**](https://naviuki.github.io/NavixOne/#android) · [**iOS (.ipa)**](https://naviuki.github.io/NavixOne/#ios)
 
 <img src="docs/screenshots/release.jpg" alt="Страница аниме в NavixOne: «Продолжить · 5 серия», «Все серии» и «Смотреть вместе»">
 
