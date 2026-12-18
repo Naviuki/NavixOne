@@ -3,375 +3,490 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NavixOne (Navix) — клиент Anixart для Windows, macOS, Linux, Android, Android TV и iOS</title>
-  <meta name="description" content="NavixOne (Navix) — бесплатный неофициальный клиент Anixart для Windows, macOS, Linux, Android, Android TV и iOS: тот же аккаунт и закладки, плеер с пропуском опенингов, улучшение картинки нейросетью, генератор кадров v6, ТВ-режим, совместный просмотр и AI-помощник.">
-  <meta name="theme-color" content="#0c0b10">
+  <title>NavixOne (Navix): форк Anix, клиент Anixart для ПК, Android, iOS и ТВ</title>
+  <meta name="description" content="NavixOne (Navix) это бесплатный форк Anix и неофициальный клиент Anixart для Windows, macOS, Linux, Android, Android TV, iOS и браузера: тот же аккаунт и закладки, нейросетевой апскейлер, генератор кадров v6, «Смотреть вместе», ТВ-режим и AI-помощник.">
+  <meta name="theme-color" content="#0f1014">
   <meta name="color-scheme" content="dark">
-  <meta name="darkreader-lock"><!-- страница уже тёмная: Dark Reader ломал градиентный текст и цвета кнопок -->
+  <meta name="darkreader-lock"><!-- страница уже тёмная: Dark Reader ломал цвета и кнопки -->
   <link rel="icon" href="site/icon.svg" type="image/svg+xml">
   <link rel="icon" href="site/icon.png" type="image/png" sizes="512x512">
   <link rel="apple-touch-icon" href="site/icon.png">
   <link rel="canonical" href="https://naviuki.github.io/navixone/">
+  <meta name="robots" content="index, follow">
   <meta property="og:type" content="website">
   <meta property="og:locale" content="ru_RU">
-  <meta property="og:title" content="NavixOne (Navix) — клиент Anixart для Windows, macOS, Linux, Android, Android TV и iOS">
-  <meta property="og:description" content="Тот же каталог и аккаунт, что в Anixart. Плюс улучшение картинки нейросетью, генератор кадров v6, кинотеатральный ТВ-режим, «Смотреть вместе», мини-плеер и AI-помощник.">
+  <meta property="og:site_name" content="NavixOne">
+  <meta property="og:title" content="NavixOne (Navix): форк Anix, клиент Anixart для ПК, Android, iOS и ТВ">
+  <meta property="og:description" content="Тот же каталог и аккаунт, что в Anixart. Плюс нейросетевой апскейлер, генератор кадров v6, «Смотреть вместе», ТВ-режим и AI-помощник на всех ваших экранах.">
   <meta property="og:url" content="https://naviuki.github.io/navixone/">
   <meta property="og:image" content="https://naviuki.github.io/navixone/social-preview.png">
+  <meta property="og:image:secure_url" content="https://naviuki.github.io/navixone/social-preview.png">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1280">
+  <meta property="og:image:height" content="640">
+  <meta property="og:image:alt" content="NavixOne: форк Anix, клиент Anixart для Windows, macOS, Linux, Android TV и iOS">
   <meta name="twitter:card" content="summary_large_image">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <meta name="twitter:site" content="@Naviuki">
+  <meta name="twitter:title" content="NavixOne (Navix): форк Anix, клиент Anixart для ПК, Android, iOS и ТВ">
+  <meta name="twitter:description" content="Тот же каталог и аккаунт, что в Anixart. Плюс нейросетевой апскейлер, генератор кадров v6, «Смотреть вместе», ТВ-режим и AI-помощник на всех ваших экранах.">
+  <meta name="twitter:image" content="https://naviuki.github.io/navixone/social-preview.png">
   <link rel="preconnect" href="https://api.github.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Wix+Madefor+Display:wght@600;700;800&family=Wix+Madefor+Text:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" as="image" href="site/img/cmp-after.webp" fetchpriority="high">
   <link rel="stylesheet" href="site/style.css">
   <script src="site/app.js" defer></script>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "NavixOne",
+    "alternateName": "Navix",
+    "softwareVersion": "1.2.8",
+    "datePublished": "2026-12-16",
+    "description": "Бесплатный форк Anix и неофициальный кроссплатформенный клиент Anixart с апскейлером, генератором кадров v6, режимом «Смотреть вместе» и AI-помощником.",
+    "applicationCategory": "MultimediaApplication",
+    "operatingSystem": "Windows 10, Windows 11, macOS, Linux, Android 11+, iOS 15+",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "RUB" },
+    "license": "https://opensource.org/licenses/MIT",
+    "downloadUrl": "https://github.com/Naviuki/NavixOne/releases/latest",
+    "codeRepository": "https://github.com/Naviuki/NavixOne",
+    "image": "https://naviuki.github.io/navixone/site/icon.png"
+  }
+  </script>
+  <noscript><style>
+    .tabs { display: none !important; }
+    #panel-and[hidden], #panel-ios[hidden] { display: block !important; margin-top: 28px; }
+  </style></noscript>
 </head>
 <body>
-  <!-- Значки (Lucide, ISC; логотипы платформ — товарные знаки владельцев) -->
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <!-- Значки (Lucide, ISC; логотипы платформ: товарные знаки владельцев) -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <symbol id="i-windows" viewBox="0 0 24 24"><path fill="currentColor" d="M3 5.1 10.4 4v7.2H3zm0 13.8L10.4 20v-7.1H3zm8.3 1.2L21 21.5v-8.6h-9.7zm0-16.2v7.3H21V2.5z"/></symbol>
     <symbol id="i-android" viewBox="0 0 24 24"><path fill="currentColor" d="M17.6 9.48 19.44 6.3a.62.62 0 1 0-1.08-.62l-1.87 3.23a11.4 11.4 0 0 0-8.98 0L5.64 5.68a.62.62 0 1 0-1.08.62L6.4 9.48A10.8 10.8 0 0 0 1 18h22a10.8 10.8 0 0 0-5.4-8.52M7 15.25a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5m10 0a1.25 1.25 0 1 1 0-2.5 1.25 1.25 0 0 1 0 2.5"/></symbol>
+    <symbol id="i-ios" viewBox="0 0 24 24"><rect x="6" y="2" width="12" height="20" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M10.5 5.5h3M12 18.5h.01"/></symbol>
+    <symbol id="i-apple" viewBox="0 0 24 24"><path fill="currentColor" d="M16.37 12.7c-.02-2.1 1.72-3.12 1.8-3.17-1-1.44-2.53-1.63-3.07-1.66-1.3-.13-2.55.77-3.2.77-.67 0-1.69-.76-2.78-.74-1.43.02-2.75.84-3.49 2.12-1.49 2.58-.38 6.4 1.06 8.5.71 1.03 1.55 2.18 2.65 2.14 1.07-.04 1.47-.69 2.76-.69s1.65.69 2.78.67c1.15-.02 1.88-1.04 2.58-2.07.81-1.18 1.15-2.33 1.17-2.39-.03-.01-2.24-.86-2.26-3.48M14.3 6.36c.58-.71.98-1.69.87-2.67-.84.04-1.88.57-2.48 1.27-.54.62-1.02 1.63-.89 2.59.94.07 1.91-.48 2.5-1.19"/></symbol>
     <symbol id="i-github" viewBox="0 0 24 24"><path fill="currentColor" d="M12 .5a11.5 11.5 0 0 0-3.64 22.41c.58.1.79-.25.79-.56v-2c-3.2.7-3.88-1.37-3.88-1.37-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.18-3.08-.12-.29-.51-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.62 1.58.23 2.75.11 3.04.74.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14v3.17c0 .31.21.67.8.56A11.5 11.5 0 0 0 12 .5"/></symbol>
     <symbol id="i-download" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 15V3m0 12-4.5-4.5M12 15l4.5-4.5M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/></symbol>
     <symbol id="i-star" viewBox="0 0 24 24"><path fill="currentColor" d="m12 2.5 2.94 5.95 6.56.96-4.75 4.63 1.12 6.53L12 17.5l-5.87 3.07 1.12-6.53L2.5 9.41l6.56-.96z"/></symbol>
-    <symbol id="i-arrow" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M5 12h14m-6-6 6 6-6 6"/></symbol>
     <symbol id="i-left" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m15 18-6-6 6-6"/></symbol>
     <symbol id="i-right" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 18 6-6-6-6"/></symbol>
     <symbol id="i-close" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M18 6 6 18M6 6l12 12"/></symbol>
-    <symbol id="i-play" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M7 4.5v15l12-7.5z"/></symbol>
-    <symbol id="i-skip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m5 4 10 8-10 8zM19 5v14"/></symbol>
     <symbol id="i-sparkles" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.13-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.13a.5.5 0 0 1 .96 0L14.06 8.5a2 2 0 0 0 1.44 1.44l6.13 1.58a.5.5 0 0 1 0 .96l-6.13 1.58a2 2 0 0 0-1.44 1.44l-1.58 6.13a.5.5 0 0 1-.96 0z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M20 3v4m2-2h-4"/></symbol>
-    <symbol id="i-users" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8m13 10v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
     <symbol id="i-pip" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 10V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h5"/><rect x="13" y="13" width="9" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
-    <symbol id="i-bot" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M12 8V4H8m-2 4h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2m-4 6h2m16 0h2m-7-1v2m-6-2v2"/></symbol>
     <symbol id="i-audio" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M2 10v3m4-7v11m4-14v18m4-13v7m4-10v13m4-8v3"/></symbol>
     <symbol id="i-sync" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8m0-5v5h5m-5 4a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16m-5 0h5v5"/></symbol>
-    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M18 13h.01M8 15.5h8"/></symbol>
-    <symbol id="i-discord" viewBox="0 0 24 24"><path fill="currentColor" d="M20.32 4.37A19.8 19.8 0 0 0 15.4 2.8a14 14 0 0 0-.63 1.3 18.4 18.4 0 0 0-5.53 0 13 13 0 0 0-.64-1.3 19.7 19.7 0 0 0-4.92 1.53C.56 9.04-.29 13.6.13 18.1a19.9 19.9 0 0 0 6.03 3.05c.49-.67.92-1.37 1.3-2.11a13 13 0 0 1-2.05-.98l.5-.4a14.2 14.2 0 0 0 12.18 0l.5.4q-.98.58-2.05.98c.38.74.81 1.45 1.3 2.11a19.8 19.8 0 0 0 6.03-3.05c.5-5.22-.84-9.74-3.55-13.73M8.02 15.33c-1.18 0-2.16-1.08-2.16-2.42s.96-2.42 2.16-2.42 2.18 1.09 2.16 2.42c0 1.34-.96 2.42-2.16 2.42m7.97 0c-1.19 0-2.16-1.08-2.16-2.42s.95-2.42 2.16-2.42 2.18 1.09 2.16 2.42c0 1.34-.95 2.42-2.16 2.42"/></symbol>
     <symbol id="i-layers" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="m12 2 10 5-10 5L2 7zm-10 10 10 5 10-5M2 17l10 5 10-5"/></symbol>
     <symbol id="i-shield" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m9 12 2 2 4-4"/></symbol>
     <symbol id="i-expand" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+    <symbol id="i-laptop" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" d="m4 17 6-6-6-6M12 19h8"/></symbol>
+    <symbol id="i-phone" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="2.5" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M12 18h.01"/></symbol>
+    <symbol id="i-tv" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M8 21h8m-4-4v4"/></symbol>
+    <symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M3 12h18M12 3a14 14 0 0 1 0 18 14 14 0 0 1 0-18"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" d="M13 2 4 14h7l-1 8 9-12h-7z"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9" fill="none" stroke="currentColor" stroke-width="2"/><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M9.5 9a2.5 2.5 0 1 1 3.8 2.1c-.8.5-1.3 1-1.3 2.1m0 3h.01"/></symbol>
+    <symbol id="i-wifi" viewBox="0 0 16 12"><path fill="currentColor" d="M8 9.6a1.3 1.3 0 1 1 0 2.6 1.3 1.3 0 0 1 0-2.6M4.7 7.4a4.7 4.7 0 0 1 6.6 0 .75.75 0 0 1-1.06 1.06 3.2 3.2 0 0 0-4.48 0A.75.75 0 0 1 4.7 7.4M2.1 4.8a8.4 8.4 0 0 1 11.8 0 .75.75 0 0 1-1.06 1.06 6.9 6.9 0 0 0-9.68 0A.75.75 0 0 1 2.1 4.8"/></symbol>
   </svg>
 
   <a class="skip" href="#main">К содержимому</a>
 
-  <header class="nav" id="top">
-    <div class="wrap nav-in">
-      <a class="brand" href="#top" aria-label="NavixOne — наверх">
-        <img src="site/icon.svg" width="32" height="32" alt="">
-        <span>NavixOne</span>
-      </a>
-      <nav class="nav-links" aria-label="Разделы">
-        <a href="#features">Возможности</a>
-        <a href="#screens">Скриншоты</a>
-        <a href="#download">Скачать</a>
-        <a href="#changelog">Изменения</a>
-        <a href="#faq">Вопросы</a>
-      </nav>
-      <a class="btn btn-ghost btn-sm" href="https://github.com/Naviuki/navixone" data-gh-link>
-        <svg class="ico"><use href="#i-github"/></svg>
-        <span>GitHub</span>
-        <span class="stars" data-stars hidden><svg class="ico ico-xs"><use href="#i-star"/></svg><span></span></span>
-      </a>
+  <header class="hdr" id="top">
+    <div class="hdr-bar">
+      <div class="container hdr-in">
+        <a class="brand" href="#top" aria-label="NavixOne, наверх">
+          <img src="site/icon.svg" width="34" height="34" alt="">
+          <span>Navix<b>One</b></span>
+        </a>
+        <nav class="hdr-nav" aria-label="Разделы">
+          <a href="#features"><svg class="ico" aria-hidden="true"><use href="#i-sparkles"/></svg><span>Возможности</span></a>
+          <a href="#screens"><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg><span>Скриншоты</span></a>
+          <a href="#platforms"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span>Платформы</span></a>
+          <a href="#download"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span>Скачать</span></a>
+          <a href="#releases"><svg class="ico" aria-hidden="true"><use href="#i-sync"/></svg><span>Релизы</span></a>
+        </nav>
+        <div class="hdr-side">
+          <a class="btn btn-outline btn-sm" href="https://github.com/Naviuki/NavixOne" target="_blank" rel="noopener noreferrer" aria-label="NavixOne на GitHub">
+            <svg class="ico" aria-hidden="true"><use href="#i-github"/></svg>
+            <span class="hdr-gh-text">GitHub</span>
+            <span class="stars" data-stars hidden><svg class="ico ico-xs" aria-hidden="true"><use href="#i-star"/></svg><span></span></span>
+          </a>
+          <button class="icon-btn hdr-burger" type="button" data-burger aria-label="Открыть меню" aria-expanded="false" aria-controls="mobile-nav">
+            <svg class="ico" aria-hidden="true"><use href="#i-menu"/></svg>
+          </button>
+        </div>
+      </div>
+      <span class="hdr-progress" data-progress aria-hidden="true"></span>
     </div>
+    <nav class="hdr-mobile" id="mobile-nav" aria-label="Разделы" hidden>
+      <div class="container hdr-mobile-in">
+        <a href="#features"><svg class="ico" aria-hidden="true"><use href="#i-sparkles"/></svg><span>Возможности</span></a>
+        <a href="#screens"><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg><span>Скриншоты</span></a>
+        <a href="#platforms"><svg class="ico" aria-hidden="true"><use href="#i-layers"/></svg><span>Платформы</span></a>
+        <a href="#download"><svg class="ico" aria-hidden="true"><use href="#i-download"/></svg><span>Скачать</span></a>
+        <a href="#releases"><svg class="ico" aria-hidden="true"><use href="#i-sync"/></svg><span>Релизы</span></a>
+        <a href="#faq"><svg class="ico" aria-hidden="true"><use href="#i-help"/></svg><span>Вопросы</span></a>
+      </div>
+    </nav>
   </header>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
     <!-- Первый экран -->
     <section class="hero">
-      <div class="hero-glow" aria-hidden="true"></div>
-      <div class="wrap hero-in">
-        <div class="hero-copy">
-          <div class="hero-meta-row">
-            <a class="pill" href="https://github.com/Naviuki/navixone/releases/latest" data-release-link>
-              <span class="pill-dot" aria-hidden="true"></span>
-              <span>Версия <b data-version>1.2.8</b><span data-date></span></span>
-              <svg class="ico ico-xs"><use href="#i-arrow"/></svg>
+      <div class="container split-grid">
+        <div class="split-copy">
+          <h1>Ваш Anixart <span>на любом экране</span></h1>
+          <p class="lead split-lead">Начните серию на телефоне и продолжите на телевизоре. NavixOne сохранит ваши закладки и место, где вы остановились.</p>
+          <div class="split-cta">
+            <a class="btn btn-primary btn-lg" href="#download" data-scroll-to-download>
+              <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+              <span class="btn-txt"><span>Скачать</span><small>Windows, macOS, Linux, Android и iOS</small></span>
             </a>
-            <a class="ci-badge" href="https://github.com/Naviuki/navixone/actions/workflows/release.yml" target="_blank" rel="noopener noreferrer" data-ci-badge aria-label="Статус сборки GitHub Actions">
-              <img src="https://github.com/Naviuki/navixone/actions/workflows/release.yml/badge.svg" alt="Статус сборки GitHub Actions" height="20" referrerpolicy="no-referrer" data-ci-img>
-              <span class="ci-fallback" hidden data-ci-fallback>GitHub Actions · сборки</span>
+            <a class="btn btn-outline btn-lg" href="#screens"><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg>Скриншоты</a>
+          </div>
+          <div class="hero-chips">
+            <a class="badge badge-live" href="https://github.com/Naviuki/NavixOne/releases/latest" data-release-link>
+              <span class="badge-dot" aria-hidden="true"></span>
+              <span>Версия <b data-version>1.2.8</b><span data-date> · 16 декабря</span></span>
             </a>
           </div>
-          <h1>Anixart на&nbsp;компьютере, телефоне и&nbsp;ТВ. <span class="grad">Только удобнее.</span></h1>
-          <p class="lead">NavixOne (коротко — Navix): тот же каталог, аккаунт, закладки и история, что в Anixart. Плюс своё: картинка чётче
-            благодаря нейросети, генератор кадров v6, режим Android TV, «Смотреть вместе» с друзьями, мини-плеер и AI-помощник.</p>
-          <div class="cta-row" data-cta-row>
-            <a class="btn btn-primary btn-lg" data-dl="win" href="https://github.com/Naviuki/navixone/releases/latest">
-              <svg class="ico"><use href="#i-windows"/></svg>
-              <span class="btn-text"><span>Скачать для Windows</span><small data-dl-meta="win">.exe · Windows 10/11</small></span>
-            </a>
-            <a class="btn btn-secondary btn-lg" data-dl="apk" href="https://github.com/Naviuki/navixone/releases/latest">
-              <svg class="ico"><use href="#i-android"/></svg>
-              <span class="btn-text"><span>Скачать для Android / TV</span><small data-dl-meta="apk">.apk · Android 11+</small></span>
-            </a>
-          </div>
-          <ul class="hero-facts">
-            <li><svg class="ico ico-sm"><use href="#i-shield"/></svg>Бесплатно, открытый код (MIT)</li>
-            <li><svg class="ico ico-sm"><use href="#i-sync"/></svg>Обновляется само</li>
-            <li data-downloads hidden><svg class="ico ico-sm"><use href="#i-download"/></svg><span></span></li>
+          <ul class="split-facts">
+            <li><svg class="ico ico-sm" aria-hidden="true"><use href="#i-shield"/></svg>Бесплатно, открытый код (MIT)</li>
+            <li><svg class="ico ico-sm" aria-hidden="true"><use href="#i-sync"/></svg>Обновляется само</li>
+            <li data-downloads hidden><svg class="ico ico-sm" aria-hidden="true"><use href="#i-download"/></svg><span></span></li>
           </ul>
         </div>
-
-        <div class="hero-shot">
-          <figure class="window">
-            <div class="window-bar" aria-hidden="true"><i></i><i></i><i></i></div>
-            <img src="site/img/release-1600.webp" srcset="site/img/release-960.webp 960w, site/img/release-1600.webp 1600w"
-              sizes="(min-width: 1100px) 680px, 92vw" width="1600" height="1002" fetchpriority="high"
-              alt="NavixOne на Windows: страница аниме «Мастер Муси» с кнопкой «Продолжить · 5 серия»">
-          </figure>
-          <figure class="phone phone-hero">
-            <img src="site/img/phone-release.webp" width="540" height="1200" alt="Navix на Android: страница аниме с кнопками «Смотреть» и «Смотреть вместе»">
-          </figure>
-        </div>
-      </div>
-    </section>
-
-    <!-- Коротко -->
-    <section class="strip" aria-label="Коротко о NavixOne">
-      <div class="wrap strip-in">
-        <div><b>Тот же аккаунт</b><span>Закладки, история и отметки серий — общие с Anixart</span></div>
-        <div><b>Нейросеть в плеере</b><span>Мутные серии становятся чётче прямо во время просмотра</span></div>
-        <div><b>Смотреть вместе</b><span>Комнаты общие для компьютера и телефона</span></div>
-        <div><b>Все платформы</b><span>Windows, macOS, Linux, Android, Android TV и iOS</span></div>
-      </div>
-    </section>
-
-    <!-- Главные возможности -->
-    <section class="section" id="features">
-      <div class="wrap">
-        <header class="sec-head">
-          <p class="eyebrow">Возможности</p>
-          <h2>Всё, что есть в Anixart, и&nbsp;то, чего там нет</h2>
-        </header>
-
-        <article class="feature">
-          <div class="feature-copy">
-            <span class="feat-ico"><svg class="ico"><use href="#i-play"/></svg></span>
-            <h3>Продолжить с той же минуты</h3>
-            <p>Большая кнопка «Продолжить · 5 серия» на странице аниме — один клик, и серия идёт с того места, где вы
-              остановились. Заливка на кнопке показывает, сколько уже просмотрено. Смотрели в Anixart — Navix это учтёт.</p>
-            <p>Озвучка (с поиском), источник видео с качеством до 1080p и плеер — три переключателя прямо над списком
-              серий. Выбор запоминается для каждого аниме.</p>
+        <div class="split-proof">
+          <div class="demo-nav" role="group" aria-label="Возможности плеера" hidden>
+            <button type="button" aria-pressed="false" data-demo="player">Плеер</button>
+            <button type="button" aria-pressed="true" data-demo="compare">До и после</button>
+            <button type="button" aria-pressed="false" data-demo="party">Вместе</button>
           </div>
-          <button class="shot" type="button" data-zoom="site/img/episodes-1600.webp" data-caption="Список серий: выбор озвучки, источника и плеера">
-            <img src="site/img/episodes-960.webp" srcset="site/img/episodes-960.webp 960w, site/img/episodes-1600.webp 1600w"
-              sizes="(min-width: 960px) 600px, 92vw" width="960" height="601" loading="lazy"
-              alt="Список серий: сверху открыт выбор озвучки с поиском, рядом источник и плеер">
-            <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-expand"/></svg></span>
-          </button>
-        </article>
-
-        <article class="feature feature-rev">
-          <div class="feature-copy">
-            <span class="feat-ico"><svg class="ico"><use href="#i-sparkles"/></svg></span>
-            <h3>Улучшение картинки нейросетью</h3>
-            <p>Многие серии выложены в низком качестве, и на большом мониторе картинка мутная. Плеер делает её чётче
-              прямо во время просмотра: линии становятся резкими, «мыло» уходит. Режим «Авто» сам подбирает силу
-              улучшения под серию и видеокарту.</p>
-            <ul class="ticks">
-              <li>Работает на большинстве современных видеокарт</li>
-              <li>На NVIDIA RTX — в 2–4 раза быстрее</li>
-              <li>На телефоне — резкость и Anime4K</li>
-            </ul>
-          </div>
-          <div class="compare" data-compare style="--pos: 50%">
-            <img src="site/img/cmp-after.webp" width="480" height="320" loading="lazy" alt="Кадр после улучшения: чёткие линии">
+          <div class="compare" data-compare style="--pos: 32%">
+            <img src="site/img/cmp-after.webp" width="480" height="320" alt="Кадр после улучшения: чёткие линии">
             <div class="compare-before" aria-hidden="true">
               <img src="site/img/cmp-before.webp" width="480" height="320" loading="lazy" alt="">
             </div>
             <span class="compare-tag tag-l" aria-hidden="true">Оригинал</span>
             <span class="compare-tag tag-r" aria-hidden="true">Улучшено</span>
-            <span class="compare-line" aria-hidden="true"><span class="compare-knob"><svg class="ico ico-xs"><use href="#i-left"/></svg><svg class="ico ico-xs"><use href="#i-right"/></svg></span></span>
-            <input class="compare-range" type="range" min="0" max="100" value="50" aria-label="Сравнение: сдвиньте, чтобы увидеть оригинал и улучшенный кадр">
+            <span class="compare-line" aria-hidden="true"><span class="compare-knob"><svg class="ico ico-xs" aria-hidden="true"><use href="#i-left"/></svg><svg class="ico ico-xs" aria-hidden="true"><use href="#i-right"/></svg></span></span>
+            <input class="compare-range" type="range" min="0" max="100" value="32" aria-label="Сравнение: сдвиньте, чтобы увидеть оригинал и улучшенный кадр">
           </div>
-        </article>
-
-        <article class="feature">
-          <div class="feature-copy">
-            <span class="feat-ico"><svg class="ico"><use href="#i-users"/></svg></span>
-            <h3>Смотреть вместе — даже из разных городов</h3>
-            <p>Нажмите «Смотреть вместе» и отправьте друзьям код комнаты или ссылку. Пауза, перемотка и смена серии
-              происходят у всех одновременно. Есть чат и очередь «Дальше», где каждый предлагает, что смотреть следующим.</p>
-            <p>Каждый смотрит со своим качеством и настройками, с компьютера или с телефона. Аккаунт Anixart не нужен.</p>
-          </div>
-          <div class="duo">
-            <button class="shot" type="button" data-zoom="site/img/party-1600.webp" data-caption="Плеер с панелью «Смотреть вместе»">
-              <img src="site/img/party-960.webp" srcset="site/img/party-960.webp 960w, site/img/party-1600.webp 1600w"
-                sizes="(min-width: 960px) 520px, 80vw" width="960" height="601" loading="lazy"
-                alt="Плеер с панелью «Смотреть вместе»: код комнаты, очередь «Дальше», участники">
-              <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-expand"/></svg></span>
-            </button>
-            <figure class="phone phone-duo">
-              <img src="site/img/phone-party.webp" width="540" height="1200" loading="lazy" alt="Комната «Смотреть вместе» на телефоне: код, участники, настройки">
-            </figure>
-          </div>
-        </article>
-
-        <article class="feature feature-rev">
-          <div class="feature-copy">
-            <span class="feat-ico"><svg class="ico"><use href="#i-bot"/></svg></span>
-            <h3>AI-помощник, который знает ваши списки</h3>
-            <p>Спросите: «что посмотреть на вечер?», «найди похожее на Мастера Муси» или «собери коллекцию лучших аниме
-              про спорт». Помощник видит ваши оценки и закладки, поэтому советует под вас, а по просьбе сам добавит
-              аниме в закладки, поставит оценку или создаст коллекцию.</p>
-            <p class="note">Поддерживает встроенный Google Gemini, любые OpenAI-совместимые и Gemini API провайдеры
-              (OpenRouter, Groq, DeepSeek, Ollama, LM Studio), а на ПК — также Claude. Всё остальное в приложении работает и без него.</p>
-          </div>
-          <button class="shot" type="button" data-zoom="site/img/ai-1600.webp" data-caption="Чат с AI-помощником">
-            <img src="site/img/ai-960.webp" srcset="site/img/ai-960.webp 960w, site/img/ai-1600.webp 1600w"
-              sizes="(min-width: 960px) 600px, 92vw" width="960" height="600" loading="lazy"
-              alt="Чат с AI-помощником: подборка аниме по вашим спискам с постерами">
-            <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm"><use href="#i-expand"/></svg></span>
-          </button>
-        </article>
-
-        <div class="grid">
-          <div class="card">
-            <span class="feat-ico"><svg class="ico"><use href="#i-skip"/></svg></span>
-            <h3>Пропуск опенинга и филлеров</h3>
-            <p>Сам или по кнопке «Пропустить». Серии-вставки, которые не двигают сюжет, можно перескакивать автоматически.</p>
-          </div>
-          <div class="card">
-            <span class="feat-ico"><svg class="ico"><use href="#i-pip"/></svg></span>
-            <h3>Мини-плеер и «Картинка в картинке»</h3>
-            <p>Сверните серию в угол и листайте каталог — или вынесите видео в окно поверх всех программ.</p>
-          </div>
-          <div class="card">
-            <span class="feat-ico"><svg class="ico"><use href="#i-audio"/></svg></span>
-            <h3>Улучшение звука</h3>
-            <p>Выравнивание громкости для ночного просмотра, чёткий голос поверх музыки и объёмный звук для наушников.</p>
-          </div>
-          <div class="card">
-            <span class="feat-ico"><svg class="ico"><use href="#i-layers"/></svg></span>
-            <h3>Всё из Anixart</h3>
-            <p>Каталог, фильтры, лента и каналы, коллекции, комментарии, уведомления о новых сериях. Вход через Google,
-              ВКонтакте, Telegram или Яндекс.</p>
-          </div>
-          <div class="card">
-            <span class="feat-ico"><svg class="ico"><use href="#i-keyboard"/></svg></span>
-            <h3>Горячие клавиши, mpv и VLC</h3>
-            <p>Пауза, перемотка, следующая серия и «показать оригинал» с клавиатуры. Серию можно открыть в своём плеере.</p>
-          </div>
-          <div class="card">
-            <span class="feat-ico"><svg class="ico"><use href="#i-discord"/></svg></span>
-            <h3>Статус в Discord</h3>
-            <p>Друзья увидят, что вы смотрите: аниме, серию и сколько осталось. По умолчанию выключен.</p>
-          </div>
+          <a class="demo-shot" hidden><img alt="" fetchpriority="high"></a>
+          <p class="split-hint" aria-live="polite">Сдвиньте ползунок, чтобы сравнить чёткость линий.</p>
         </div>
       </div>
     </section>
 
-    <!-- Скриншоты -->
-    <section class="section section-alt" id="screens">
-      <div class="wrap">
-        <header class="sec-head sec-head-row">
-          <div>
-            <p class="eyebrow">Скриншоты</p>
-            <h2>Как это выглядит</h2>
+    <!-- Возможности -->
+    <section class="sec sec-features" id="features">
+      <div class="container">
+        <div class="sec-head">
+          <h2>Плеер под ваш стиль просмотра</h2>
+          <p class="lead">Настройте качество картинки, выберите озвучку или пригласите друзей в комнату для совместного просмотра.</p>
+        </div>
+
+        <div class="feature-row feature-row--lead">
+          <div class="feature-copy">
+            <h3>Картинка чётче прямо во время серии</h3>
+            <p>Плеер улучшает мутные серии на лету: резкие линии, без «мыла» и артефактов. Режим «Авто» сам тестирует видеокарту.</p>
+            <ul class="ticks">
+              <li>ArtCNN, AnimeJaNai и AniSD на WebGPU</li>
+              <li>TensorRT на NVIDIA RTX: в 2–4 раза быстрее</li>
+              <li>На телефонах: Anime4K, дебандинг и CAS</li>
+            </ul>
           </div>
-          <div class="seg" role="tablist" aria-label="Платформа">
+          <div class="feature-proof">
+            <button class="shot" type="button" data-zoom="site/img/upscale-1600.webp" data-caption="Улучшение картинки: слева исходный кадр, справа улучшенный" aria-label="Открыть скриншот: улучшение картинки">
+              <img src="site/img/upscale-960.webp" srcset="site/img/upscale-960.webp 960w, site/img/upscale-1600.webp 1600w"
+                sizes="(min-width: 960px) 56vw, 92vw" width="960" height="600" loading="lazy"
+                alt="Кадр, разделённый на исходный и улучшенный">
+              <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-expand"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="feature-row">
+          <div class="feature-copy">
+            <h3>Смотреть вместе</h3>
+            <p>Отправьте друзьям код комнаты или ссылку <code>navix://watch/…</code>. Пауза, перемотка и серия синхронизируются. Внутри чат и очередь «Дальше».</p>
+          </div>
+          <div class="feature-proof">
+            <button class="shot" type="button" data-zoom="site/img/party-1600.webp" data-caption="Плеер с панелью «Смотреть вместе»" aria-label="Открыть скриншот: режим «Смотреть вместе»">
+              <img src="site/img/party-960.webp" srcset="site/img/party-960.webp 960w, site/img/party-1600.webp 1600w"
+                sizes="(min-width: 960px) 48vw, 92vw" width="960" height="600" loading="lazy"
+                alt="Плеер с панелью «Смотреть вместе»: код комнаты, очередь «Дальше», участники">
+              <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-expand"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="feature-row">
+          <div class="feature-copy">
+            <h3>Плеер: автопропуск, озвучка и конструктор</h3>
+            <p>Автопропуск опенинга и эндинга, филлеров, смена озвучки и качества на ходу. Конструктор интерфейса: от «Как в YouTube» до «Кинотеатр» и «Pro».</p>
+            <p class="note">Плюс улучшение звука и открытие серии в mpv или VLC.</p>
+          </div>
+          <div class="feature-proof">
+            <button class="shot" type="button" data-zoom="site/img/player-1600.webp" data-caption="Плеер: озвучка, серия и быстрый пропуск опенинга" aria-label="Открыть скриншот: плеер и пропуск опенинга">
+              <img src="site/img/player-960.webp" srcset="site/img/player-960.webp 960w, site/img/player-1600.webp 1600w"
+                sizes="(min-width: 960px) 48vw, 92vw" width="960" height="600" loading="lazy"
+                alt="Плеер NavixOne с открытым меню настроек и кнопкой пропуска опенинга">
+              <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-expand"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="feature-row feature-row--mirror">
+          <div class="feature-copy">
+            <h3>AI-помощник знает ваши списки</h3>
+            <p>Спросите «что посмотреть на вечер?» или «найди похожее на Мастера Муси»: помощник видит оценки и закладки и сам добавит аниме в коллекцию.</p>
+            <p class="note">Gemini, OpenAI-совместимые API (OpenRouter, Groq, DeepSeek), Ollama, LM Studio, на ПК Claude.</p>
+          </div>
+          <div class="feature-proof">
+            <button class="shot" type="button" data-zoom="site/img/ai-1600.webp" data-caption="AI-помощник: быстрое подключение через Google / GitHub или выбор провайдера" aria-label="Открыть скриншот: подключение AI-помощника">
+              <img src="site/img/ai-960.webp" srcset="site/img/ai-960.webp 960w, site/img/ai-1600.webp 1600w"
+                sizes="(min-width: 960px) 48vw, 92vw" width="960" height="600" loading="lazy"
+                alt="Экран быстрого подключения AI-помощника: вход через Google или GitHub и выбор провайдера">
+              <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-expand"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <div class="feature-row">
+          <div class="feature-copy">
+            <h3>Свой интерфейс и «Жидкое стекло»</h3>
+            <p>Три режима стекла с ползунками размытия и преломления, пять стилей навигации, редактор кнопок, масштаб 80–130% и режим «Только значки».</p>
+            <p class="note">А ещё бесшовные переходы страниц и зимний режим со снегом с 1 декабря по 31 января.</p>
+          </div>
+          <div class="feature-proof">
+            <button class="shot" type="button" data-zoom="site/img/settings-1600.webp" data-caption="Настройки воспроизведения: интерфейс плеера «Кинотеатр» и живой предпросмотр" aria-label="Открыть скриншот: настройки интерфейса и «Жидкое стекло»">
+              <img src="site/img/settings-960.webp" srcset="site/img/settings-960.webp 960w, site/img/settings-1600.webp 1600w"
+                sizes="(min-width: 960px) 48vw, 92vw" width="960" height="600" loading="lazy"
+                alt="Настройки NavixOne: раздел «Воспроизведение», выбранный интерфейс плеера и живой предпросмотр">
+              <span class="shot-zoom" aria-hidden="true"><svg class="ico ico-sm" aria-hidden="true"><use href="#i-expand"/></svg></span>
+            </button>
+          </div>
+        </div>
+
+        <ul class="extra-list">
+          <li>
+            <span class="extra-ico" aria-hidden="true"><svg class="ico"><use href="#i-sync"/></svg></span>
+            <h3>Синхронизация прогресса</h3>
+            <p>Серия, озвучка и позиция общие на ПК, Android и iOS.</p>
+          </li>
+          <li>
+            <span class="extra-ico" aria-hidden="true"><svg class="ico"><use href="#i-zap"/></svg></span>
+            <h3>Генератор кадров v6</h3>
+            <p>2× / 60 / Авто на ПК: чистые панорамы без «желе».</p>
+          </li>
+          <li>
+            <span class="extra-ico" aria-hidden="true"><svg class="ico"><use href="#i-tv"/></svg></span>
+            <h3>ТВ-режим и пульт</h3>
+            <p>Кинотеатральный фокус, перемотка удержанием, автопропуск опенинга.</p>
+          </li>
+          <li>
+            <span class="extra-ico" aria-hidden="true"><svg class="ico"><use href="#i-pip"/></svg></span>
+            <h3>Мини-плеер и PiP</h3>
+            <p>Сверните серию в угол или вынесите окно поверх программ.</p>
+          </li>
+          <li>
+            <span class="extra-ico" aria-hidden="true"><svg class="ico"><use href="#i-audio"/></svg></span>
+            <h3>Звук и внешние плееры</h3>
+            <p>Ночное выравнивание, объёмный звук, mpv и VLC, статус в Discord.</p>
+          </li>
+          <li>
+            <span class="extra-ico" aria-hidden="true"><svg class="ico"><use href="#i-layers"/></svg></span>
+            <h3>Всё из Anixart</h3>
+            <p>Каталог, фильтры, коллекции, комментарии, уведомления. Вход через Google, ВК, Telegram и Яндекс.</p>
+          </li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- Скриншоты -->
+    <section class="sec sec-band" id="screens">
+      <div class="container">
+        <header class="sec-head sec-head-row">
+          <h2>Как выглядит NavixOne</h2>
+          <div class="tabs" role="tablist" aria-label="Платформа">
             <button role="tab" id="tab-win" aria-controls="panel-win" aria-selected="true" data-tab="win">
-              <svg class="ico ico-sm"><use href="#i-windows"/></svg>Windows</button>
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#i-windows"/></svg>Windows</button>
             <button role="tab" id="tab-and" aria-controls="panel-and" aria-selected="false" tabindex="-1" data-tab="and">
-              <svg class="ico ico-sm"><use href="#i-android"/></svg>Android</button>
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#i-android"/></svg>Android</button>
+            <button role="tab" id="tab-ios" aria-controls="panel-ios" aria-selected="false" tabindex="-1" data-tab="ios">
+              <svg class="ico ico-sm" aria-hidden="true"><use href="#i-ios"/></svg>iOS</button>
           </div>
         </header>
 
         <div class="tabpanel" role="tabpanel" id="panel-win" aria-labelledby="tab-win">
           <div class="carousel" data-carousel>
             <div class="track" tabindex="0" aria-label="Скриншоты Windows, листайте стрелками">
-              <button class="slide shot" type="button" data-zoom="site/img/release-1600.webp" data-caption="Страница аниме: «Продолжить», следующая серия, «Смотреть вместе»">
-                <img src="site/img/release-960.webp" width="960" height="601" loading="lazy" alt="Страница аниме с кнопкой «Продолжить»">
+              <a class="slide shot" href="site/img/release-1600.webp" data-zoom="site/img/release-1600.webp" data-caption="Страница аниме: «Продолжить · 5 серия», «Все серии» и «Смотреть вместе»">
+                <img src="site/img/release-960.webp" srcset="site/img/release-960.webp 960w, site/img/release-1600.webp 1600w" sizes="(min-width: 960px) 31vw, 84vw" width="960" height="600" loading="lazy" alt="Страница аниме «Клинок, рассекающий демонов» с кнопкой «Продолжить»">
                 <span class="slide-cap">Страница аниме</span>
-              </button>
-              <button class="slide shot" type="button" data-zoom="site/img/player-1600.webp" data-caption="Плеер v1.2.8: выбор озвучки и серии, быстрый пропуск опенинга, меню настроек">
+              </a>
+              <a class="slide shot" href="site/img/player-1600.webp" data-zoom="site/img/player-1600.webp" data-caption="Плеер: выбор озвучки и серии, быстрый пропуск опенинга, меню настроек">
                 <img src="site/img/player-960.webp" width="960" height="600" loading="lazy" alt="Плеер NavixOne с открытым меню настроек и кнопкой пропуска опенинга">
                 <span class="slide-cap">Плеер</span>
-              </button>
-              <button class="slide shot" type="button" data-zoom="site/img/settings-1600.webp" data-caption="Конструктор интерфейса плеера с пресетами и живым предпросмотром">
-                <img src="site/img/settings-960.webp" width="960" height="600" loading="lazy" alt="Настройки NavixOne: конструктор интерфейса плеера, пресеты и масштаб">
+              </a>
+              <a class="slide shot" href="site/img/settings-1600.webp" data-zoom="site/img/settings-1600.webp" data-caption="Настройки воспроизведения: интерфейс плеера «Кинотеатр» и живой предпросмотр">
+                <img src="site/img/settings-960.webp" width="960" height="600" loading="lazy" alt="Настройки NavixOne: раздел «Воспроизведение» с выбором интерфейса плеера">
                 <span class="slide-cap">Конструктор плеера</span>
-              </button>
-              <button class="slide shot" type="button" data-zoom="site/img/upscale-1600.webp" data-caption="Улучшение картинки: слева исходный кадр, справа улучшенный">
+              </a>
+              <a class="slide shot" href="site/img/upscale-1600.webp" data-zoom="site/img/upscale-1600.webp" data-caption="Улучшение картинки: слева исходный кадр, справа улучшенный">
                 <img src="site/img/upscale-960.webp" width="960" height="600" loading="lazy" alt="Кадр, разделённый на исходный и улучшенный">
                 <span class="slide-cap">Улучшение картинки</span>
-              </button>
-              <button class="slide shot" type="button" data-zoom="site/img/mini-1600.webp" data-caption="Каталог, а в углу продолжает идти серия в мини-плеере">
-                <img src="site/img/mini-960.webp" width="960" height="601" loading="lazy" alt="Каталог аниме с мини-плеером в углу">
+              </a>
+              <a class="slide shot" href="site/img/mini-1600.webp" data-zoom="site/img/mini-1600.webp" data-caption="Каталог, а в углу продолжает идти серия в мини-плеере">
+                <img src="site/img/mini-960.webp" width="960" height="600" loading="lazy" alt="Каталог аниме с мини-плеером в углу">
                 <span class="slide-cap">Мини-плеер</span>
-              </button>
-              <button class="slide shot" type="button" data-zoom="site/img/episodes-1600.webp" data-caption="Список серий: выбор озвучки, источника и плеера">
-                <img src="site/img/episodes-960.webp" width="960" height="601" loading="lazy" alt="Список серий с выбором озвучки">
+              </a>
+              <a class="slide shot" href="site/img/episodes-1600.webp" data-zoom="site/img/episodes-1600.webp" data-caption="Список серий: выбор озвучки, источника и плеера">
+                <img src="site/img/episodes-960.webp" width="960" height="600" loading="lazy" alt="Список серий с выбором озвучки">
                 <span class="slide-cap">Серии и озвучка</span>
-              </button>
-              <button class="slide shot" type="button" data-zoom="site/img/party-1600.webp" data-caption="Плеер с панелью «Смотреть вместе»">
-                <img src="site/img/party-960.webp" width="960" height="601" loading="lazy" alt="Плеер с панелью «Смотреть вместе»">
+              </a>
+              <a class="slide shot" href="site/img/party-1600.webp" data-zoom="site/img/party-1600.webp" data-caption="Плеер с панелью «Смотреть вместе»">
+                <img src="site/img/party-960.webp" width="960" height="600" loading="lazy" alt="Плеер с панелью «Смотреть вместе»">
                 <span class="slide-cap">Смотреть вместе</span>
-              </button>
-              <button class="slide shot" type="button" data-zoom="site/img/ai-1600.webp" data-caption="Чат с AI-помощником">
-                <img src="site/img/ai-960.webp" width="960" height="600" loading="lazy" alt="Чат с AI-помощником">
+              </a>
+              <a class="slide shot" href="site/img/ai-1600.webp" data-zoom="site/img/ai-1600.webp" data-caption="AI-помощник: быстрое подключение через Google / GitHub или выбор провайдера">
+                <img src="site/img/ai-960.webp" width="960" height="600" loading="lazy" alt="Экран быстрого подключения AI-помощника">
                 <span class="slide-cap">AI-помощник</span>
-              </button>
+              </a>
             </div>
-            <div class="carousel-nav">
-              <button class="icon-btn" type="button" data-prev aria-label="Предыдущий скриншот"><svg class="ico"><use href="#i-left"/></svg></button>
-              <button class="icon-btn" type="button" data-next aria-label="Следующий скриншот"><svg class="ico"><use href="#i-right"/></svg></button>
+            <div class="carousel-bar">
+              <span class="carousel-count" data-count aria-live="polite">1 / 8</span>
+              <div class="carousel-nav">
+                <button class="icon-btn" type="button" data-prev aria-label="Предыдущий скриншот"><svg class="ico" aria-hidden="true"><use href="#i-left"/></svg></button>
+                <button class="icon-btn" type="button" data-next aria-label="Следующий скриншот"><svg class="ico" aria-hidden="true"><use href="#i-right"/></svg></button>
+              </div>
             </div>
           </div>
         </div>
 
         <div class="tabpanel" role="tabpanel" id="panel-and" aria-labelledby="tab-and" hidden>
           <div class="phones">
-            <button class="phone-btn" type="button" data-zoom="site/img/phone-home.webp" data-caption="Главная: вкладки каталога и продолжение просмотра">
+            <a class="phone-btn" href="site/img/phone-home.webp" data-zoom="site/img/phone-home.webp" data-caption="Главная: вкладки каталога и продолжение просмотра">
               <span class="phone"><img src="site/img/phone-home.webp" width="540" height="1200" loading="lazy" alt="Главная на Android: список аниме"></span>
               <span class="slide-cap">Главная</span>
-            </button>
-            <button class="phone-btn" type="button" data-zoom="site/img/phone-release.webp" data-caption="Страница аниме на телефоне">
+            </a>
+            <a class="phone-btn" href="site/img/phone-release.webp" data-zoom="site/img/phone-release.webp" data-caption="Страница аниме на телефоне">
               <span class="phone"><img src="site/img/phone-release.webp" width="540" height="1200" loading="lazy" alt="Страница аниме на Android"></span>
               <span class="slide-cap">Страница аниме</span>
-            </button>
-            <button class="phone-btn" type="button" data-zoom="site/img/phone-schedule.webp" data-caption="Расписание выхода серий по дням недели">
+            </a>
+            <a class="phone-btn" href="site/img/phone-schedule.webp" data-zoom="site/img/phone-schedule.webp" data-caption="Расписание выхода серий по дням недели">
               <span class="phone"><img src="site/img/phone-schedule.webp" width="540" height="1200" loading="lazy" alt="Расписание на Android"></span>
               <span class="slide-cap">Расписание</span>
-            </button>
-            <button class="phone-btn" type="button" data-zoom="site/img/phone-party.webp" data-caption="Комната «Смотреть вместе» на телефоне">
+            </a>
+            <a class="phone-btn" href="site/img/phone-party.webp" data-zoom="site/img/phone-party.webp" data-caption="Комната «Смотреть вместе» на телефоне">
               <span class="phone"><img src="site/img/phone-party.webp" width="540" height="1200" loading="lazy" alt="Смотреть вместе на Android"></span>
               <span class="slide-cap">Смотреть вместе</span>
-            </button>
+            </a>
           </div>
           <div class="phone-land-wrap">
-            <button class="phone-btn phone-land-btn" type="button" data-zoom="site/img/mobile-player-1600.webp" data-caption="Мобильный плеер: быстрые кнопки перемотки, переключение серий и смена озвучки">
+            <a class="phone-btn phone-land-btn" href="site/img/mobile-player-1600.webp" data-zoom="site/img/mobile-player-1600.webp" data-caption="Мобильный плеер: быстрые кнопки перемотки, переключение серий и смена озвучки">
               <span class="phone phone-land"><img src="site/img/mobile-player-960.webp" width="960" height="444" loading="lazy" alt="Мобильный плеер на Android в горизонтальном режиме"></span>
-              <span class="slide-cap">Мобильный плеер (горизонтальный режим)</span>
-            </button>
+              <span class="slide-cap">Мобильный плеер</span>
+            </a>
+          </div>
+        </div>
+
+        <div class="tabpanel" role="tabpanel" id="panel-ios" aria-labelledby="tab-ios" hidden>
+          <div class="phones">
+            <a class="phone-btn" href="site/img/phone-home.webp" data-zoom="site/img/phone-home.webp" data-caption="Главная: вкладки каталога и продолжение просмотра">
+              <span class="phone phone-ios"><span class="phone-screen"><span class="phone-statusbar" aria-hidden="true"><span class="ios-time">9:41</span><span class="phone-island"><span class="island-cam"></span></span><span class="ios-status"><span class="ios-sig"><i></i><i></i><i></i><i></i></span><svg class="ios-wifi" aria-hidden="true"><use href="#i-wifi"/></svg><span class="ios-bat"><i></i></span></span></span><img src="site/img/phone-home.webp" width="540" height="1200" loading="lazy" alt="Главная: список аниме"><span class="phone-homebar" aria-hidden="true"></span></span></span>
+              <span class="slide-cap">Главная</span>
+            </a>
+            <a class="phone-btn" href="site/img/phone-release.webp" data-zoom="site/img/phone-release.webp" data-caption="Страница аниме на телефоне">
+              <span class="phone phone-ios phone-ios--dim"><span class="phone-screen"><span class="phone-statusbar" aria-hidden="true"><span class="ios-time">9:41</span><span class="phone-island"><span class="island-cam"></span></span><span class="ios-status"><span class="ios-sig"><i></i><i></i><i></i><i></i></span><svg class="ios-wifi" aria-hidden="true"><use href="#i-wifi"/></svg><span class="ios-bat"><i></i></span></span></span><img src="site/img/phone-release.webp" width="540" height="1200" loading="lazy" alt="Страница аниме"><span class="phone-homebar" aria-hidden="true"></span></span></span>
+              <span class="slide-cap">Страница аниме</span>
+            </a>
+            <a class="phone-btn" href="site/img/phone-schedule.webp" data-zoom="site/img/phone-schedule.webp" data-caption="Расписание выхода серий по дням недели">
+              <span class="phone phone-ios"><span class="phone-screen"><span class="phone-statusbar" aria-hidden="true"><span class="ios-time">9:41</span><span class="phone-island"><span class="island-cam"></span></span><span class="ios-status"><span class="ios-sig"><i></i><i></i><i></i><i></i></span><svg class="ios-wifi" aria-hidden="true"><use href="#i-wifi"/></svg><span class="ios-bat"><i></i></span></span></span><img src="site/img/phone-schedule.webp" width="540" height="1200" loading="lazy" alt="Расписание"><span class="phone-homebar" aria-hidden="true"></span></span></span>
+              <span class="slide-cap">Расписание</span>
+            </a>
+            <a class="phone-btn" href="site/img/phone-party.webp" data-zoom="site/img/phone-party.webp" data-caption="Комната «Смотреть вместе» на телефоне">
+              <span class="phone phone-ios phone-ios--dim"><span class="phone-screen"><span class="phone-statusbar" aria-hidden="true"><span class="ios-time">9:41</span><span class="phone-island"><span class="island-cam"></span></span><span class="ios-status"><span class="ios-sig"><i></i><i></i><i></i><i></i></span><svg class="ios-wifi" aria-hidden="true"><use href="#i-wifi"/></svg><span class="ios-bat"><i></i></span></span></span><img src="site/img/phone-party.webp" width="540" height="1200" loading="lazy" alt="Смотреть вместе"><span class="phone-homebar" aria-hidden="true"></span></span></span>
+              <span class="slide-cap">Смотреть вместе</span>
+            </a>
+          </div>
+          <div class="phone-land-wrap">
+            <a class="phone-btn phone-land-btn" href="site/img/mobile-player-1600.webp" data-zoom="site/img/mobile-player-1600.webp" data-caption="Мобильный плеер: быстрые кнопки перемотки, переключение серий и смена озвучки">
+              <span class="phone phone-land phone-ios phone-land-ios"><span class="phone-screen"><span class="phone-island-side" aria-hidden="true"><span class="phone-island"><span class="island-cam"></span></span></span><img src="site/img/mobile-player-960.webp" width="960" height="444" loading="lazy" alt="Мобильный плеер в горизонтальном режиме"><span class="phone-homebar" aria-hidden="true"></span></span></span>
+              <span class="slide-cap">Мобильный плеер</span>
+            </a>
           </div>
         </div>
       </div>
     </section>
 
     <!-- Платформы -->
-    <section class="section" id="platforms">
-      <div class="wrap wrap-narrow">
+    <section class="sec sec-platforms" id="platforms">
+      <div class="container">
         <header class="sec-head">
-          <p class="eyebrow">Платформы</p>
-          <h2>Что есть на каждой платформе</h2>
+          <h2>Один аккаунт: прогресс, закладки и комнаты</h2>
+          <p class="lead">Сборки выходят одновременно. Прогресс, закладки и комнаты «Смотреть вместе» работают между всеми.</p>
         </header>
-        <div class="table-wrap">
+
+        <div class="plats">
+          <article class="plat">
+            <h3><svg class="ico" aria-hidden="true"><use href="#i-windows"/></svg>Windows</h3>
+            <p>Windows 10 / 11, 64-бит</p>
+            <small>.exe и .msi, автообновление</small>
+          </article>
+          <article class="plat">
+            <h3><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg>macOS</h3>
+            <p>Apple Silicon и Intel</p>
+            <small>.dmg / .zip, автообновление</small>
+          </article>
+          <article class="plat">
+            <h3><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg>Linux</h3>
+            <p>Дистрибутивы x64</p>
+            <small>.AppImage, .deb, .rpm, .pacman, .tar.gz</small>
+          </article>
+          <article class="plat">
+            <h3><svg class="ico" aria-hidden="true"><use href="#i-android"/></svg>Android и Android TV</h3>
+            <p>Android 11 и новее</p>
+            <small>.apk, автообновление</small>
+          </article>
+          <article class="plat">
+            <h3><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg>iOS и iPadOS</h3>
+            <p>iOS 15 и новее</p>
+            <small>.ipa, AltStore, SideStore, Sideloadly</small>
+          </article>
+          <article class="plat">
+            <h3><svg class="ico" aria-hidden="true"><use href="#i-globe"/></svg>Браузер</h3>
+            <p>Запуск из исходников</p>
+            <small>современный браузер, Node.js</small>
+          </article>
+        </div>
+
+        <div class="table-wrap" tabindex="0" role="region" aria-label="Сравнение возможностей по платформам">
           <table class="matrix">
+            <caption class="sr">Сравнение возможностей NavixOne по платформам</caption>
             <thead>
-              <tr><th scope="col"><span class="sr">Возможность</span></th><th scope="col">ПК (Win / Mac / Linux)</th><th scope="col">Android / TV и iOS</th></tr>
+              <tr>
+                <th scope="col"><span class="sr">Возможность</span></th>
+                <th scope="col">Windows</th>
+                <th scope="col">macOS</th>
+                <th scope="col">Linux</th>
+                <th scope="col">Android / TV</th>
+                <th scope="col">iOS</th>
+              </tr>
             </thead>
             <tbody>
-              <tr><th scope="row">Каталог, закладки, история, комментарии, синхронизация</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
-              <tr><th scope="row">Пропуск опенинга и филлеров, смена озвучки на ходу</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
-              <tr><th scope="row">Мини-плеер и «Картинка в картинке»</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
-              <tr><th scope="row">Смотреть вместе (общие комнаты)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
-              <tr><th scope="row">Улучшение картинки</th><td>WebGPU + NVIDIA RTX</td><td>Anime4K + резкость</td></tr>
-              <tr><th scope="row">Генератор кадров v6 (2× / 60 / Авто)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="no" aria-label="нет">—</span></td></tr>
-              <tr><th scope="row">Режим Android TV и управление пультом</th><td><span class="yes" aria-label="есть"></span></td><td>Android TV (авто)</td></tr>
-              <tr><th scope="row">AI-помощник (Gemini, OpenRouter/Ollama, Claude на ПК)</th><td><span class="yes" aria-label="есть"></span></td><td><span class="yes" aria-label="есть"></span></td></tr>
-              <tr><th scope="row">Горячие клавиши, mpv / VLC, статус в Discord</th><td><span class="yes" aria-label="есть"></span></td><td>клавиатура</td></tr>
+              <tr><th scope="row">Каталог, закладки, история</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS"><span class="yes">есть</span></td></tr>
+              <tr><th scope="row">Просмотр и резервный источник</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS"><span class="yes">есть</span></td></tr>
+              <tr><th scope="row">Пропуск OP/ED, озвучка, PiP</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS"><span class="yes">есть</span></td></tr>
+              <tr><th scope="row">Смотреть вместе</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS"><span class="yes">есть</span></td></tr>
+              <tr><th scope="row">Улучшение картинки</th><td data-label="Windows">WebGPU + NVIDIA RTX</td><td data-label="macOS">WebGPU (Metal)</td><td data-label="Linux">WebGPU (Vulkan)</td><td data-label="Android / TV">Anime4K + дебандинг + CAS</td><td data-label="iOS">Anime4K + резкость</td></tr>
+              <tr><th scope="row">Генератор кадров v6</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV"><span class="no">нет</span></td><td data-label="iOS"><span class="no">нет</span></td></tr>
+              <tr><th scope="row">ТВ-режим и пульт</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV">авто на ТВ</td><td data-label="iOS"><span class="no">нет</span></td></tr>
+              <tr><th scope="row">«Жидкое стекло» и масштаб</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS"><span class="yes">есть</span></td></tr>
+              <tr><th scope="row">Жесты пальцем</th><td data-label="Windows"><span class="no">нет</span></td><td data-label="macOS"><span class="no">нет</span></td><td data-label="Linux"><span class="no">нет</span></td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS"><span class="yes">есть</span></td></tr>
+              <tr><th scope="row">Клавиши, mpv / VLC, Discord</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV">с клавиатурой</td><td data-label="iOS">с клавиатурой</td></tr>
+              <tr><th scope="row">AI-помощник</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux"><span class="yes">есть</span></td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS"><span class="yes">есть</span></td></tr>
+              <tr><th scope="row">Автообновление</th><td data-label="Windows"><span class="yes">есть</span></td><td data-label="macOS"><span class="yes">есть</span></td><td data-label="Linux">AppImage</td><td data-label="Android / TV"><span class="yes">есть</span></td><td data-label="iOS">уведомление о релизе</td></tr>
             </tbody>
           </table>
         </div>
@@ -379,281 +494,419 @@
     </section>
 
     <!-- Скачать -->
-    <section class="section section-alt" id="download">
-      <div class="wrap">
-        <header class="sec-head sec-center">
-          <p class="eyebrow">Скачать</p>
-          <h2>Последняя версия — <span data-version>1.2.8</span></h2>
-          <p class="sub">Все версии бесплатные и обновляются сами: приложение покажет, что нового, и обновится по кнопке.</p>
+    <section class="sec sec-band sec-download" id="download">
+      <div class="container">
+        <header class="sec-head">
+          <h2>Последняя версия: <span data-version>1.2.8</span></h2>
+          <p class="lead">Все сборки бесплатные и обновляются сами.</p>
         </header>
-        <div class="dl-grid">
+
+        <nav class="build-nav" aria-label="Перейти к сборке" hidden></nav>
+        <div class="dl-grid" tabindex="0" role="region" aria-label="Скачать для платформ">
           <article class="dl-card" data-platform="win">
             <div class="dl-head">
-              <span class="dl-ico"><svg class="ico"><use href="#i-windows"/></svg></span>
-              <div>
-                <h3>Windows</h3>
-                <p class="muted">Windows 10 или 11, 64-бит</p>
-              </div>
+              <h3><svg class="ico" aria-hidden="true"><use href="#i-windows"/></svg>Windows</h3>
+              <p class="muted">Windows 10 или 11, 64-бит</p>
             </div>
-            <a class="btn btn-primary btn-lg btn-block" data-dl="win" href="https://github.com/Naviuki/navixone/releases/latest">
-              <svg class="ico"><use href="#i-download"/></svg>
-              <span class="btn-text"><span>Скачать установщик</span><small data-dl-meta="win">NavixOne-Setup.exe</small></span>
+            <a class="btn btn-outline btn-lg btn-block" data-asset="win-exe" href="https://github.com/Naviuki/NavixOne/releases/latest">
+              <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+              <span class="btn-txt"><span>Скачать установщик</span><small data-asset-meta="win-exe">NavixOne-Setup-1.2.8.exe (121 МБ)</small></span>
             </a>
-            <ol class="steps">
-              <li>Запустите скачанный файл и следуйте шагам. Права администратора не нужны.</li>
-              <li>Если появится «Система Windows защитила ваш компьютер» — нажмите <b>«Подробнее»</b> → <b>«Выполнить в любом случае»</b>. Так бывает со всеми программами без платной подписи.</li>
-              <li>Откройте NavixOne с ярлыка и войдите в аккаунт Anixart — или смотрите без входа.</li>
-            </ol>
+            <div class="dl-alt">
+              <a class="chip" data-asset="win-msi" href="https://github.com/Naviuki/NavixOne/releases/latest">MSI-установщик</a>
+            </div>
+            <p class="dl-note">SmartScreen: <b>«Подробнее»</b>, затем <b>«Выполнить в любом случае»</b>. Подписи нет, она платная.</p>
           </article>
-          <article class="dl-card" data-platform="apk">
+
+          <article class="dl-card" data-platform="mac">
             <div class="dl-head">
-              <span class="dl-ico dl-ico-and"><svg class="ico"><use href="#i-android"/></svg></span>
-              <div>
-                <h3>Android и Android TV</h3>
-                <p class="muted">Android 11 и новее</p>
-              </div>
+              <h3><svg class="ico" aria-hidden="true"><use href="#i-laptop"/></svg>macOS</h3>
+              <p class="muted">Apple Silicon и Intel</p>
             </div>
-            <a class="btn btn-primary btn-lg btn-block" data-dl="apk" href="https://github.com/Naviuki/navixone/releases/latest">
-              <svg class="ico"><use href="#i-download"/></svg>
-              <span class="btn-text"><span>Скачать APK</span><small data-dl-meta="apk">NavixOne.apk</small></span>
+            <a class="btn btn-outline btn-lg btn-block" data-asset="mac-arm64" href="https://github.com/Naviuki/NavixOne/releases/latest">
+              <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+              <span class="btn-txt"><span>Скачать для Apple Silicon</span><small data-asset-meta="mac-arm64">NavixOne-1.2.8-mac-arm64.dmg (121 МБ)</small></span>
             </a>
-            <ol class="steps">
-              <li>Скачайте файл на телефоне или ТВ-приставке и откройте его.</li>
-              <li>Если Android спросит, разрешить ли установку из браузера, — разрешите (один раз).</li>
-              <li>Откройте Navix и войдите в аккаунт Anixart: те же закладки, история и отметки серий, что на компьютере.</li>
-            </ol>
+            <div class="dl-alt">
+              <a class="chip" data-asset="mac-x64" href="https://github.com/Naviuki/NavixOne/releases/latest">Версия для Intel (x64)</a>
+            </div>
+            <p class="dl-note">Перетащите в «Программы». Если не запускается: <code>xattr -cr /Applications/NavixOne.app</code></p>
+          </article>
+
+          <article class="dl-card" data-platform="linux">
+            <div class="dl-head">
+              <h3><svg class="ico" aria-hidden="true"><use href="#i-terminal"/></svg>Linux</h3>
+              <p class="muted">Дистрибутивы x64</p>
+            </div>
+            <a class="btn btn-outline btn-lg btn-block" data-asset="linux-appimage" href="https://github.com/Naviuki/NavixOne/releases/latest">
+              <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+              <span class="btn-txt"><span>Скачать AppImage</span><small data-asset-meta="linux-appimage">NavixOne-1.2.8-linux-x86_64.AppImage (112 МБ)</small></span>
+            </a>
+            <div class="dl-alt">
+              <a class="chip" data-asset="linux-deb" href="https://github.com/Naviuki/NavixOne/releases/latest">.deb</a>
+              <a class="chip" data-asset="linux-rpm" href="https://github.com/Naviuki/NavixOne/releases/latest">.rpm</a>
+              <a class="chip" data-asset="linux-pacman" href="https://github.com/Naviuki/NavixOne/releases/latest">.pacman</a>
+              <a class="chip" data-asset="linux-tar" href="https://github.com/Naviuki/NavixOne/releases/latest">.tar.gz</a>
+            </div>
+            <p class="dl-note">AppImage: <code>chmod +x NavixOne-*.AppImage &amp;&amp; ./NavixOne-*.AppImage</code>. Для остальных пакетов обычная установка.</p>
+          </article>
+
+          <article class="dl-card" data-platform="android">
+            <div class="dl-head">
+              <h3><svg class="ico" aria-hidden="true"><use href="#i-android"/></svg>Android и Android TV</h3>
+              <p class="muted">Android 11 и новее</p>
+            </div>
+            <a class="btn btn-outline btn-lg btn-block" data-asset="apk" href="https://github.com/Naviuki/NavixOne/releases/latest">
+              <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+              <span class="btn-txt"><span>Скачать APK</span><small data-asset-meta="apk">NavixOne-1.2.8.apk (1,4 МБ)</small></span>
+            </a>
+            <p class="dl-note">Разрешите установку из браузера один раз. На Android TV кинотеатральный режим включается сам.</p>
+          </article>
+
+          <article class="dl-card" data-platform="ios">
+            <div class="dl-head">
+              <h3><svg class="ico" aria-hidden="true"><use href="#i-phone"/></svg>iOS и iPadOS</h3>
+              <p class="muted">iOS 15 и новее</p>
+            </div>
+            <a class="btn btn-outline btn-lg btn-block" data-asset="ios" href="https://github.com/Naviuki/NavixOne/releases/latest">
+              <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+              <span class="btn-txt"><span>Скачать IPA</span><small data-asset-meta="ios">NavixOne-1.2.8.ipa (1,3 МБ)</small></span>
+            </a>
+            <p class="dl-note">Установите через <b>AltStore</b>, <b>SideStore</b>, <b>Sideloadly</b> или <b>TrollStore</b>, затем войдите в аккаунт Anixart.</p>
           </article>
         </div>
+
         <p class="dl-more">
-          <a href="https://github.com/Naviuki/navixone/releases" class="link">Все версии и платформы (macOS, Linux, iOS)<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
-          <span class="dot" aria-hidden="true">·</span>
-          <a href="https://github.com/Naviuki/navixone/blob/main/docs/TECHNICAL.md#запуск-из-исходников" class="link">Версия для браузера и запуск из исходников<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+          <a href="#releases" class="link">Все версии и файлы</a>
+          <a href="https://github.com/Naviuki/NavixOne/blob/main/docs/TECHNICAL.md#%D0%B7%D0%B0%D0%BF%D1%83%D1%81%D0%BA-%D0%B8%D0%B7-%D0%B8%D1%81%D1%85%D0%BE%D0%B4%D0%BD%D0%B8%D0%BA%D0%BE%D0%B2" class="link" target="_blank" rel="noopener noreferrer">Версия для браузера и запуск из исходников</a>
         </p>
       </div>
     </section>
 
-    <!-- История изменений и ченджлог -->
-    <section class="section" id="changelog">
-      <div class="wrap wrap-narrow">
-        <header class="sec-head sec-head-row">
-          <div>
-            <p class="eyebrow">Ченджлог</p>
-            <h2>История изменений</h2>
-            <p class="sub">Основные обновления, улучшения интерфейса и исправления последних релизов NavixOne.</p>
-          </div>
-          <a class="link" href="https://github.com/Naviuki/navixone/blob/main/CHANGELOG.md">Полный CHANGELOG.md<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
+    <!-- Релизы -->
+    <section class="sec sec-releases" id="releases">
+      <div class="container rows-split">
+        <header class="rows-head">
+          <h2>Все версии</h2>
+          <p class="lead">Опубликованные релизы NavixOne: что менялось и файлы каждой версии.</p>
+          <a class="link" href="https://github.com/Naviuki/NavixOne/releases" target="_blank" rel="noopener noreferrer">Релизы на GitHub</a>
         </header>
 
-        <div class="changelog-list" data-changelog-list>
-          <details class="release-item" open data-release-ver="1.2.8">
-            <summary>
-              <span class="release-sum">
-                <span class="release-ver">v1.2.8</span>
-                <span class="release-title">Плеер, конструктор интерфейса и 60 FPS</span>
-              </span>
-              <span class="release-date">15 декабря 2026</span>
-            </summary>
-            <div class="release-body">
-              <div class="release-group">
-                <h4>Плеер, апскейл и «Смотреть вместе»</h4>
-                <ul>
-                  <li><b>Конструктор интерфейса плеера и мобильное управление:</b> живой предпросмотр, пресеты («Как в YouTube», «Как на ПК», «Мобильный», «Кинотеатр», «Pro»), настройка масштаба кнопок и скрытие панели плеера по касанию.</li>
-                  <li><b>Сохранение скорости и качества:</b> выбранные скорость воспроизведения и разрешение не сбрасываются при смене озвучки или источника.</li>
-                  <li><b>Точная синхронизация:</b> быстрый перенос прогресса между ПК, веб-версией, Android и iOS и выровненный тайминг и озвучка в «Смотреть вместе».</li>
-                  <li><b>Быстрый пропуск OP/ED и шторка сравнения:</b> параллельный добор таймкодов и корректный разделитель «Оригинал / Улучшено».</li>
+        <div class="rows-body">
+          <div class="rel-list" data-releases>
+            <details class="rel" open>
+              <summary class="rel-head">
+                <span class="rel-ver">v1.2.8</span>
+                <span class="rel-title">Синхронизация, апскейлер и бесшовный интерфейс</span>
+                <span class="rel-date">16 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li><b>Синхронизация и плеер:</b> продолжение с той же секунды на ПК, в веб-версии, Android и iOS; сохранение скорости и качества при смене озвучки или источника; быстрый и точный пропуск опенинга и эндинга.</li>
+                  <li><b>Апскейлер:</b> исправленная шторка сравнения «Оригинал / Улучшено»: настоящий оригинал слева и апскейл справа; лишнее сравнение убрано из генератора кадров.</li>
+                  <li><b>Бесшовный интерфейс:</b> сглаженные переходы на страницах релиза, профиля, серий и плеера, нейтральное выделение активной вкладки без стекла, улучшенный капсульный док.</li>
+                  <li><b>Плавность на Android и iOS:</b> оптимизация настроек, прокрутки и ползунков; стабильные 60/120 FPS «Жидкого стекла» и пауза сезонных эффектов во время скролла.</li>
                 </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.8">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.8">macOS</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.8">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.8">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.8">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.8">Все файлы на GitHub</a>
+                </div>
               </div>
-              <div class="release-group">
-                <h4>Дизайн и 60 FPS на Android</h4>
-                <ul>
-                  <li><b>Бесшовный дизайн и нейтральное выделение:</b> сглажены стыки на страницах релиза, профиля и серий; без «Жидкого стекла» активная вкладка оформлена в спокойном цвете панели.</li>
-                  <li><b>Плавность прокрутки и стекла:</b> <code>content-visibility</code> и изоляция раскладки в настройках, покадровое обновление ползунков и автопауза сезонных эффектов во время скролла.</li>
-                </ul>
-              </div>
-              <p class="release-foot">
-                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.8">Открыть релиз v1.2.8 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
-              </p>
-            </div>
-          </details>
+            </details>
 
-          <details class="release-item" data-release-ver="1.2.7">
-            <summary>
-              <span class="release-sum">
-                <span class="release-ver">v1.2.7</span>
-                <span class="release-title">TensorRT, устойчивый вход и авторелиз</span>
-              </span>
-              <span class="release-date">13 декабря 2026</span>
-            </summary>
-            <div class="release-body">
-              <div class="release-group">
-                <h4>Основные изменения</h4>
-                <ul>
-                  <li><b>Мгновенное переключение апскейлера:</b> обновление статуса и отрисовка улучшенного кадра TensorRT/WebGPU на паузе и при перемотке, исправлена гонка текстур в Electron.</li>
-                  <li><b>Надёжная авторизация и зеркала:</b> автосинхронизация подписи по времени сервера, 4 зеркала API Anixart и переключение сервера с экрана входа.</li>
-                  <li><b>Облегчённый старт:</b> ленивая загрузка <code>hls.min.js</code> и вторичных экранов, кэш байткода V8 (−40…80 МБ ОЗУ) и дозапуск недостающих платформ в CI.</li>
+            <details class="rel">
+              <summary class="rel-head">
+                <span class="rel-ver">v1.2.7</span>
+                <span class="rel-title">TensorRT, устойчивый вход и авторелиз</span>
+                <span class="rel-date">14 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li><b>Апскейлер TensorRT и WebGPU:</b> мгновенное обновление статуса при смене модели или качества, исправленная гонка текстур TensorRT в Electron, точная шторка «Оригинал / Улучшено».</li>
+                  <li><b>Надёжный вход по QR-коду и паролю:</b> синхронизация подписи по времени сервера, 4 зеркала API, распознавание HTML-заглушек и кнопка «Сменить сервер».</li>
+                  <li><b>Самовосстанавливающийся авторелиз:</b> пересборка при отсутствии релиза, досборка недостающих платформ и защита от параллельных запусков.</li>
+                  <li><b>Легче и быстрее:</b> ленивая загрузка <code>hls.min.js</code>, кэш байткода V8, меньше ОЗУ в Electron, кэширование XcodeGen и Gradle в CI.</li>
                 </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.7">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.7">macOS</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.7">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.7">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.7">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.7">Все файлы на GitHub</a>
+                </div>
               </div>
-              <p class="release-foot">
-                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.7">Открыть релиз v1.2.7 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
-              </p>
-            </div>
-          </details>
+            </details>
 
-          <details class="release-item" data-release-ver="1.2.6">
-            <summary>
-              <span class="release-sum">
-                <span class="release-ver">v1.2.6</span>
-                <span class="release-title">Встроенный TensorRT, Linux и восстановление iOS</span>
-              </span>
-              <span class="release-date">11 декабря 2026</span>
-            </summary>
-            <div class="release-body">
-              <div class="release-group">
-                <h4>Основные изменения</h4>
-                <ul>
-                  <li><b>NVIDIA TensorRT из коробки:</b> автоматическая сборка <code>anix-trt.exe</code> в Windows-релизах и уточнённая проверка видеокарты для WebGPU на Linux Dawn.</li>
-                  <li><b>Плавность на Linux и слабых ПК:</b> убран принудительный программный рендер на Linux, добавлено умное автоопределение «Жидкого стекла».</li>
-                  <li><b>iOS и навигация:</b> исключён белый экран после сворачивания, добавлены «История» и «Моя вкладка» в быструю ленту, живой предпросмотр кнопок навигации.</li>
+            <details class="rel">
+              <summary class="rel-head">
+                <span class="rel-ver">v1.2.6</span>
+                <span class="rel-title">Встроенный TensorRT, Linux и iOS</span>
+                <span class="rel-date">12 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li><b>TensorRT из коробки:</b> модуль <code>anix-trt.exe</code> собирается автоматически в Windows-релизах, ускорение NVIDIA RTX доступно сразу после установки.</li>
+                  <li><b>Linux и слабые устройства:</b> убрано принудительное включение Skia Vulkan в Electron на Linux, умное автоопределение «Жидкого стекла», облегчённые эффекты в режиме экономии.</li>
+                  <li><b>iOS и мобильная вёрстка:</b> защита от белого экрана после возврата из фона, «История» и «Моя вкладка» в быстрой ленте, живой предпросмотр кнопок навигации.</li>
                 </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.6">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.6">macOS</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.6">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.6">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.6">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.6">Все файлы на GitHub</a>
+                </div>
               </div>
-              <p class="release-foot">
-                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.6">Открыть релиз v1.2.6 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
-              </p>
-            </div>
-          </details>
+            </details>
 
-          <details class="release-item" data-release-ver="1.2.5">
-            <summary>
-              <span class="release-sum">
-                <span class="release-ver">v1.2.5</span>
-                <span class="release-title">Кастомизация панелей и точные индикаторы</span>
-              </span>
-              <span class="release-date">9 декабря 2026</span>
-            </summary>
-            <div class="release-body">
-              <div class="release-group">
-                <h4>Основные изменения</h4>
-                <ul>
-                  <li><b>Гибкая «Быстрая лента» и «Продолжить просмотр»:</b> произвольное расположение, независимый масштаб (75–140%), закрепление и скрытие в стеклянный язычок на любых экранах.</li>
-                  <li><b>Идеальное выравнивание:</b> точный расчёт скользящих индикаторов при любом масштабе интерфейса (80–130%) и очистка ресурсов при смене экранов.</li>
+            <details class="rel">
+              <summary class="rel-head">
+                <span class="rel-ver">v1.2.5</span>
+                <span class="rel-title">Кастомизация панелей и точные индикаторы</span>
+                <span class="rel-date">11 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li><b>«Быстрая лента» и «Продолжить просмотр»:</b> произвольное положение, независимый масштаб (75–140%), закрепление и скрытие в стеклянный язычок у края экрана.</li>
+                  <li><b>Точные индикаторы:</b> выравнивание вкладок, доков, подсказок и меню при любом масштабе интерфейса 80–130%.</li>
+                  <li><b>Стабильность и память:</b> освобождение списков, таймеров и наблюдателей на всех экранах, чистое переключение видов списков и «Моей вкладки».</li>
                 </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.5">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.5">macOS</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.5">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.5">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.5">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.5">Все файлы на GitHub</a>
+                </div>
               </div>
-              <p class="release-foot">
-                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.5">Открыть релиз v1.2.5 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
-              </p>
-            </div>
-          </details>
+            </details>
 
-          <details class="release-item" data-release-ver="1.2.4">
-            <summary>
-              <span class="release-sum">
-                <span class="release-ver">v1.2.4</span>
-                <span class="release-title">Адаптивность доков, жесты и сборка Apple</span>
-              </span>
-              <span class="release-date">8 декабря 2026</span>
-            </summary>
-            <div class="release-body">
-              <div class="release-group">
-                <h4>Основные изменения</h4>
-                <ul>
-                  <li><b>Доки и поворот экрана:</b> компактные пропорции нижней панели, режим круглых значков, парящая капсула «Продолжить просмотр» и сохранение геометрии при повороте экрана.</li>
-                  <li><b>Производительность и CI:</b> предпрогрев статики с Brotli, мгновенный отклик касаний и стабильная сборка macOS + iOS в GitHub Actions.</li>
+            <details class="rel">
+              <summary class="rel-head">
+                <span class="rel-ver">v1.2.4</span>
+                <span class="rel-title">Адаптивность доков, жесты и сборка Apple</span>
+                <span class="rel-date">8 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li><b>Мобильные доки и капсула «Продолжить просмотр»:</b> комфортная высота панелей, режим круглых значков, сохранение геометрии при повороте экрана.</li>
+                  <li><b>«Жидкое стекло» и единый стиль:</b> стекло на панели закладок и чипах, панель вкладок настроек в размере капсул Главной.</li>
+                  <li><b>Скорость и сборка Apple:</b> предпрогрев статики с Brotli, нулевая задержка касаний, стабильная сборка macOS и iOS в GitHub Actions.</li>
                 </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.4">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.4">macOS</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.4">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.4">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.4">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.4">Все файлы на GitHub</a>
+                </div>
               </div>
-              <p class="release-foot">
-                <a class="link" href="https://github.com/Naviuki/navixone/releases/tag/v1.2.4">Открыть релиз v1.2.4 на GitHub<svg class="ico ico-xs"><use href="#i-arrow"/></svg></a>
-              </p>
-            </div>
-          </details>
+            </details>
+
+            <details class="rel">
+              <summary class="rel-head">
+                <span class="rel-ver">v1.2.3</span>
+                <span class="rel-title">Самообновление и стабильность всех платформ</span>
+                <span class="rel-date">7 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li><b>Самообновление на всех платформах:</b> сброс устаревшего HTTP-кэша интерфейса на Android и iOS, проверка целостности APK, корректные ссылки для macOS, Linux и iOS.</li>
+                  <li><b>Легче и быстрее:</b> сборки без тяжёлых бинарников (~280 МБ), Brotli-сжатие статики и пул соединений в локальном сервере.</li>
+                  <li><b>Надёжный CI:</b> ручной запуск сборки по платформам, автоповторы при сетевых сбоях, кэширование Gradle и резервный пул macOS.</li>
+                </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.3">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.3">macOS</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.3">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.3">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.3">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.3">Все файлы на GitHub</a>
+                </div>
+              </div>
+            </details>
+
+            <details class="rel">
+              <summary class="rel-head">
+                <span class="rel-ver">v1.2.2</span>
+                <span class="rel-title">Автосборка релизов в GitHub Actions</span>
+                <span class="rel-date">7 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li>Обновлён пайплайн автоматической сборки и публикации релизов GitHub Actions.</li>
+                  <li>Актуальные экшены под Node.js 24 и стабильная последовательная сборка macOS и iOS.</li>
+                </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.2">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.2">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.2">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.2">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.2.2">Все файлы на GitHub</a>
+                </div>
+              </div>
+            </details>
+
+            <details class="rel">
+              <summary class="rel-head">
+                <span class="rel-ver">v1.1.0</span>
+                <span class="rel-title">Сброс нумерации версий</span>
+                <span class="rel-date">5 декабря 2026</span>
+              </summary>
+              <div class="rel-body">
+                <ul class="rel-notes">
+                  <li>Первый релиз серии 1.1.0: сброс нумерации версий и сборки для всех платформ в одном релизе.</li>
+                  <li>Windows (.exe / .msi), macOS (Apple Silicon и Intel), Linux, Android и iOS.</li>
+                </ul>
+                <div class="rel-chips">
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.1.0">Windows</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.1.0">macOS</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.1.0">Linux</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.1.0">Android</a>
+                  <a class="chip" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.1.0">iOS</a>
+                  <a class="chip chip-ghost" href="https://github.com/Naviuki/NavixOne/releases/tag/v1.1.0">Все файлы на GitHub</a>
+                </div>
+              </div>
+            </details>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- Вопросы -->
-    <section class="section section-alt" id="faq">
-      <div class="wrap wrap-narrow">
-        <header class="sec-head">
-          <p class="eyebrow">Вопросы</p>
+    <section class="sec sec-band sec-faq" id="faq">
+      <div class="container rows-split">
+        <header class="rows-head">
           <h2>Частые вопросы</h2>
         </header>
-        <div class="faq">
-          <details>
-            <summary>Это бесплатно?</summary>
-            <p>Да. Приложение бесплатное и с открытым кодом (MIT). Встроенный AI-помощник поддерживает бесплатный Gemini, локальные модели (Ollama / LM Studio), а также ваши ключи OpenAI-совместимых сервисов или подписку Claude.</p>
-          </details>
-          <details>
-            <summary>Нужен ли аккаунт Anixart?</summary>
-            <p>Смотреть можно и без него. С аккаунтом появятся закладки, история и комментарии — общие с Anixart и между вашими устройствами.</p>
-          </details>
-          <details>
-            <summary>Безопасно ли это?</summary>
-            <p>Предупреждение Windows при установке появляется потому, что у приложения нет платной цифровой подписи. Android спрашивает разрешение, потому что APK ставится не из Google Play. Весь код открыт и лежит на GitHub, сборки собирает GitHub Actions прямо из него.</p>
-          </details>
-          <details>
-            <summary>У меня не NVIDIA — улучшение картинки будет работать?</summary>
-            <p>Да, на большинстве видеокарт. Ускорение для NVIDIA RTX просто быстрее: приложение предложит один раз скачать его (≈ 93 МБ).</p>
-          </details>
-          <details>
-            <summary>Есть версия для iPhone, Mac или Linux?</summary>
-            <p>Да! Доступны сборки для Windows (.exe / .msi), macOS (.dmg для Apple Silicon и Intel), Linux (.AppImage, .deb, .rpm, .pacman, .tar.gz), Android / Android TV (.apk) и iOS (.ipa).</p>
-          </details>
-          <details>
-            <summary>Раньше приложение называлось Anix / Anix Desktop?</summary>
-            <p>Да. Проект вырос в полноценный клиент для всех платформ и теперь называется NavixOne (коротко — Navix). Обновление ставится поверх, вход, настройки и история сохраняются.</p>
-          </details>
-          <details>
-            <summary>Нашёл ошибку или есть идея</summary>
-            <p>Напишите в <a class="link" href="https://github.com/Naviuki/navixone/issues">Issues на GitHub</a>.</p>
-          </details>
+        <div class="rows-body">
+          <div class="faq">
+            <details>
+              <summary>Это бесплатно?</summary>
+              <p>Да. Приложение бесплатное и с открытым кодом (MIT). AI-помощник поддерживает бесплатный Gemini, локальные модели (Ollama / LM Studio), ваши ключи OpenAI-совместимых сервисов или подписку Claude.</p>
+            </details>
+            <details>
+              <summary>Нужен ли аккаунт Anixart?</summary>
+              <p>Смотреть можно и без него. С аккаунтом появятся закладки, история и комментарии, общие с Anixart и между вашими устройствами.</p>
+            </details>
+            <details>
+              <summary>Безопасно ли это?</summary>
+              <p>Предупреждение Windows при установке появляется потому, что у приложения нет платной цифровой подписи. Android спрашивает разрешение, потому что APK ставится не из Google Play. Весь код открыт и лежит на GitHub, сборки собирает GitHub Actions прямо из него.</p>
+            </details>
+            <details>
+              <summary>У меня не NVIDIA, улучшение картинки будет работать?</summary>
+              <p>Да, на большинстве видеокарт через WebGPU, а на телефонах через Anime4K и резкость. На NVIDIA RTX есть ускорение TensorRT: отдельно скачивать ничего не нужно, модуль уже в Windows-сборке.</p>
+            </details>
+            <details>
+              <summary>Есть версии для iPhone, Mac или Linux?</summary>
+              <p>Да. Доступны сборки для Windows (.exe / .msi), macOS (.dmg для Apple Silicon и Intel), Linux (.AppImage, .deb, .rpm, .pacman, .tar.gz), Android / Android TV (.apk) и iOS (.ipa). Ещё есть версия для браузера, запуск из исходников.</p>
+            </details>
+            <details>
+              <summary>Как установить на iPhone?</summary>
+              <p>Скачайте .ipa и установите через AltStore, SideStore, Sideloadly или TrollStore. После установки откройте Navix и войдите в аккаунт Anixart.</p>
+            </details>
+            <details>
+              <summary>NavixOne — это форк Anix?</summary>
+              <p>Да. NavixOne (коротко Navix) — это бесплатный форк Anix и неофициальный клиент Anixart: каталог, аккаунт, закладки и история те же, но интерфейс рассчитан на компьютер, ТВ и телефон, с апскейлером, генератором кадров, «Смотреть вместе» и AI-помощником. С разработчиками Anixart проект не связан.</p>
+            </details>
+            <details>
+              <summary>Нашёл ошибку или есть идея</summary>
+              <p>Напишите в <a class="link" href="https://github.com/Naviuki/NavixOne/issues" target="_blank" rel="noopener noreferrer">Issues на GitHub</a>.</p>
+            </details>
+          </div>
         </div>
       </div>
     </section>
 
     <!-- Финальный призыв -->
     <section class="final">
-      <div class="wrap final-in">
-        <img src="site/icon.svg" width="72" height="72" alt="">
-        <h2>Попробуйте NavixOne</h2>
-        <p>Бесплатно, без регистрации, с тем же аккаунтом Anixart.</p>
-        <div class="cta-row cta-center">
-          <a class="btn btn-primary btn-lg" data-dl="win" href="https://github.com/Naviuki/navixone/releases/latest">
-            <svg class="ico"><use href="#i-windows"/></svg><span>Windows</span>
-          </a>
-          <a class="btn btn-secondary btn-lg" data-dl="apk" href="https://github.com/Naviuki/navixone/releases/latest">
-            <svg class="ico"><use href="#i-android"/></svg><span>Android / TV</span>
-          </a>
-          <a class="btn btn-ghost btn-lg" href="https://github.com/Naviuki/navixone">
-            <svg class="ico"><use href="#i-github"/></svg><span>Код на GitHub</span>
-          </a>
+      <div class="container">
+        <div class="final-band" data-tilt-area>
+          <div class="final-copy">
+            <span class="final-eyebrow">
+              <span class="badge-dot" aria-hidden="true"></span>
+              <span>Версия <b data-version>1.2.8</b> · открытый код</span>
+            </span>
+            <h2>Продолжите с той же серии</h2>
+            <p class="lead">Бесплатно, без регистрации, с тем же аккаунтом Anixart.</p>
+            <div class="final-cta">
+              <a class="btn btn-primary btn-lg" href="#download" data-scroll-to-download>
+                <svg class="ico" aria-hidden="true"><use href="#i-download"/></svg>
+                <span class="btn-txt"><span>Скачать</span><small>Windows, macOS, Linux, Android и iOS</small></span>
+              </a>
+            </div>
+            <ul class="final-plats" aria-label="Доступные платформы">
+              <li><svg class="ico ico-xs" aria-hidden="true"><use href="#i-windows"/></svg><span>Windows</span></li>
+              <li><svg class="ico ico-xs" aria-hidden="true"><use href="#i-apple"/></svg><span>macOS</span></li>
+              <li><svg class="ico ico-xs" aria-hidden="true"><use href="#i-terminal"/></svg><span>Linux</span></li>
+              <li><svg class="ico ico-xs" aria-hidden="true"><use href="#i-android"/></svg><span>Android</span></li>
+              <li><svg class="ico ico-xs" aria-hidden="true"><use href="#i-phone"/></svg><span>iOS</span></li>
+            </ul>
+          </div>
+          <div class="final-stage" aria-hidden="true">
+            <figure class="final-win">
+              <div class="final-win-bar">
+                <span class="win-dots"><i></i><i></i><i></i></span>
+                <span class="win-title">NavixOne · Мини-плеер</span>
+              </div>
+              <img src="site/img/mini-960.webp" srcset="site/img/mini-960.webp 960w, site/img/mini-1600.webp 1600w"
+                sizes="(min-width: 960px) 45vw, 92vw" width="960" height="600" loading="lazy" alt="">
+            </figure>
+            <div class="final-phone">
+              <span class="final-phone-screen">
+                <span class="final-phone-island"><span></span></span>
+                <img src="site/img/phone-release.webp" width="540" height="1200" loading="lazy" alt="">
+                <span class="final-phone-home"></span>
+              </span>
+            </div>
+            <div class="final-float">
+              <svg class="ico ico-xs" aria-hidden="true"><use href="#i-sync"/></svg>
+              <span>Единый аккаунт и закладки</span>
+            </div>
+          </div>
         </div>
       </div>
     </section>
   </main>
 
   <footer class="foot">
-    <div class="wrap foot-in">
-      <div class="foot-brand">
-        <img src="site/icon.svg" width="28" height="28" alt="">
-        <span>NavixOne</span>
-      </div>
-      <p class="foot-note">NavixOne (Navix) — независимый проект: он не связан с разработчиками Anixart и не одобрен ими.
-        Названия и товарные знаки принадлежат их правообладателям. Код — под лицензией MIT.</p>
+    <div class="container foot-in">
+      <a class="foot-brand" href="#top" aria-label="NavixOne, наверх">
+        <img src="site/icon.svg" width="30" height="30" alt="">
+        <span>Navix<b>One</b></span>
+      </a>
+      <p class="foot-note">NavixOne (Navix) — это форк Anix и независимый проект: он не связан с разработчиками Anixart и не одобрен ими.
+        Названия и товарные знаки принадлежат их правообладателям. Код под лицензией MIT.</p>
       <nav class="foot-links" aria-label="Ссылки">
-        <a href="https://github.com/Naviuki/navixone">GitHub</a>
-        <a href="https://github.com/Naviuki/navixone/releases">Релизы</a>
-        <a href="https://github.com/Naviuki/navixone/issues">Issues</a>
-        <a href="https://github.com/Naviuki/navixone/blob/main/NOTICE.md">Лицензии</a>
+        <a class="badge badge-ci" href="https://github.com/Naviuki/NavixOne/actions/workflows/release.yml" target="_blank" rel="noopener noreferrer" aria-label="Статус сборки GitHub Actions">
+          <img src="https://github.com/Naviuki/NavixOne/actions/workflows/release.yml/badge.svg" loading="lazy" alt="Статус сборки GitHub Actions" width="220" height="20" referrerpolicy="no-referrer" data-ci-img>
+          <span class="ci-fallback" data-ci-fallback>Сборки GitHub Actions</span>
+        </a>
+        <a href="https://github.com/Naviuki/NavixOne" target="_blank" rel="noopener noreferrer">GitHub</a>
+        <a href="https://github.com/Naviuki/NavixOne/releases" target="_blank" rel="noopener noreferrer">Релизы</a>
+        <a href="https://github.com/Naviuki/NavixOne/blob/main/CHANGELOG.md" target="_blank" rel="noopener noreferrer">CHANGELOG</a>
+        <a href="https://github.com/Naviuki/NavixOne/issues" target="_blank" rel="noopener noreferrer">Issues</a>
+        <a href="https://github.com/Naviuki/NavixOne/blob/main/NOTICE.md" target="_blank" rel="noopener noreferrer">Лицензии</a>
       </nav>
+      <p class="foot-sign">NavixOne<span data-date> · 16 декабря</span></p>
     </div>
   </footer>
 
   <dialog class="lightbox" aria-label="Скриншот">
     <figure>
-      <figcaption></figcaption>
+      <figcaption aria-live="polite"></figcaption>
     </figure>
-    <button class="icon-btn lb-close" type="button" aria-label="Закрыть"><svg class="ico"><use href="#i-close"/></svg></button>
-    <button class="icon-btn lb-prev" type="button" aria-label="Предыдущий"><svg class="ico"><use href="#i-left"/></svg></button>
-    <button class="icon-btn lb-next" type="button" aria-label="Следующий"><svg class="ico"><use href="#i-right"/></svg></button>
+    <button class="icon-btn lb-close" type="button" aria-label="Закрыть"><svg class="ico" aria-hidden="true"><use href="#i-close"/></svg></button>
+    <button class="icon-btn lb-prev" type="button" aria-label="Предыдущий"><svg class="ico" aria-hidden="true"><use href="#i-left"/></svg></button>
+    <button class="icon-btn lb-next" type="button" aria-label="Следующий"><svg class="ico" aria-hidden="true"><use href="#i-right"/></svg></button>
   </dialog>
 </body>
 </html>
