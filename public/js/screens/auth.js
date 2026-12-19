@@ -63,24 +63,44 @@ const mirrorHost = (u) => {
   try { return new URL(u).host; } catch { return String(u || ''); }
 };
 
+async function fetchJsonWithTimeout(url, opts = {}, timeoutMs = 12000) {
+  const ac = new AbortController();
+  const outer = opts.signal;
+  const onAbort = () => ac.abort(outer?.reason);
+  if (outer) {
+    if (outer.aborted) throw outer.reason || new DOMException('Aborted', 'AbortError');
+    outer.addEventListener('abort', onAbort, { once: true });
+  }
+  const tm = setTimeout(() => ac.abort(new DOMException('Request timeout', 'TimeoutError')), timeoutMs);
+  try {
+    const r = await fetch(url, { ...opts, signal: ac.signal });
+    const data = await r.json().catch(() => null);
+    if (!r.ok) return { __httpError: r.status, data };
+    return data;
+  } finally {
+    clearTimeout(tm);
+    if (outer) outer.removeEventListener('abort', onAbort);
+  }
+}
+
 async function fetchApiMirrorInfo() {
   try {
-    const r = await fetch('/__api-mirror');
-    if (r.ok) return await r.json();
+    const data = await fetchJsonWithTimeout('/__api-mirror', {}, 8000);
+    if (data && !data.__httpError) return data;
   } catch { /* ignore */ }
   return null;
 }
 
 async function switchApiMirror(base) {
   try {
-    const r = await fetch('/__api-mirror', {
+    const data = await fetchJsonWithTimeout('/__api-mirror', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(base ? { base } : {}),
-    });
-    if (r.ok) {
+    }, 8000);
+    if (data && !data.__httpError) {
       forgetRecent();
-      return await r.json();
+      return data;
     }
   } catch { /* ignore */ }
   return null;
@@ -170,19 +190,39 @@ const waitRow = (text) => h('div', { class: 'wait-row' }, h('div', { class: 'spi
 // Google: во встроенных окнах Google отказывает во входе, поэтому — системный браузер. Сервер выдаёт
 // одноразовый ключ и страницу /google-auth.html; ждём, пока она вернёт Firebase idToken. null — отмена.
 async function googleBrowserLogin(label) {
-  const s = await (await fetch('/social/google/start')).json();
+  const s = await fetchJsonWithTimeout('/social/google/start', {}, 12000);
+  if (!s || s.__httpError) throw new Error('Не удалось запустить вход через браузер');
   if (s.error) throw new Error(s.error);
   let canceled = false;
+  const pollAc = new AbortController();
   const open = () => openExternalUrl(s.url);
   const wait = dialog({
     title: `Вход через ${label}`,
     content: waitRow('Продолжите вход в открывшемся браузере — приложение подхватит его само.'),
     actions: [{ label: 'Открыть снова', onClick: () => { open(); return true; } }, { label: 'Отмена' }],
-    onClose: () => { canceled = true; },
+    onClose: () => { canceled = true; pollAc.abort(); },
   });
   open();
+  let transientErrors = 0;
   while (!canceled) {
-    const r = await (await fetch(`/social/google/wait?n=${s.n}`)).json();
+    let r = null;
+    try {
+      r = await fetchJsonWithTimeout(`/social/google/wait?n=${encodeURIComponent(s.n)}`, { signal: pollAc.signal }, 35000);
+    } catch (e) {
+      if (canceled) break;
+      transientErrors += 1;
+      if (transientErrors >= 5) { wait.close(); throw e; }
+      await new Promise((ok) => setTimeout(ok, 1500));
+      continue;
+    }
+    if (canceled) break;
+    if (!r || r.__httpError) {
+      transientErrors += 1;
+      if (transientErrors >= 5) { wait.close(); throw new Error('Потеряна связь с сервером входа'); }
+      await new Promise((ok) => setTimeout(ok, 1500));
+      continue;
+    }
+    transientErrors = 0;
     if (r.error) { wait.close(); throw new Error(r.error); }
     // результат приходит, пока на экране ещё браузер: дальше — запрос входа, а в фоне Android не даёт приложению
     // сети (ENOTFOUND → «HTTP 502», вход «через раз») — продолжаем, когда приложение снова на экране
@@ -196,7 +236,7 @@ const whenVisible = () => (document.visibilityState === 'visible' ? Promise.reso
   document.addEventListener('visibilitychange', f);
 }));
 // сбой сети (а не ответ бекенда): shim.js и server/index.js отвечают на него 502 с code −1
-const netError = (e) => e && e.status === 502 && e.body && e.body.code === -1;
+const netError = (e) => e && (e.name === 'TimeoutError' || (e.status === 502 && e.body && e.body.code === -1));
 // Вход по токену соцсети: сразу после возврата из браузера сеть у приложения бывает ещё не поднята — повторяем
 // сетевой сбой до ~10 с (вход по токену ничего не записывает, повтор безопасен)
 async function socialAuthRequest(provider, fieldName, token) {
@@ -213,18 +253,22 @@ export async function socialToken(provider, label) {
   const loading = dialog({
     title: `Вход через ${label}`,
     content: waitRow(`Завершите вход в окне ${label}.`),
-    actions: [{ label: 'Отмена', onClick: () => { window.anixartNative.cancelSocialAuth?.(); } }],
+    actions: [{ label: 'Отмена', onClick: () => { window.anixartNative?.cancelSocialAuth?.(); } }],
   });
   try {
-    const req = await (await fetch(`/social/request?provider=${provider}`)).json();
+    const req = await fetchJsonWithTimeout(`/social/request?provider=${encodeURIComponent(provider)}`, {}, 12000);
+    if (!req || req.__httpError) throw new Error('Не удалось подготовить вход через соцсеть');
     if (req.error) throw new Error(req.error);
     req.provider = provider;
     const res = await window.anixartNative.socialAuth(req);
     if (!res || !res.ok) { if (res && res.error && res.error !== 'canceled') toast(res.error); return null; }
-    const ex = await (await fetch(`/social/exchange?provider=${provider}`, {
-      // verifier (PKCE) остаётся у фронтенда с момента /social/request — серверу он нужен для обмена кода
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ...res.params, verifier: req.verifier }),
-    })).json();
+    const ex = await fetchJsonWithTimeout(`/social/exchange?provider=${encodeURIComponent(provider)}`, {
+      // verifier (PKCE) и state остаются у фронтенда с момента /social/request
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...res.params, verifier: req.verifier, expectedState: req.state }),
+    }, 20000);
+    if (!ex || ex.__httpError) { toast('Ошибка обмена токена'); return null; }
     if (ex.error) { toast(ex.error); return null; }
     return ex;
   } finally { loading.close(); }
@@ -551,7 +595,7 @@ registerScreen('auth', (_p, ctx) => {
       }, 'Другой сервер'),
       h('button', { class: 'btn btn-tonal', type: 'button', onclick: openTokenLoginDialog }, 'По токену')));
 
-  async function submit() {
+  async function submit(retried = false) {
     login.setError(''); pass.setError('');
     restrictBox.style.display = 'none';
     const l = login.input.value.trim(); const p = pass.input.value;
@@ -562,6 +606,11 @@ registerScreen('auth', (_p, ctx) => {
       const r = await A.signIn(l, p);
       if (r && r.code === 0 && r.profile && r.profileToken) return finishLogin(r);
       if (r && typeof r.raw === 'string' && /<html|<!doctype|cloudflare/i.test(r.raw)) {
+        if (!retried) {
+          const m = await switchApiMirror();
+          updateMirrorLabel(m);
+          if (m && m.mirrors && m.mirrors.length > 1) return submit(true);
+        }
         toast('Провайдер заблокировал ответ Anixart — попробуйте сменить сервер или включить VPN', { ms: 5000 });
         restrictBox.style.display = '';
       } else if (r && r.code === 2) login.setError(TEXT.profileNotFound);
@@ -570,7 +619,14 @@ registerScreen('auth', (_p, ctx) => {
       else if (r && r.code === 4) login.setError('Профиль заблокирован или удалён');
       else if (r && r.code === 6) toast('Слишком много попыток входа — подождите минуту и попробуйте снова.', { ms: 4500 });
       else toast(`Не удалось войти (код ${r && r.code != null ? r.code : '—'}). Попробуйте сменить сервер.`);
-    } catch (e) { toast(friendlyAuthError(e)); } finally { btn.disabled = false; }
+    } catch (e) {
+      if (!retried && (netError(e) || e.status === 502 || e.status === 503 || e.status === 504)) {
+        const m = await switchApiMirror();
+        updateMirrorLabel(m);
+        if (m && m.mirrors && m.mirrors.length > 1) return submit(true);
+      }
+      toast(friendlyAuthError(e));
+    } finally { btn.disabled = false; }
   }
   btn.onclick = submit;
   pass.input.addEventListener('keydown', (e) => { if (e.key === 'Enter') submit(); });

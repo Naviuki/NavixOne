@@ -42,25 +42,68 @@ function pkce() {
   return { verifier, challenge };
 }
 
+const STATE_TTL_MS = 10 * 60 * 1000;
+const pendingStates = new Map(); // state -> { provider, createdAt }
+
+function prunePendingStates() {
+  const now = Date.now();
+  for (const [k, v] of pendingStates) {
+    if (now - v.createdAt > STATE_TTL_MS) pendingStates.delete(k);
+  }
+  while (pendingStates.size > 64) {
+    const first = pendingStates.keys().next().value;
+    if (first === undefined) break;
+    pendingStates.delete(first);
+  }
+}
+
+function constantTimeEq(a, b) {
+  const sa = Buffer.from(String(a || ''), 'utf8');
+  const sb = Buffer.from(String(b || ''), 'utf8');
+  if (!sa.length || sa.length !== sb.length) return false;
+  return crypto.timingSafeEqual(sa, sb);
+}
+
+function verifyAndConsumeState(provider, params) {
+  prunePendingStates();
+  const actual = String((params && params.state) || '');
+  const expected = String((params && params.expectedState) || '');
+  if (actual && expected && !constantTimeEq(actual, expected)) {
+    throw new Error('OAuth state mismatch');
+  }
+  const candidate = actual || expected;
+  if (!candidate) throw new Error('Missing OAuth state');
+  let matchedKey = null;
+  for (const [k, v] of pendingStates) {
+    if (v.provider === provider && constantTimeEq(k, candidate)) matchedKey = k;
+  }
+  if (!matchedKey) throw new Error('Invalid or expired OAuth state');
+  pendingStates.delete(matchedKey);
+}
+
 // Параметры окна авторизации (Telegram, VK, Яндекс; Google — в системном браузере)
 function authRequest(provider) {
   if (!(config.features().social || {})[provider]) throw new Error('Вход через этот сервис недоступен в этой сборке');
+  prunePendingStates();
   const state = b64url(crypto.randomBytes(16));
   if (provider === 'telegram') {
     const { verifier, challenge } = pkce();
+    pendingStates.set(state, { provider, createdAt: Date.now() });
     const url = `https://oauth.telegram.org/auth?client_id=${TELEGRAM.clientId}&response_type=code`
       + `&scope=${encodeURIComponent(TELEGRAM.scope)}&redirect_uri=${encodeURIComponent(TELEGRAM.redirectUri)}`
-      + `&code_challenge=${challenge}&code_challenge_method=S256`;
+      + `&code_challenge=${challenge}&code_challenge_method=S256&state=${state}`;
     return { url, redirectHost: TELEGRAM.redirectHost, redirectPrefix: TELEGRAM.redirectUri, verifier, state };
   }
   if (provider === 'vk') {
     const { verifier, challenge } = pkce();
+    pendingStates.set(state, { provider, createdAt: Date.now() });
     const url = `https://id.vk.ru/authorize?client_id=${VK.clientId}&response_type=code`
       + `&redirect_uri=${encodeURIComponent(VK.redirectUri)}&code_challenge_method=s256&code_challenge=${challenge}`
       + `&state=${state}&scope=${encodeURIComponent(VK.scope)}&prompt=login&sdk_type=vkid`;
     return { url, redirectScheme: VK.scheme, redirectPrefix: VK.redirectUri, verifier, state };
   }
   if (provider === 'yandex') {
+    pendingStates.set(state, { provider, createdAt: Date.now() });
     const url = `https://oauth.yandex.ru/authorize?response_type=token&client_id=${YANDEX.clientId}`
       + `&redirect_uri=${encodeURIComponent(YANDEX.redirectUri)}&state=${state}&force_confirm=true`;
     return { url, redirectHost: YANDEX.redirectHost, tokenInFragment: true, state };
@@ -92,7 +135,9 @@ async function postForm(url, form, headers = {}) {
 }
 
 // Обмен перехваченного редиректа на токен для бекенда Anixart
-async function exchange(provider, params) {
+async function exchange(provider, params = {}) {
+  if (!['telegram', 'vk', 'yandex'].includes(provider)) throw new Error('unknown provider');
+  verifyAndConsumeState(provider, params);
   if (provider === 'telegram') {
     const { status, json, text } = await postForm('https://oauth.telegram.org/token', {
       grant_type: 'authorization_code', client_id: TELEGRAM.clientId, code: params.code,

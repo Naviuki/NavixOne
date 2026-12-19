@@ -207,8 +207,14 @@ async function createWindow() {
   attachWebQuality(win.webContents);
   win.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith(serverInfo.url)) return { action: 'allow' };
-    shell.openExternal(url);
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') shell.openExternal(parsed.toString());
+    } catch { /* ignore invalid */ }
     return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (e, url) => {
+    if (!url.startsWith(serverInfo.url)) e.preventDefault();
   });
   // Закрывают окно (крестик, установка обновления): сначала место в открытой серии и история просмотра — на сервер
   // синхронизации (public/js/sync.js), чтобы на телефоне было продолжение. Не дольше 3 с: окно не «зависает»
@@ -283,15 +289,31 @@ ipcMain.handle('focus-window', (e) => {
 });
 
 ipcMain.handle('open-external', (_e, url) => {
-  if (!/^https?:\/\//.test(String(url))) return false;
-  shell.openExternal(url);
-  return true;
+  try {
+    const parsed = new URL(String(url));
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    shell.openExternal(parsed.toString());
+    return true;
+  } catch { return false; }
 });
 
 let cancelAuth = null; // закрыть открытое окно входа («Отмена» в приложении)
 ipcMain.handle('social-auth-cancel', () => { if (cancelAuth) cancelAuth(); return true; });
 
+const ALLOWED_OAUTH_HOSTS = new Set(['oauth.telegram.org', 'id.vk.ru', 'oauth.yandex.ru']);
+
 ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
+  let startUrl;
+  try {
+    startUrl = new URL(String(req && req.url || ''));
+    if (startUrl.protocol !== 'https:' || !ALLOWED_OAUTH_HOSTS.has(startUrl.hostname)) {
+      resolve({ ok: false, error: 'invalid auth url' });
+      return;
+    }
+  } catch {
+    resolve({ ok: false, error: 'invalid auth url' });
+    return;
+  }
   const authSession = session.fromPartition(`auth-${Date.now()}`); // чистые куки на каждый вход
   authSession.setUserAgent(AUTH_UA);
   const w = new BrowserWindow({
@@ -317,7 +339,7 @@ ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
     const get = (k) => q.get(k) || frag.get(k);
     if (req.tokenInFragment) {
       const at = get('access_token');
-      if (at) { finish({ ok: true, params: { access_token: at } }); return true; }
+      if (at) { finish({ ok: true, params: { access_token: at, state: get('state') || '' } }); return true; }
     }
     const code = get('code');
     if (code) { finish({ ok: true, params: { code, device_id: get('device_id') || '', state: get('state') || '' } }); return true; }
@@ -342,7 +364,7 @@ ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
   }
   w.webContents.on('did-navigate', (_ev, u) => check(u));
   w.on('closed', () => finish({ ok: false, error: 'canceled' }));
-  w.loadURL(req.url, { userAgent: AUTH_UA }).catch((err) => finish({ ok: false, error: String(err && err.message || err) }));
+  w.loadURL(startUrl.toString(), { userAgent: AUTH_UA }).catch((err) => finish({ ok: false, error: String(err && err.message || err) }));
 }));
 
 // Один экземпляр: второй запуск занял бы запасной порт — вместо этого показываем уже открытое окно.

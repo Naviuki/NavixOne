@@ -63,6 +63,7 @@ const SUITE = [
   ['update', 'update.js', 'electron'], // автообновление против своего сервера: окно при запуске, «Пропустить», прогресс, ошибка, отмена
 
   ['smoke', 'smoke.js', 'node'],
+  ['skip-marks', 'skip-marks.js', 'node'], // unit-тесты OP/ED, краевых случаев и контрольной суммы
   // после остальных и один: два видеотеста одновременно делили бы видеокарту
   ['upscale-trt', 'upscale-trt.js', 'electron', true],
   ['upscale-mini', 'upscale-mini.js', 'electron', true], // «Развернуть» мини-плеер с апскейлом: слой не мелькает в старом месте

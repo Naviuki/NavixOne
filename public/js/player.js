@@ -1,7 +1,7 @@
 // Плееры: встроенный, веб-плеер и сторонний.
 import { h, icon, toast, dialog, popover, nudge, cssZoom, localSize } from './ui.js';
 import { playPauseIcon, fullscreenIcon } from './lottie.js';
-import { A, auth } from './api.js';
+import { A, auth, toMirror } from './api.js';
 import { prefs, db, t } from './store.js';
 import { createUpscale, TIER_LABEL, TIERS, SHARPNESS, SHARP_LABEL, benchPrompt, benchRunDialog } from './upscale/index.js';
 import { createAudioFx, AUDIO_OPTS } from './audio.js';
@@ -15,7 +15,7 @@ import { getSeekStep, matchPlayerAction, matchesActionCode, hotkeyHint } from '.
 import { createFrameGen, FG_MODES, FG_MODE_LABEL, FG_SMOOTH, FG_SMOOTH_LABEL } from './framegen.js';
 import { party, bindPlayer, playerEpisode, partyEnded, partyWhy, roomSkip, setRoomSkip, partySkipAuto, isHost as partyIsHost, canControl, fillersText } from './party/room.js';
 import { partyPlayerButton, queueAdd, partyInfo } from './party/ui.js';
-import { getPlayerUi, setPlayerUiPreset, PLAYER_PRESETS, playerUiPresetLabel } from './player-ui.js';
+import { getPlayerUi, setPlayerUiPreset, PLAYER_PRESETS, playerUiPresetLabel, listPlayerTemplates, applyPlayerTemplate } from './player-ui.js';
 
 const QUALITIES = ['Default', '360p', '480p', '720p', '1080p', '1440p', '2160p']; // utils/domain/release/Quality
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -93,6 +93,24 @@ export function resolveEpisode(ep, { fresh = false } = {}) {
   return parseEpisode(ep);
 }
 
+async function fetchParseJson(targetUrl, sibnetUa, ms = 12000) {
+  const q = new URLSearchParams({ url: targetUrl });
+  if (sibnetUa) q.set('sibnet_ua', sibnetUa);
+  const ac = typeof AbortController === 'function' ? new AbortController() : null;
+  const tm = ac ? setTimeout(() => ac.abort(), ms) : 0;
+  try {
+    const r = await fetch(`/parse?${q}`, ac ? { signal: ac.signal } : undefined);
+    const p = await r.json().catch(() => null);
+    if (!r.ok || !p) throw new Error(p?.error || `Ошибка сервера (${r.status})`);
+    return p;
+  } catch (e) {
+    if (e?.name === 'AbortError') throw new Error('Сервер видео не ответил вовремя');
+    throw e;
+  } finally {
+    if (tm) clearTimeout(tm);
+  }
+}
+
 async function parseEpisode(ep) {
   let url = ep.url;
   if (!ep._fallbackUrl) {
@@ -101,9 +119,28 @@ async function parseEpisode(ep) {
       if (r && r.episode && r.episode.url) url = r.episode.url;
     } catch { /* fallback на url из списка */ }
   }
-  const q = new URLSearchParams({ url });
-  const ua = prefs.sibnetUA(); if (ua) q.set('sibnet_ua', ua);
-  const p = await (await fetch(`/parse?${q}`)).json();
+  if (!url) throw new Error('Ссылка на серию не найдена');
+  const ua = prefs.sibnetUA();
+  let p;
+  try {
+    p = await fetchParseJson(url, ua);
+  } catch (firstErr) {
+    const mirrorUrl = toMirror(url, true);
+    if (mirrorUrl && mirrorUrl !== url) {
+      try { p = await fetchParseJson(mirrorUrl, ua); url = mirrorUrl; } catch { throw firstErr; }
+    } else {
+      throw firstErr;
+    }
+  }
+  if (p.error && !Object.keys(p.playback || {}).length) {
+    const mirrorUrl = toMirror(url, true);
+    if (mirrorUrl && mirrorUrl !== url) {
+      try {
+        const mp = await fetchParseJson(mirrorUrl, ua);
+        if (Object.keys(mp.playback || {}).length) { p = mp; url = mirrorUrl; }
+      } catch { /* оставляем исходную ошибку */ }
+    }
+  }
   if (p.error && !Object.keys(p.playback || {}).length) throw new Error(p.error);
   const qualities = {};
   for (const k of QUALITIES) if (p.playback && p.playback[k]) qualities[k] = p.playback[k];
@@ -198,7 +235,15 @@ let active = null;
 
 export function openWebPlayer(ep, release, dub) {
   if (active) active.close();
-  const src = ep.iframe ? prefs.get('IFRAME_EMBED_URL') + encodeURIComponent(ep.url) : ep.url;
+  const raw = String(ep?.url || '').trim();
+  const baseEmbed = String(prefs.get('IFRAME_EMBED_URL') || '');
+  const src = ep?.iframe ? (baseEmbed ? baseEmbed + encodeURIComponent(raw) : raw) : raw;
+  let safeSrc = '';
+  try {
+    const parsed = new URL(src, window.location.origin);
+    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') safeSrc = parsed.href;
+  } catch { /* unsafe URL */ }
+  if (!safeSrc) { toast('Небезопасная или некорректная ссылка плеера'); return; }
   const rp = webPresence({ release: release || {}, ep, dub }); // статус в Discord
   const close = () => { if (active === me) active = null; rp.stop(); ov.remove(); document.removeEventListener('keydown', onKey); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
   const me = { close }; active = me;
@@ -211,9 +256,11 @@ export function openWebPlayer(ep, release, dub) {
       // во весь экран и обратно — как у встроенного (раньше кнопка только включала полноэкранный режим)
       h('button', { class: 'icon-btn', title: 'Во весь экран / выйти', onclick: () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else ov.requestFullscreen?.(); } }, webFsIcon)),
     h('div', { class: 'player-stage' },
-      h('iframe', { src, allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowfullscreen: true, referrerpolicy: 'no-referrer-when-downgrade' })));
+      h('iframe', { allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowfullscreen: true, referrerpolicy: 'no-referrer-when-downgrade' })));
   ov.addEventListener('fullscreenchange', () => webFsIcon.set(document.fullscreenElement === ov));
   document.addEventListener('keydown', onKey);
+  const iframeEl = ov.querySelector('iframe');
+  if (iframeEl) iframeEl.setAttribute('src', safeSrc);
   document.body.append(ov);
 }
 
@@ -234,7 +281,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   let idleTimer = null;
   // сбои потока подряд (без 30 с нормального просмотра между ними), где серия встала и идёт ли восстановление
   let fails = 0; let mediaFixes = 0; let failPos = 0; let recovering = false;
+  let lastPlayTime = 0; let lastProgressAt = Date.now();
+  const resetStall = () => { lastPlayTime = video.currentTime || 0; lastProgressAt = Date.now(); };
   let loadSeq = 0; let pendingMeta = null;
+  let epSwitchDir = 0; let epIndTimer = null; let videoFadeAnim = null;
+  let epIndAnim = null; let epFadeTimer = null; let epTransitionDir = 0; let epOutActive = false;
   let holdTimer = null; let holding = false; let prevRate = 1;
   const speedIdx = prefs.get('SELECTED_PLAYER_SPEED') ?? 3;
   let desiredRate = SPEEDS[speedIdx] || 1;
@@ -376,8 +427,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     fitBtn,
     pipBtn,
     fsBtn);
-  const ctrlRow = h('div', { class: 'row p-ctrl-row' }, playbackGroup, ctrlGrow, metaGroup, toolsGroup);
+  const ctrlRight = h('div', { class: 'p-ctrl-right' }, metaGroup, toolsGroup);
+  const ctrlRow = h('div', { class: 'row p-ctrl-row' }, playbackGroup, ctrlGrow, ctrlRight);
   const controls = h('div', { class: 'player-controls' }, bottomChipsSlot, seekBar, ctrlRow);
+  const bottomHud = h('div', { class: 'p-bottom-hud' }, skipRow, controls);
   // Тонкая постоянная полоса прогресса у нижнего края (когда HUD скрыт и включена в настройках)
   const miniProgFill = h('span', { class: 'p-mini-fill' });
   const miniProg = h('div', { class: 'p-mini-prog', hidden: true }, miniProgFill);
@@ -404,7 +457,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     onpointerdown: stopBubble, onclick: (e) => { e.stopPropagation(); switchEpisode(1); poke(); } }, icon('ic_player_next'));
   const centerHud = h('div', { class: 'p-center-hud', hidden: true }, cPrevBtn, cRewBtn, cPlayBtn, cFwdBtn, cNextBtn);
   paintKeyHints();
-  const stage = h('div', { class: 'player-stage' }, video, msg, centerPlay, centerHud, hintEl);
+  const epSwitchInd = h('div', { class: 'ep-switch-ind', 'aria-hidden': 'true' });
+  const stage = h('div', { class: 'player-stage' }, video, msg, centerPlay, centerHud, epSwitchInd, hintEl);
   // Телефон: «Улучшение» — резкость (Чётче / Сильнее) или нейросеть Anime4K (anime4k-gl.js), если телефон её тянет
   // (phone-check.js). На источнике, за которым нейросеть не успевает (или пока размер кадра неизвестен), — резкость
   const sharpen = has.sharpen ? createSharpen(video, { onFail: () => toast('Улучшение картинки недоступно на этом устройстве') }) : null;
@@ -439,7 +493,73 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   }, 3000);
   applyEnhance();
   if (sharpen) video.addEventListener('loadedmetadata', () => { a4kFrom = 0; applyEnhance(); }); // новая серия — снова лучшая
-  const ov = h('div', { class: 'player-overlay', tabindex: '-1' }, top, stage, skipRow, controls, miniProg, unlockBtn);
+  const ov = h('div', { class: 'player-overlay', tabindex: '-1' }, top, stage, bottomHud, miniProg, unlockBtn);
+  let fitWideNeed = 0;
+  let fitTightNeed = 0;
+  let fitRaf = 0;
+  const outerW = (el) => {
+    if (!el || el.hidden) return 0;
+    const cs = getComputedStyle(el);
+    if (cs.display === 'none') return 0;
+    return Math.ceil(el.getBoundingClientRect().width + (parseFloat(cs.marginLeft) || 0) + (parseFloat(cs.marginRight) || 0));
+  };
+  const syncCtrlFit = () => {
+    if (ov.classList.contains('mini')) return;
+    const cw = Math.floor(ctrlRow.clientWidth || 0);
+    if (cw <= 0) return;
+    const mode = uiCfg.bottomLayout;
+    const curFit = ov.dataset.pFit || 'normal';
+    const isInline = uiCfg.seekPos === 'inline';
+    const leftW = outerW(playbackGroup);
+    const metaW = outerW(metaGroup);
+    const toolsW = outerW(toolsGroup);
+    const rightSum = metaW + toolsW + (metaW > 0 && toolsW > 0 ? 8 : 0);
+    const rightW = curFit === 'wrapped' ? rightSum : Math.max(outerW(ctrlRight), rightSum);
+    const inlineMin = isInline ? 128 : 0;
+    const gapReserve = leftW > 0 && rightW > 0 ? 14 : 4;
+    const curNeed = leftW + rightW + inlineMin + gapReserve;
+
+    if (mode === 'mobile' || mode === 'centered') {
+      const mobileNeed = leftW + rightW + (leftW > 0 && rightW > 0 ? 10 : 0);
+      if (curFit !== 'wrapped' && mobileNeed > cw + 1) {
+        fitWideNeed = mobileNeed;
+        ov.dataset.pFit = 'wrapped';
+      } else if (curFit === 'wrapped' && cw >= (fitWideNeed || mobileNeed) + 16) {
+        ov.dataset.pFit = 'normal';
+      }
+      return;
+    }
+
+    if (curFit === 'normal') {
+      if (curNeed > cw + 1) {
+        fitWideNeed = curNeed;
+        ov.dataset.pFit = 'tight';
+        // Проверим на следующем кадре, поместится ли tight-вариант или нужен перенос на 2 строки
+        if (!fitRaf) fitRaf = requestAnimationFrame(() => { fitRaf = 0; syncCtrlH(); });
+      }
+    } else if (curFit === 'tight') {
+      if (curNeed > cw + 1) {
+        fitTightNeed = curNeed;
+        ov.dataset.pFit = 'wrapped';
+      } else if (fitWideNeed > 0 && cw >= fitWideNeed + 18) {
+        ov.dataset.pFit = 'normal';
+      }
+    } else if (curFit === 'wrapped') {
+      const backToTight = fitTightNeed || curNeed;
+      if (cw >= backToTight + 18) {
+        ov.dataset.pFit = 'tight';
+        if (!fitRaf) fitRaf = requestAnimationFrame(() => { fitRaf = 0; syncCtrlH(); });
+      }
+    }
+  };
+  const syncCtrlH = () => {
+    syncCtrlFit();
+    const hPx = Math.round(controls.offsetHeight || 0);
+    if (hPx > 0) ov.style.setProperty('--p-ctrl-h', `${hPx}px`);
+  };
+  const ctrlRo = typeof ResizeObserver === 'function' ? new ResizeObserver(syncCtrlH) : null;
+  ctrlRo?.observe(controls);
+  ctrlRo?.observe(ov);
 
   // --- Улучшение картинки (апскейл нейросетью, upscale/index.js) и шторка сравнения ---
   const splitKnob = h('div', { class: 'knob' }, icon('ic_compare', 'sm'));
@@ -616,14 +736,13 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       controls.insertBefore(seekBar, ctrlRow);
     }
 
-    // Индивидуальная видимость кнопок
-    const hideBottomTransport = uiCfg.bottomLayout === 'mobile';
+    // Индивидуальная видимость кнопок (на мобильном нижняя левая капсула [⏮ ↺10 ▶ ↻10 ⏭] остаётся видимой)
     const hideMinimalExtras = uiCfg.bottomLayout === 'minimal';
-    prevBtn.hidden = !b.prevNext || hideBottomTransport || hideMinimalExtras;
-    nextBtn.hidden = !b.prevNext || hideBottomTransport || hideMinimalExtras;
-    rewBtn.hidden = !b.seekStep || hideBottomTransport || hideMinimalExtras;
-    fwdBtn.hidden = !b.seekStep || hideBottomTransport || hideMinimalExtras;
-    playBtn.hidden = hideBottomTransport;
+    prevBtn.hidden = !b.prevNext || hideMinimalExtras;
+    nextBtn.hidden = !b.prevNext || hideMinimalExtras;
+    rewBtn.hidden = !b.seekStep || hideMinimalExtras;
+    fwdBtn.hidden = !b.seekStep || hideMinimalExtras;
+    playBtn.hidden = false;
     speedBtn.hidden = !b.speedBtn || hideMinimalExtras;
     volume.hidden = !b.volume || hideMinimalExtras;
     lockBtn.hidden = !b.lock;
@@ -641,8 +760,13 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     cRewBtn.hidden = !(cm === 'seek' || cm === 'full');
     cFwdBtn.hidden = !(cm === 'seek' || cm === 'full');
     centerHud.hidden = !useCluster;
+    fitWideNeed = 0;
+    fitTightNeed = 0;
+    ov.dataset.pFit = 'normal';
     paintCenter();
     buildSegments();
+    syncCtrlH();
+    if (!fitRaf) fitRaf = requestAnimationFrame(() => { fitRaf = 0; syncCtrlH(); });
     refreshMenu();
   }
   speedBtn.onclick = (e) => {
@@ -735,7 +859,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       onclick: () => {
         pop?.close();
         if (i === idx) return;
-        if (control) { goEpisode(i); return; }
+        if (control) { epSwitchDir = i > idx ? 1 : -1; goEpisode(i); return; }
         const c = contentOf(ep); queueAdd(c); partyInfo(`Добавлено в очередь «Дальше»: ${c.title} · ${c.epName}`);
       },
     }, String(ep.position))));
@@ -868,14 +992,23 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
 
   function attach(src) {
     if (hls) { hls.destroy(); hls = null; }
-    const isHls = /\.m3u8|:hls:/i.test(decodeURIComponent(src));
+    let decodedSrc = src;
+    try { decodedSrc = decodeURIComponent(src); } catch { /* leave raw src */ }
+    const isHls = /\.m3u8|:hls:/i.test(decodedSrc);
     if (isHls && (window.Hls || window.MediaSource || window.ManagedMediaSource)) {
       const seq = loadSeq;
       const startHls = (HlsCtor) => {
         if (seq !== loadSeq || !ov.isConnected) return;
         if (HlsCtor && HlsCtor.isSupported()) {
           if (hls) { hls.destroy(); hls = null; }
-          hls = new HlsCtor({ maxBufferLength: 60, enableWorker: true });
+          hls = new HlsCtor({
+            maxBufferLength: 60,
+            enableWorker: true,
+            fragLoadingMaxRetry: 4,
+            manifestLoadingMaxRetry: 4,
+            levelLoadingMaxRetry: 4,
+            fragLoadingRetryDelay: 800,
+          });
           hls.on(HlsCtor.Events.ERROR, (_e, data) => { if (data.fatal) onFatal(data); });
           hls.loadSource(src);
           hls.attachMedia(video);
@@ -935,6 +1068,24 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     });
   }
 
+  // Страховка от «тихого зависания» потока: если серия должна играть, но позиция не двигается 18 с подряд —
+  // перезапрашиваем свежую ссылку и продолжаем с того же места
+  const stallWatch = setInterval(() => {
+    if (!ov.isConnected || document.hidden || recovering || loading || !cur || video.paused || video.ended || video.seeking) {
+      resetStall();
+      return;
+    }
+    const nowPos = video.currentTime || 0;
+    if (Math.abs(nowPos - lastPlayTime) > 0.25 || video.readyState >= 3) {
+      resetStall();
+      return;
+    }
+    if (Date.now() - lastProgressAt >= 18000) {
+      resetStall();
+      onFatal(window.Hls ? { type: window.Hls.ErrorTypes.NETWORK_ERROR } : null);
+    }
+  }, 4000);
+
   function updateButtons() {
     const nextI = sort === 2 ? idx - 1 : idx + 1; const prevI = sort === 2 ? idx + 1 : idx - 1;
     const hasNext = !!episodes[nextI]; const hasPrev = !!episodes[prevI];
@@ -956,17 +1107,141 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
 
   let prewarmNextTimer = 0;
 
+  const fxDisabled = () => document.documentElement.classList.contains('economy')
+    || document.documentElement.classList.contains('no-animations')
+    || (typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+  function clearEpFade() {
+    clearTimeout(epFadeTimer); epFadeTimer = null;
+    epOutActive = false;
+    try { videoFadeAnim?.cancel?.(); } catch { /* ignore */ }
+    videoFadeAnim = null;
+    video.style.opacity = '';
+    video.style.transform = '';
+    if (upCanvas) upCanvas.style.opacity = '';
+  }
+
+  function revealEpFrame() {
+    clearTimeout(epFadeTimer); epFadeTimer = null;
+    if (!epOutActive) return;
+    epOutActive = false;
+    const d = epTransitionDir || 0;
+    epTransitionDir = 0;
+    try { videoFadeAnim?.cancel?.(); } catch { /* ignore */ }
+    if (upCanvas) upCanvas.style.opacity = '';
+    if (fxDisabled() || !ov.isConnected || ov.classList.contains('mini') || typeof video.animate !== 'function') {
+      video.style.opacity = '';
+      video.style.transform = '';
+      return;
+    }
+    const useShift = (!upCanvas || upCanvas.hidden) && (!fg || fg.mode === 'off');
+    const shift = useShift && d ? d * 10 : 0;
+    const startScale = useShift ? 0.992 : 1;
+    try {
+      videoFadeAnim = video.animate([
+        { opacity: 0.22, transform: useShift ? `translate3d(${shift}px, 0, 0) scale(${startScale})` : 'none' },
+        { opacity: 1, transform: 'none' },
+      ], { duration: 300, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'none' });
+      video.style.opacity = '';
+      video.style.transform = '';
+      videoFadeAnim.onfinish = () => { videoFadeAnim = null; };
+      videoFadeAnim.oncancel = () => { videoFadeAnim = null; };
+    } catch {
+      video.style.opacity = '';
+      video.style.transform = '';
+      videoFadeAnim = null;
+    }
+  }
+
+  function triggerEpSwitchFx(ep, dir) {
+    if (fxDisabled() || !ov.isConnected || ov.classList.contains('mini')) return;
+    const d = dir || 0;
+    epTransitionDir = d;
+    const shift = d ? d * 14 : 0;
+    // Плавный сдвиг и проявление номера/названия серии
+    nudge(ttlS, [
+      { opacity: 0.15, transform: d ? `translate3d(${shift}px, 0, 0)` : 'translate3d(0, 5px, 0)' },
+      { opacity: 1, transform: 'none' },
+    ], 240);
+    const epsChip = pchips.querySelector('.p-eps');
+    if (epsChip) {
+      nudge(epsChip, [
+        { transform: 'scale(1)' },
+        { transform: 'scale(1.06)', offset: 0.4 },
+        { transform: 'scale(1)' },
+      ], 260);
+    }
+    if (d) {
+      const btn = d > 0 ? (nextBtn.hidden ? cNextBtn : nextBtn) : (prevBtn.hidden ? cPrevBtn : prevBtn);
+      nudge(btn, [
+        { transform: 'none' },
+        { transform: `translate3d(${d * 4}px, 0, 0)`, offset: 0.4 },
+        { transform: 'none' },
+      ], 220);
+    }
+    // Фаза 1 бесшовного перехода: мягко гасим уходящий кадр на GPU до появления метаданных новой серии
+    epOutActive = true;
+    try { videoFadeAnim?.cancel?.(); } catch { /* ignore */ }
+    const useShift = (!upCanvas || upCanvas.hidden) && (!fg || fg.mode === 'off');
+    const outShift = useShift && d ? -d * 8 : 0;
+    if (upCanvas && !upCanvas.hidden) upCanvas.style.opacity = '0.25';
+    if (typeof video.animate === 'function') {
+      try {
+        videoFadeAnim = video.animate([
+          { opacity: 1, transform: 'none' },
+          { opacity: 0.22, transform: useShift ? `translate3d(${outShift}px, 0, 0) scale(0.992)` : 'none' },
+        ], { duration: 150, easing: 'cubic-bezier(.4,0,1,1)', fill: 'forwards' });
+      } catch { videoFadeAnim = null; }
+    }
+    clearTimeout(epFadeTimer);
+    // Страховочный таймер: видео гарантированно не останется приглушённым даже на медленной сети
+    epFadeTimer = setTimeout(revealEpFrame, 1600);
+
+    // Кратковременная плашка переключения серии («2 серия →» / «← 1 серия») через WAAPI без reflow
+    const lbl = ep?.position ? `${ep.position} серия` : (ep?.name || '');
+    if (lbl) {
+      epSwitchInd.textContent = d > 0 ? `${lbl} →` : d < 0 ? `← ${lbl}` : lbl;
+      epSwitchInd.dataset.dir = String(d);
+      clearTimeout(epIndTimer);
+      try { epIndAnim?.cancel?.(); } catch { /* ignore */ }
+      if (typeof epSwitchInd.animate === 'function') {
+        const startX = d ? d * 16 : 0;
+        const endX = d ? -d * 8 : 0;
+        try {
+          epIndAnim = epSwitchInd.animate([
+            { opacity: 0, transform: `translate3d(calc(-50% + ${startX}px), 4px, 0) scale(.94)` },
+            { opacity: 1, transform: 'translate3d(-50%, 0, 0) scale(1)', offset: 0.18 },
+            { opacity: 1, transform: 'translate3d(-50%, 0, 0) scale(1)', offset: 0.72 },
+            { opacity: 0, transform: `translate3d(calc(-50% + ${endX}px), -2px, 0) scale(.96)` },
+          ], { duration: 920, easing: 'cubic-bezier(.22,1,.36,1)', fill: 'none' });
+          epIndAnim.onfinish = () => { epIndAnim = null; };
+          epIndAnim.oncancel = () => { epIndAnim = null; };
+        } catch {
+          epSwitchInd.classList.add('show');
+          epIndTimer = setTimeout(() => epSwitchInd.classList.remove('show'), 680);
+        }
+      } else {
+        epSwitchInd.classList.add('show');
+        epIndTimer = setTimeout(() => epSwitchInd.classList.remove('show'), 680);
+      }
+    }
+  }
+
   async function load(i, res, startAt) {
     const ep = episodes[i];
     if (!ep) return;
+    const isEpChange = !!cur && cur.ep !== ep;
+    const switchDir = epSwitchDir;
+    epSwitchDir = 0;
     const seq = ++loadSeq;
     savePosition();
     idx = i;
-    fails = 0; mediaFixes = 0; failPos = 0; recovering = false;
+    fails = 0; mediaFixes = 0; failPos = 0; recovering = false; resetStall();
     ep.releaseId = ep.releaseId ?? release.id;
     ep.sourceId = ep.sourceId ?? ep.source?.id;
     ttlB.textContent = release.title_ru || release.title_original || '';
     ttlS.textContent = ep.name || `${ep.position} серия`;
+    if (isEpChange) triggerEpSwitchFx(ep, switchDir);
     showMsg('', true);
     loading = true;
     clearTimeout(prewarmNextTimer);
@@ -978,6 +1253,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     } catch (e) {
       if (seq !== loadSeq || !ov.isConnected) return;
       loading = false;
+      clearEpFade();
       showMsg(`${t('error_cannot_play_in_selected_player')}\n${e.message || ''}`);
       return;
     }
@@ -1016,6 +1292,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const saved = startAt ?? (local && local.playbackPosition > 0 ? local.playbackPosition : db.positionAnySource(ep.releaseId, ep.position));
     onNextMetadata(async () => {
       if (seq !== loadSeq || !ov.isConnected) return;
+      revealEpFrame();
       showMsg('');
       scheduleEnrichSkipMarks(seq, ep, res);
       // Тихо прогреваем таймкоды следующей серии в фоне, чтобы при переключении они появились мгновенно
@@ -1066,8 +1343,14 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (ep?.source?.name) q.set('source', String(ep.source.name));
     const epTotal = Number(release.episodes_total || episodes.length || 0);
     if (epTotal > 0) q.set('episodes_total', String(epTotal));
-    if (nativeValid?.opening) q.set('op_start', String(Math.round(nativeValid.opening.start * 10) / 10));
-    if (nativeValid?.ending) q.set('ed_start', String(Math.round(nativeValid.ending.start * 10) / 10));
+    if (nativeValid?.opening) {
+      q.set('op_start', String(Math.round(nativeValid.opening.start * 10) / 10));
+      q.set('op_end', String(Math.round(nativeValid.opening.end * 10) / 10));
+    }
+    if (nativeValid?.ending) {
+      q.set('ed_start', String(Math.round(nativeValid.ending.start * 10) / 10));
+      q.set('ed_end', String(Math.round(nativeValid.ending.end * 10) / 10));
+    }
     return q;
   }
 
@@ -1109,6 +1392,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (!res) return;
     if (res._nativeSkip === undefined) res._nativeSkip = res.skip || null;
     const hasDur = Number.isFinite(duration) && duration > 60;
+    const durShifted = hasDur && res._calibratedDur > 60 && Math.abs(duration - res._calibratedDur) > 8 && !res._recalibratedOnce;
+    if (durShifted) {
+      res._skipCalibrated = false;
+      res._recalibratedOnce = true;
+    }
     const nativeValid = clampMarks(res._nativeSkip, hasDur ? duration : 0);
     if (nativeValid && nativeValid.opening && nativeValid.ending) {
       res._skipCalibrated = true;
@@ -1129,14 +1417,29 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       const data = await r.json();
       if (data?.malId && release?.id != null) releaseMalCache.set(release.id, Number(data.malId));
       const ext = data && data.skip;
-      if (hasDur) res._skipCalibrated = true;
+      if (hasDur) {
+        res._skipCalibrated = true;
+        res._calibratedDur = duration;
+      }
       if (!ext || (!ext.opening && !ext.ending)) return;
+      // Не перезаписываем уже подтверждённую многоисточниковую метку менее надёжным результатом без уточнения длительности
+      const prevMeta = res._skipMeta;
+      const confRank = { verified: 4, high: 3, medium: 2, inferred: 1 };
+      const nextRank = confRank[data.confidence] || 0;
+      const prevRank = prevMeta ? (confRank[prevMeta.confidence] || 0) : 0;
+      if (prevMeta?.verified && !durShifted && nextRank < prevRank) return;
       const curDur = (ov.isConnected && cur && cur.res === res && Number.isFinite(video.duration) && video.duration > 60) ? video.duration : duration;
       const nativeNow = clampMarks(res._nativeSkip, curDur) || {};
-      // Родные метки источника (Kodik/AniLibria) всегда приоритетнее; внешние при приходе реальной длительности перезаписывают ранние некалиброванные
+      // Если несколько источников подтвердили консенсус с отклонением от одиночного родного источника — предпочитаем проверенный результат
       res.skip = {
-        opening: nativeNow.opening || ext.opening || null,
-        ending: nativeNow.ending || ext.ending || null,
+        opening: (data.verified && ext.opening) ? ext.opening : (nativeNow.opening || ext.opening || null),
+        ending: (data.verified && ext.ending) ? ext.ending : (nativeNow.ending || ext.ending || null),
+      };
+      res._skipMeta = {
+        verified: !!data.verified,
+        confidence: data.confidence || null,
+        checksum: data.checksum || null,
+        sources: Array.isArray(data.sources) ? data.sources : [],
       };
       if (ov.isConnected && cur && cur.res === res) {
         segKey = '';
@@ -1188,6 +1491,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     return episodes[j] ? { ni: j, skipped } : { ni, skipped: 0 };
   }
   async function switchEpisode(dir) {
+    epSwitchDir = dir;
     const { ni, skipped } = stepIndex(dir);
     if (skipped) loadWhy = `fillers:${skipped}`;
     const ok = await goEpisode(ni);
@@ -1506,13 +1810,22 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     }, icon('ic_check', 'sm'), h('span', { class: 'grow' }, FG_SMOOTH_LABEL[sv], h('small', null, sub[sv]))));
   }
   function uiPresetRows() {
+    const saved = listPlayerTemplates();
     return [
       ...PLAYER_PRESETS.map((p) => h('button', {
         class: `pm-row pm-opt ${uiCfg.preset === p.id ? 'on' : ''}`,
         onclick: () => { setPlayerUiPreset(p.id); menuShow('Интерфейс плеера', uiPresetRows, true); },
       }, icon('ic_check', 'sm'), h('span', { class: 'grow' }, p.name, h('small', null, p.desc)))),
+      ...(saved.length ? [
+        h('div', { class: 'pm-sep' }),
+        h('div', { class: 'pm-note' }, h('b', null, 'Мои шаблоны')),
+        ...saved.map((tpl) => h('button', {
+          class: `pm-row pm-opt ${uiCfg.templateId === tpl.id ? 'on' : ''}`,
+          onclick: () => { applyPlayerTemplate(tpl.id); menuShow('Интерфейс плеера', uiPresetRows, true); },
+        }, icon('ic_check', 'sm'), h('span', { class: 'grow' }, tpl.name, h('small', null, tpl.cfg?.bottomLayout === 'mobile' ? 'Мобильный шаблон' : tpl.cfg?.bottomLayout === 'classic' ? 'ПК-шаблон' : 'Пользовательский шаблон')))),
+      ] : []),
       h('div', { class: 'pm-sep' }),
-      h('div', { class: 'pm-note' }, 'Размер кнопок, их положение, шкалу и каждый значок можно тонко настроить в «Настройки → Воспроизведение → Интерфейс плеера».'),
+      h('div', { class: 'pm-note' }, 'Шаблоны, экспорт/импорт и синхронизация между устройствами — в «Настройки → Воспроизведение → Интерфейс плеера».'),
     ];
   }
   function mainRows() {
@@ -1598,11 +1911,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   paintVolume();
 
   // После нажатия «плей» или автозапуска интерфейс прячется быстрее: смотреть, а не на кнопки
-  video.addEventListener('play', () => { playIcon.set(true); miniPlayIcon.set(true); cPlayIcon.set(true); poke(uiCfg.hideDelay === 0 ? 0 : Math.min(PLAY_HIDE_MS, uiCfg.hideDelay || PLAY_HIDE_MS)); paintCenter(); });
-  video.addEventListener('pause', () => { playIcon.set(false); miniPlayIcon.set(false); cPlayIcon.set(false); savePosition(true); poke(); paintCenter(); });
-  video.addEventListener('seeked', () => { savePosition(true); });
+  video.addEventListener('play', () => { playIcon.set(true); miniPlayIcon.set(true); cPlayIcon.set(true); resetStall(); poke(uiCfg.hideDelay === 0 ? 0 : Math.min(PLAY_HIDE_MS, uiCfg.hideDelay || PLAY_HIDE_MS)); paintCenter(); });
+  video.addEventListener('pause', () => { playIcon.set(false); miniPlayIcon.set(false); cPlayIcon.set(false); resetStall(); savePosition(true); poke(); paintCenter(); });
+  video.addEventListener('seeked', () => { resetStall(); savePosition(true); });
   video.addEventListener('waiting', () => showMsg('', true));
-  video.addEventListener('playing', () => showMsg(''));
+  video.addEventListener('playing', () => { revealEpFrame(); showMsg(''); resetStall(); fails = 0; mediaFixes = 0; });
   for (const ev of ['loadeddata', 'ended', 'emptied', 'enterpictureinpicture', 'leavepictureinpicture']) video.addEventListener(ev, paintCenter);
   video.addEventListener('error', () => { if (!hls) onFatal(); });
   video.addEventListener('volumechange', paintVolume);
@@ -1625,7 +1938,12 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   function buildSegments() {
     const d = video.duration || 0; const marks = marksNow();
     const allowOp = uiCfg.buttons?.skipOp !== false && uiCfg.bottomLayout !== 'mobile' && uiCfg.bottomLayout !== 'minimal';
-    opBtn.hidden = !allowOp || !(d > 0) || !!marks?.opening; // метки есть — пропуск по ним (skipRow)
+    const nextOpHidden = !allowOp || !(d > 0) || !!marks?.opening; // метки есть — пропуск по ним (skipRow)
+    if (opBtn.hidden !== nextOpHidden) {
+      opBtn.hidden = nextOpHidden;
+      fitWideNeed = 0; fitTightNeed = 0;
+      if (!fitRaf) fitRaf = requestAnimationFrame(() => { fitRaf = 0; syncCtrlH(); });
+    }
     const rew = prefs.get('PLAYER_REWIND_TIME') || 85;
     opBtn.title = `Перемотать опенинг: +${fmt(rew)}`; opLabel.textContent = `+${rew} с`;
     const key = `${Math.round(d)}|${JSON.stringify(marks)}`;
@@ -2164,9 +2482,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', placeSplit);
     splitRo.disconnect();
+    ctrlRo?.disconnect();
     fg.destroy();
     up.destroy();
-    sharpen?.dispose(); a4k?.dispose(); clearInterval(a4kWatch);
+    sharpen?.dispose(); a4k?.dispose(); clearInterval(a4kWatch); clearInterval(stallWatch);
     fx.destroy();
     rp.stop();
     offParty(); if (pc) pc.unbind(); // из комнаты не выходим: плеер можно открыть снова
@@ -2177,9 +2496,14 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     clearTimeout(hintTimer);
     clearTimeout(unlockTimer);
     clearTimeout(prewarmNextTimer);
+    clearTimeout(epIndTimer);
+    clearEpFade();
+    try { epIndAnim?.cancel?.(); } catch { /* ignore */ }
+    epIndAnim = null;
     clearTimeout(seekInd.left.timer);
     clearTimeout(seekInd.right.timer);
     cancelAnimationFrame(skipState.raf);
+    if (fitRaf) { cancelAnimationFrame(fitRaf); fitRaf = 0; }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     ov.remove();
     window.dispatchEvent(new CustomEvent('player-closed', { detail: { releaseId: release.id } }));

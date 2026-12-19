@@ -163,6 +163,7 @@
   const REPEATABLE_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/(google|vk|telegram|yandex|signIn|qr\/(create|status)))/;
   const CACHEABLE_READ_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/)/;
   const MUTATING_GET = /\/(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|subscribe|unsubscribe)(\/|$)/;
+  const NO_CACHE_GET = /\/(notification\/|profile\/preference\/notification\/|auth\/qr\/)/;
   const LONG_TTL_API = /\/(config\/toggles|schedule|type\/all|episode\/\d+)/;
   const inflightApi = new Map();
   const apiRespCache = new Map();
@@ -181,7 +182,9 @@
     for (let attempt = 0; ; attempt++) {
       const last = attempt >= maxAttempts;
       const base = bases[attempt % bases.length];
-      const target = new URL(relPath, base);
+      const baseUrl = new URL(base);
+      const target = new URL(relPath, baseUrl);
+      if (target.origin !== baseUrl.origin) throw new Error('Invalid API path');
       const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
       try {
         const r = await relayFetch(target, { ...reqOpts, signal: timeoutSignal(idempotent ? 10000 : 25000) });
@@ -220,7 +223,7 @@
 
   async function api(url, req) {
     if (!navigator.onLine) return json({ code: -1, error: NO_NET }, 502);
-    const relPath = url.pathname.replace(/^\/api\//, '') + url.search;
+    const relPath = url.pathname.replace(/^\/api\/+/, '') + url.search;
     const ct = req.headers.get('content-type');
     const apiVer = req.headers.get('x-api-version');
     const makeHeaders = () => {
@@ -236,9 +239,9 @@
       opts.body = ab;
       if (CACHEABLE_READ_POST.test(url.pathname)) bodyText = new TextDecoder().decode(ab);
     }
-    const cacheable = (req.method === 'GET' && !MUTATING_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
+    const cacheable = (req.method === 'GET' && !MUTATING_GET.test(url.pathname) && !NO_CACHE_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
     const cacheKey = cacheable ? `${req.method}|${relPath}|${apiVer || ''}|${bodyText}` : null;
-    if (!cacheable && !url.pathname.includes('/auth/qr/')) apiRespCache.clear();
+    if (!cacheable && !url.pathname.includes('/auth/qr/') && !NO_CACHE_GET.test(url.pathname)) apiRespCache.clear();
     if (cacheKey) {
       const hit = apiRespCache.get(cacheKey);
       if (hit && Date.now() - hit.at < hit.ttl) {
@@ -273,12 +276,30 @@
     });
   }
 
+  function validateOutboundHttpUrl(raw) {
+    let u;
+    try { u = new URL(String(raw || '').trim()); } catch { return null; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (u.username || u.password) return null;
+    let host = (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+    if (!host || AI_BLOCKED_HOSTS.has(host)) return null;
+    if (host === '::' || host === '::1' || host === '0:0:0:0:0:0:0:0' || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.internal') || host.endsWith('.local')) return null;
+    if (host.startsWith('::ffff:')) host = host.slice(7);
+    const m4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (m4) {
+      const a = Number(m4[1]); const b = Number(m4[2]);
+      if (a === 0 || a === 10 || a === 127 || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 100 && b >= 64 && b <= 127)) return null;
+    }
+    if (/^(fe[89ab]|fc|fd)[0-9a-f]*:/i.test(host)) return null;
+    return u;
+  }
+
   async function probe(url) {
-    const target = url.searchParams.get('url') || '';
-    if (!/^https?:\/\//i.test(target)) return json({ error: 'url required' }, 400);
+    const u = validateOutboundHttpUrl(url.searchParams.get('url') || '');
+    if (!u) return json({ error: 'invalid url' }, 400);
     try {
-      const r = await relayFetch(target, { headers: { 'User-Agent': PLAYER_UA, Range: 'bytes=0-0' }, signal: timeoutSignal(8000) });
-      return json({ status: r.status, host: new URL(r.url || target).host });
+      const r = await relayFetch(u.toString(), { headers: { 'User-Agent': PLAYER_UA, Range: 'bytes=0-0' }, signal: timeoutSignal(8000) });
+      return json({ status: r.status, host: new URL(r.url || u.toString()).host });
     } catch (e) { return json({ status: 0, error: String(e.message || e) }); }
   }
 
@@ -366,11 +387,8 @@
   function aiValidateUrl(raw) {
     const s = String(raw || '').trim();
     if (!s) throw new Error('Укажите адрес API (Base URL)');
-    let u;
-    try { u = new URL(s); } catch { throw new Error('Некорректный формат URL'); }
-    if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new Error('Разрешены только http:// и https://');
-    const host = (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '');
-    if (!host || AI_BLOCKED_HOSTS.has(host) || host.startsWith('169.254.')) throw new Error('Этот адрес запрещён');
+    const u = validateOutboundHttpUrl(s);
+    if (!u) throw new Error('Этот адрес запрещён или имеет неверный формат');
     return u.toString().replace(/\/+$/, '');
   }
 
@@ -679,11 +697,13 @@
         source: url.searchParams.get('source') || '',
         episodesTotal: Number(url.searchParams.get('episodes_total') || 0),
         opStart: url.searchParams.get('op_start'),
+        opEnd: url.searchParams.get('op_end'),
         edStart: url.searchParams.get('ed_start'),
+        edEnd: url.searchParams.get('ed_end'),
       });
       return json(data);
     } catch (e) {
-      return json({ skip: null, malId: null, source: null, error: String(e && e.message || e) });
+      return json({ skip: null, malId: null, source: null, verified: false, confidence: null, checksum: null, error: String(e && e.message || e) });
     }
   }
 

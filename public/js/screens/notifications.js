@@ -1,6 +1,6 @@
 // Уведомления: единый список с фильтром (без вкладок)
-import { h, icon, actionIcon, iconButton, img, pagedList, emptyView, sheet, dialog, toast, confirmDialog, esc, skeleton, plural } from '../ui.js';
-import { api, A, prefetchRead, notifStatusEdit, notifTypeEdit, notifSelectedReleasesToggle, notifReleases, notifReleaseTypes, notifReleaseTypesEdit } from '../api.js';
+import { h, icon, actionIcon, iconButton, img, pagedList, emptyView, sheet, dialog, toast, confirmDialog, skeleton, plural } from '../ui.js';
+import { api, A, prefetchRead, forgetNotificationsCache, notifStatusEdit, notifTypeEdit, notifSelectedReleasesToggle, notifReleases, notifReleaseTypes, notifReleaseTypesEdit } from '../api.js';
 import { t } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
 import { backToolbar, relTime, releaseRow } from './common.js';
@@ -28,19 +28,22 @@ const DELETE_EP = {
   relatedRelease: 'notification/related/release/delete',
 };
 
-const bold = (s) => `<b>${esc(s)}</b>`;
+const bNode = (s) => h('b', null, String(s ?? ''));
 
 function payloadText(payload, max = 150) {
   const parts = [];
   for (const b of (payload && payload.blocks) || []) {
     const d = b.data || {};
-    if (d.text) parts.push(d.text.replace(/<[^>]+>/g, ''));
-    else if (b.type === 'list' && Array.isArray(d.items)) parts.push(d.items.join(' '));
+    if (d.text) parts.push(String(d.text).replace(/<[^>]+>/g, ''));
+    else if (b.type === 'list' && Array.isArray(d.items)) parts.push(d.items.map((x) => String(x || '')).join(' '));
   }
   const s = parts.join(' ')
     .replace(/&#x([0-9a-f]+);/gi, (_, x) => String.fromCodePoint(parseInt(x, 16)))
     .replace(/&nbsp;/g, ' ')
-    .replace(/&amp;/g, '&');
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"');
   return s.length > max ? `${s.slice(0, max)}…` : s;
 }
 
@@ -50,7 +53,7 @@ function parentId(n) {
 }
 
 function describe(n) {
-  const out = { image: '', html: '', spoiler: false, poster: false, onClick: null };
+  const out = { image: '', node: null, spoiler: false, poster: false, onClick: null };
   const c = n.comment || {};
   const cp = c.profile || n.profile || {};
   switch (n.type) {
@@ -59,68 +62,79 @@ function describe(n) {
       const rel = ep.release || n.release || {};
       const src = ep.source || {};
       out.image = rel.image; out.poster = true;
-      out.html = `Вышла ${bold(`«${ep.name || 'нет названия'}»`)} релиза ${bold(`«${rel.title_ru || ''}»`)}`
-        + ` в варианте ${bold(`«${(src.type && src.type.name) || ''}»`)} на источнике «${esc(src.name || '')}»`;
+      out.node = h('div', null,
+        'Вышла ', bNode(`«${ep.name || 'нет названия'}»`),
+        ' релиза ', bNode(`«${rel.title_ru || ''}»`),
+        ' в варианте ', bNode(`«${(src.type && src.type.name) || ''}»`),
+        ` на источнике «${src.name || ''}»`);
       out.onClick = () => rel.id && navigate('release', { id: rel.id });
       break;
     }
     case 'friend': {
       const p = n.by_profile || n.profile || {};
       out.image = p.avatar;
-      out.html = n.status === 1
-        ? `Пользователь ${bold(p.login)} внёс вас в список своих друзей`
-        : `Пользователь ${bold(p.login)} хочет внести вас в список друзей`;
+      out.node = h('div', null,
+        'Пользователь ', bNode(p.login || 'Пользователь'),
+        n.status === 1 ? ' внёс вас в список своих друзей' : ' хочет внести вас в список друзей');
       out.onClick = () => p.id && navigate('profile', { id: p.id });
       break;
     }
     case 'relatedRelease': {
       const rel = n.release || {};
       out.image = rel.image; out.poster = true;
-      out.html = `В Anixart добавлена страница релиза ${bold(`«${rel.title_ru || ''}»`)}`;
+      out.node = h('div', null, 'В Anixart добавлена страница релиза ', bNode(`«${rel.title_ru || ''}»`));
       out.onClick = () => rel.id && navigate('release', { id: rel.id });
       break;
     }
     case 'article': {
       const a = n.article || {};
       const ch = a.channel || {};
+      const preview = payloadText(a.payload);
       out.image = ch.avatar;
-      out.html = `Новая запись на канале ${bold(`«${ch.title || ''}»`)}<br><span class="muted">${esc(payloadText(a.payload))}</span>`;
+      out.node = h('div', null,
+        'Новая запись на канале ', bNode(`«${ch.title || ''}»`),
+        preview ? h('div', { class: 'muted', style: { marginTop: '2px' } }, preview) : null);
       out.onClick = () => a.id && navigate('article', { id: a.id });
       break;
     }
     case 'myCollection': {
       out.image = cp.avatar;
-      out.html = `Новый комментарий к вашей коллекции ${bold(n.embeddable_title || '')} от пользователя ${bold(cp.login)}: ${esc(c.message || '')}`;
-      out.onClick = () => navigate('replies', { kind: 'collection', id: parentId(n) });
+      out.node = h('div', null,
+        'Новый комментарий к вашей коллекции ', bNode(n.embeddable_title || ''),
+        ' от пользователя ', bNode(cp.login || 'Пользователь'),
+        `: ${c.message || ''}`);
+      out.onClick = () => { const pid = parentId(n); if (pid) navigate('replies', { kind: 'collection', id: pid }); };
       break;
     }
     case 'myArticle': {
       out.image = cp.avatar;
       const d = n.embeddable_description ? String(n.embeddable_description).slice(0, 50) : '';
-      out.html = d
-        ? `Новый комментарий к Вашей блоговой записи ${bold(`«${d}»`)} от пользователя ${bold(cp.login)}: ${esc(c.message || '')}`
-        : `Новый комментарий к Вашей блоговой записи от пользователя ${bold(cp.login)}: ${esc(c.message || '')}`;
-      out.onClick = () => navigate('replies', { kind: 'article', id: parentId(n) });
+      out.node = h('div', null,
+        'Новый комментарий к Вашей блоговой записи ',
+        d ? [bNode(`«${d}»`), ' '] : null,
+        'от пользователя ', bNode(cp.login || 'Пользователь'),
+        `: ${c.message || ''}`);
+      out.onClick = () => { const pid = parentId(n); if (pid) navigate('replies', { kind: 'article', id: pid }); };
       break;
     }
     default: {
       // releaseComment, collectionComment, articleComment — ответы на комментарии
       out.image = cp.avatar;
       out.spoiler = !!c.is_spoiler;
-      out.html = `Новый ответ от ${bold(cp.login)}: ${esc(c.message || '')}`;
+      out.node = h('div', null, 'Новый ответ от ', bNode(cp.login || 'Пользователь'), `: ${c.message || ''}`);
       const kind = n.type === 'collectionComment' ? 'collection' : n.type === 'articleComment' ? 'article' : 'release';
-      out.onClick = () => navigate('replies', { kind, id: parentId(n) });
+      out.onClick = () => { const pid = parentId(n); if (pid) navigate('replies', { kind, id: pid }); };
     }
   }
   return out;
 }
 
-function notificationRow(n, onChanged) {
+function notificationRow(n, onDeletedItem, registerDot) {
   const info = describe(n);
   const pic = info.image ? img(info.image, info.poster ? '' : 'avatar') : h('div', { class: info.poster ? '' : 'avatar' });
   if (info.poster) pic.style.cssText = 'width:44px;height:66px;border-radius:8px;object-fit:cover;flex:none;background:var(--ph1)';
   const body = h('div', { class: 'grow' });
-  const text = h('div', { html: info.html });
+  const text = info.node || h('div');
   if (info.spoiler) {
     const box = h('div', { class: 'rel-note', style: { margin: '2px 0', cursor: 'pointer' } },
       h('b', null, 'В ответе на ваш комментарий может содержаться спойлер.'),
@@ -132,15 +146,25 @@ function notificationRow(n, onChanged) {
   }
   body.append(h('div', { class: 'muted3', style: { fontSize: '12px', marginTop: '2px' } }, n.timestamp ? relTime(n.timestamp) : 'время не указано'));
   const row = h('div', { class: 'comment', style: { cursor: 'pointer', alignItems: 'flex-start' }, onclick: () => info.onClick && info.onClick() }, pic, body);
-  if (n.is_new) row.append(h('span', { style: { width: '8px', height: '8px', borderRadius: '50%', background: 'var(--carmine)', flex: 'none', marginTop: '6px' } }));
+  if (n.is_new) {
+    const dot = h('span', { class: 'notif-unread-dot', style: { width: '8px', height: '8px', borderRadius: '50%', background: 'var(--carmine)', flex: 'none', marginTop: '6px' } });
+    row.append(dot);
+    registerDot?.(dot, n);
+  }
   const del = DELETE_EP[n.type];
-  if (del) {
+  if (del && n.id != null) {
     row.addEventListener('contextmenu', (e) => {
       e.preventDefault();
       sheet(null, [{
         label: 'Удалить', icon: 'ic_trash_outline', danger: true,
         onClick: async () => {
-          try { await api.get(`${del}/${n.id}`); row.remove(); toast('Уведомление удалено'); onChanged(); } catch { toast(t('error_load')); }
+          try {
+            await api.get(`${del}/${n.id}`, undefined, { noCache: true });
+            row.remove();
+            forgetNotificationsCache();
+            toast('Уведомление удалено');
+            onDeletedItem?.();
+          } catch { toast(t('error_load')); }
         },
       }]);
     });
@@ -148,14 +172,31 @@ function notificationRow(n, onChanged) {
   return row;
 }
 
-// Страница уведомлений по фильтру: несколько источников, свежие сверху
+// Страница уведомлений по фильтру: несколько источников, дедупликация и свежие сверху
 async function loadNotifs(filter, page) {
-  const def = FILTERS.find((f) => f[0] === filter);
-  const parts = await Promise.all(def[2].map((p) => api.get(`${p}/${page}`).catch(() => ({ content: [] }))));
-  const items = [].concat(...parts.map((r) => r.content || []));
+  const def = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
+  const settled = await Promise.allSettled(def[2].map((p) => api.get(`${p}/${page}`, undefined, { noCache: true })));
+  const ok = settled.filter((r) => r.status === 'fulfilled').map((r) => r.value || {});
+  if (!ok.length) {
+    const firstErr = settled.find((r) => r.status === 'rejected')?.reason;
+    throw firstErr || new Error('Failed to load notifications');
+  }
+  const seen = new Set();
+  const items = [];
+  for (const r of ok) {
+    for (const item of (r.content || [])) {
+      if (!item || typeof item !== 'object') continue;
+      if (item.id != null) {
+        const key = `${item.type || 'n'}:${item.id}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
+      items.push(item);
+    }
+  }
   items.sort((a, b) => (b.timestamp || 0) - (a.timestamp || 0));
   // has-more: хотя бы один источник отдал полную страницу
-  return { content: items, hasMore: parts.some((r) => (r.content || []).length >= 25) };
+  return { content: items, hasMore: ok.some((r) => (r.content || []).length >= 25) };
 }
 // первая страница — в памяти и с нажатия колокольчика (common.js notifButton): открывается без мелькания скелетона
 export function prefetchNotifications() { return prefetchRead('notifications:1', () => loadNotifs(1, 0)); }
@@ -178,26 +219,51 @@ let pushAsked = false; // за запуск спрашиваем разреше�
 registerScreen('notifications', (_, ctx) => {
   let filter = 1;
   let markedRead = false;
+  let readInflight = false;
+  let disposed = false;
   let curList = null;
   let readTimer = 0;
+  const unreadDots = [];
   const holder = h('div');
   const badgeChanged = () => window.dispatchEvent(new CustomEvent('notifications-read'));
+  const syncUnreadBadge = () => {
+    A.notifCount().then((r) => {
+      window.dispatchEvent(new CustomEvent('notif-count-updated', { detail: { count: r?.count || 0 } }));
+    }).catch(() => {});
+  };
 
   function build() {
+    clearTimeout(readTimer);
+    readTimer = 0;
+    unreadDots.length = 0;
     curList?.dispose?.();
     const def = FILTERS.find((f) => f[0] === filter) || FILTERS[0];
     const list = pagedList({
       skeleton: 'notifications', remember: `notifications:${filter}`,
       load: (page) => loadNotifs(filter, page),
       onFirst: (r) => {
-        // есть новые — через 1 с notification/read
-        if (!markedRead && (r.content || []).some((x) => x.is_new)) {
-          markedRead = true;
+        // есть новые — через 1 с notification/read (помечаем только после ответа сервера)
+        if (!markedRead && !readInflight && (r.content || []).some((x) => x.is_new)) {
           clearTimeout(readTimer);
-          readTimer = setTimeout(() => { api.get('notification/read').then(badgeChanged).catch(() => {}); }, 1000);
+          readTimer = setTimeout(() => {
+            if (disposed || markedRead || readInflight) return;
+            readInflight = true;
+            A.notifRead().then(() => {
+              markedRead = true;
+              forgetNotificationsCache();
+              for (const entry of unreadDots) {
+                if (entry.item) entry.item.is_new = false;
+                entry.dot?.remove();
+              }
+              unreadDots.length = 0;
+              badgeChanged();
+            }).catch(() => {}).finally(() => {
+              readInflight = false;
+            });
+          }, 900);
         }
       },
-      render: (n) => notificationRow(n, badgeChanged),
+      render: (n) => notificationRow(n, syncUnreadBadge, (dot, item) => unreadDots.push({ dot, item })),
       empty: () => emptyView('Уведомлений нет', null, 'ic_bell'),
     });
     curList = list;
@@ -217,9 +283,10 @@ registerScreen('notifications', (_, ctx) => {
   const paintBanner = () => banner.replaceChildren(...[pushBanner(paintBanner)].filter(Boolean));
   paintBanner();
   if (!pushAsked && pushSupported() && prefs.get('PHONE_NOTIFY') && pushPermission() === 'ask') { pushAsked = true; askPush().then(paintBanner); }
-  ctx.setOnShow?.(() => paintBanner()); // вернулись из настроек Android
+  ctx.setOnShow?.(() => { paintBanner(); syncUnreadBadge(); }); // вернулись из настроек Android / другого экрана
   window.addEventListener('focus', paintBanner);
   ctx.setDispose?.(() => {
+    disposed = true;
     window.removeEventListener('focus', paintBanner);
     clearTimeout(readTimer);
     curList?.dispose?.();
@@ -229,7 +296,14 @@ registerScreen('notifications', (_, ctx) => {
     backToolbar('Уведомления', [
       iconButton('ic_trash_outline', 'Очистить все', async () => {
         if (!(await confirmDialog('Подтверждение', 'Вы уверены, что хотите очистить все уведомления?', 'Очистить'))) return;
-        try { await api.get('notification/delete/all'); build(); badgeChanged(); } catch { toast(t('error_load')); }
+        try {
+          clearTimeout(readTimer);
+          await A.notifDeleteAll();
+          markedRead = true;
+          forgetNotificationsCache();
+          build();
+          badgeChanged();
+        } catch { toast(t('error_load')); }
       }),
       iconButton('ic_settings', 'Настройки уведомлений', () => navigate('notification-settings')),
     ]),

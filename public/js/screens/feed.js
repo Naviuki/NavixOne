@@ -53,7 +53,7 @@ function renderBlocks(blocks) {
       case 'embed': {
         const safeUrl = typeof d.url === 'string' && /^https?:\/\//i.test(d.url) ? d.url : null;
         box.append(h(safeUrl ? 'a' : 'div', { class: 'card', ...(safeUrl ? { href: safeUrl, target: '_blank', rel: 'noopener noreferrer' } : {}), style: { display: 'flex', gap: '12px', alignItems: 'center', padding: '10px' } },
-          d.image ? h('img', { src: d.image, referrerpolicy: 'no-referrer', style: { width: '120px', borderRadius: '8px', objectFit: 'cover', aspectRatio: '16/9' } }) : icon('ic_link'),
+          d.image ? h('img', { src: d.image, alt: '', referrerpolicy: 'no-referrer', style: { width: '120px', borderRadius: '8px', objectFit: 'cover', aspectRatio: '16/9' }, onerror: (e) => e.currentTarget.replaceWith(icon('ic_link')) }) : icon('ic_link'),
           h('div', { class: 'grow' }, h('div', { class: 'muted', style: { fontSize: '12px' } }, d.site_name || d.service || ''), h('b', { class: 'clamp2' }, d.title || d.url), d.description ? h('div', { class: 'muted clamp2', style: { fontSize: '13px' } }, d.description) : null)));
         break;
       }

@@ -8,7 +8,7 @@ import { optimizeWebDir } from '../../tools/minify-web.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = path.resolve(process.argv[2] || path.join(root, 'android', 'app', 'build', 'web', 'www'));
-const SKIP = new Set(['models', 'assets']);
+const SKIP = new Set(['models', 'assets', 'sw.js', 'manifest.webmanifest']);
 
 fs.rmSync(out, { recursive: true, force: true });
 fs.mkdirSync(out, { recursive: true });
@@ -16,11 +16,14 @@ for (const name of fs.readdirSync(path.join(root, 'public'))) {
   if (SKIP.has(name)) continue;
   fs.cpSync(path.join(root, 'public', name), path.join(out, name), { recursive: true });
 }
+fs.rmSync(path.join(out, 'js', 'sw-register.js'), { force: true });
 // Масштабирование щипком — не для приложения (как в Anixart): метатег viewport без него (и WebView — MainActivity)
 {
   const f = path.join(out, 'index.html');
   const html = fs.readFileSync(f, 'utf8');
-  const fixed = html.replace(/content="width=device-width[^"]*"/, 'content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"');
+  const fixed = html
+    .replace(/content="width=device-width[^"]*"/, 'content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"')
+    .replace(/\s*<link rel="manifest" href="\/manifest\.webmanifest">\s*/g, '\n  ');
   if (fixed === html) throw new Error('sync-web: в index.html не найден метатег viewport');
   fs.writeFileSync(f, fixed);
 }

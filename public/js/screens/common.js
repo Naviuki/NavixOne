@@ -1,5 +1,5 @@
 // Общие элементы интерфейса: релизы, карточки, комментарии и т. п.
-import { h, icon, bump, rollTo, flySend, nudge, iconButton, img, toast, dialog, sheet, prompt, confirmDialog, hintOnce, animationsOff, localSize, cssZoom, copyText } from '../ui.js';
+import { h, icon, bump, rollTo, flySend, nudge, iconButton, img, noImgFallback, toast, dialog, sheet, prompt, confirmDialog, hintOnce, animationsOff, localSize, cssZoom, copyText } from '../ui.js';
 import { bellIcon, eyeIcon } from '../lottie.js';
 import { A, auth, prefetchRelease, dropPrefetchedRelease, patchCachedRelease } from '../api.js';
 import { t, tp } from '../store.js';
@@ -441,7 +441,7 @@ export function profileName(profile) {
   return h('span', { class: 'row', style: { gap: '4px', display: 'inline-flex', cursor: 'pointer' }, onclick: (e) => { e.stopPropagation(); if (profile?.id) navigate('profile', { id: profile.id }); } },
     profile?.login || 'Гость',
     profile?.is_verified ? icon('ic_verified', 'xs verified') : null,
-    profile?.badge_url && profile?.badge_type === 0 ? h('img', { src: profile.badge_url, referrerpolicy: 'no-referrer', style: { width: '18px', height: '18px' }, alt: profile.badge_name || '' }) : null);
+    profile?.badge_url && profile?.badge_type === 0 ? h('img', { src: profile.badge_url, referrerpolicy: 'no-referrer', style: { width: '18px', height: '18px' }, alt: '', onerror: (e) => e.currentTarget.remove() }) : null);
 }
 
 // ---------- Комментарии (CommentModel) ----------
@@ -760,7 +760,7 @@ export function imageViewer(src, { images, index = 0, title = '' } = {}) {
   const next = many ? btn('iv-nav next', 'Следующая (→)', 'ic_chevron_end', () => go(i + 1)) : null;
   const thumbs = many ? h('div', { class: 'iv-thumbs' }, list.map((s, k) => h('button', {
     class: 'iv-thumb', 'aria-label': `${k + 1} из ${list.length}`, onclick: (e) => { e.stopPropagation(); go(k); },
-  }, h('img', { src: s, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer' })))) : null;
+  }, h('img', { src: s, alt: '', loading: 'lazy', decoding: 'async', referrerpolicy: 'no-referrer', onerror: noImgFallback })))) : null;
   const stage = h('div', { class: 'iv-stage' }, pic);
   const root = h('div', { class: 'iv', role: 'dialog', 'aria-modal': 'true', 'aria-label': title || 'Просмотр картинки' },
     h('div', { class: 'iv-top' },

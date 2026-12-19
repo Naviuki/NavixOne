@@ -1,0 +1,438 @@
+'use strict';
+// Автоматические unit-тесты для распознавания и перекрёстной проверки таймкодов OP/ED.
+// Запускаются без сети и без Electron: node test/skip-marks.js
+const assert = require('assert');
+const {
+  parseKodikSkipButton,
+  skipFromLibriaEpisode,
+  classifySkipRanges,
+  isVoiceoverIntro,
+  mergeIntroWithOpening,
+  sanitizeSkipMarks,
+  inferConsistentEnding,
+  inferConsistentOpening,
+  rangesAgree,
+  verifySpanOffset,
+  computeSkipChecksum,
+} = require('../server/parsers/skip-marks');
+const {
+  parseTitleMeta,
+  compareTitles,
+  pickBestAniSkipEntry,
+  computeDelta,
+  crossVerifySkipMarks,
+  buildAniNeighborEpisodes,
+} = require('../server/parsers/fallback');
+const { stripKodikSigParams } = require('../server/parsers/index');
+
+let passed = 0;
+function test(name, fn) {
+  try {
+    fn();
+    passed++;
+    console.log('ok  ', name);
+  } catch (err) {
+    console.error('FAIL', name);
+    throw err;
+  }
+}
+
+// --- 1. parseKodikSkipButton: форматы и краевые случаи ---
+test('parseKodikSkipButton: стандартный MM:SS-MM:SS,MM:SS-MM:SS', () => {
+  const html = '<script>parseSkipButton("1:49-3:19,23:32-25:13", "anime")</script>';
+  const res = parseKodikSkipButton(html, 1520);
+  assert.deepStrictEqual(res, {
+    opening: { start: 109, end: 199 },
+    ending: { start: 1412, end: 1513 },
+  });
+});
+
+test('parseKodikSkipButton: формат с часами H:MM:SS', () => {
+  const html = 'parseSkipButton("0:01:30-0:03:00,0:21:40-0:23:10")';
+  const res = parseKodikSkipButton(html, 1420);
+  assert.deepStrictEqual(res, {
+    opening: { start: 90, end: 180 },
+    ending: { start: 1300, end: 1390 },
+  });
+});
+
+test('parseKodikSkipButton: секунды без двоеточий, тире –/— и точка с запятой', () => {
+  const html = '<div data-skip-times="85.5 – 175.5; 1320 — 1410"></div>';
+  const res = parseKodikSkipButton(html, 1420);
+  assert.deepStrictEqual(res, {
+    opening: { start: 85.5, end: 175.5 },
+    ending: { start: 1320, end: 1410 },
+  });
+});
+
+test('parseKodikSkipButton: skip_button в JS-конфиге', () => {
+  const html = 'var cfg = { skip_button: "90-180,1310-1400" };';
+  const res = parseKodikSkipButton(html, 1420);
+  assert.deepStrictEqual(res, {
+    opening: { start: 90, end: 180 },
+    ending: { start: 1310, end: 1400 },
+  });
+});
+
+test('parseKodikSkipButton: JSON-массив skip_times с явными типами op/ed', () => {
+  const html = '"skip_times": [{"from": 10, "to": 20, "type": "intro"}, {"from": 85, "to": 175, "type": "опенинг"}, {"start": 1320, "end": 1410, "type": "эндинг"}]';
+  const res = parseKodikSkipButton(html, 1420);
+  assert.deepStrictEqual(res, {
+    opening: { start: 85, end: 175 },
+    ending: { start: 1320, end: 1410 },
+  });
+});
+
+test('parseKodikSkipButton: JSON-массив без типов классифицируется по времени', () => {
+  const html = '"skipTimes": [{"from": 90, "to": 180}, {"from": 1310, "to": 1400}]';
+  const res = parseKodikSkipButton(html, 1420);
+  assert.deepStrictEqual(res, {
+    opening: { start: 90, end: 180 },
+    ending: { start: 1310, end: 1400 },
+  });
+});
+
+test('parseKodikSkipButton: битый JSON не падает, работает запасной opening/ending', () => {
+  const html = '"skip_times": [{"bad": }]\n"opening": {"from": 85, "to": 175}, "ending": {"start": 1320, "stop": 1410}';
+  const res = parseKodikSkipButton(html, 1420);
+  assert.deepStrictEqual(res, {
+    opening: { start: 85, end: 175 },
+    ending: { start: 1320, end: 1410 },
+  });
+});
+
+test('parseKodikSkipButton: пустой ввод, пустой parseSkipButton и невалидные интервалы', () => {
+  assert.strictEqual(parseKodikSkipButton('', 1420), null);
+  assert.strictEqual(parseKodikSkipButton(null, 1420), null);
+  assert.strictEqual(parseKodikSkipButton('parseSkipButton("", "anime")', 1420), null);
+  assert.strictEqual(parseKodikSkipButton('parseSkipButton("100-90,50-51")', 1420), null);
+  assert.strictEqual(parseKodikSkipButton('parseSkipButton("0-12")', 1420), null); // только короткий бампер
+});
+
+// --- 2. Бампер озвучки, пролог и короткие анонсы ---
+test('isVoiceoverIntro + mergeIntroWithOpening: сливает только при зазоре <= 8 с', () => {
+  assert.strictEqual(isVoiceoverIntro({ start: 0, end: 12 }, 1420), true);
+  assert.strictEqual(isVoiceoverIntro({ start: 0, end: 20 }, 180), false); // в 3-мин короткометражке 20 с — уже OP
+  assert.strictEqual(isVoiceoverIntro({ start: 0, end: 12 }, 180), true);
+
+  // Вплотную (зазор 3 с) — сливается
+  assert.deepStrictEqual(
+    mergeIntroWithOpening({ start: 0, end: 10 }, { start: 13, end: 103 }),
+    { start: 0, end: 103 },
+  );
+  // Пролог 75 с между интро и OP — НЕ сливается
+  assert.deepStrictEqual(
+    mergeIntroWithOpening({ start: 0, end: 10 }, { start: 85, end: 175 }),
+    { start: 85, end: 175 },
+  );
+  // Отрицательный разрыв > 8 с — НЕ сливается
+  assert.deepStrictEqual(
+    mergeIntroWithOpening({ start: 50, end: 70 }, { start: 55, end: 145 }),
+    { start: 55, end: 145 },
+  );
+});
+
+test('classifySkipRanges: [intro, op, ed] и [op, ed, preview]', () => {
+  // Интро вплотную к OP + ED
+  const r1 = classifySkipRanges([
+    { start: 0, end: 10 },
+    { start: 12, end: 102 },
+    { start: 1320, end: 1410 },
+  ], 1420);
+  assert.deepStrictEqual(r1, {
+    opening: { start: 0, end: 102 },
+    ending: { start: 1320, end: 1410 },
+  });
+
+  // Неотсортированный ввод + короткий анонс следующей серии (25 с) после настоящего ED
+  const r2 = classifySkipRanges([
+    { start: 1405, end: 1430 }, // preview 25 с
+    { start: 1300, end: 1390 }, // настоящий ED 90 с
+    { start: 85, end: 175 },    // OP 90 с
+  ], 1440);
+  assert.deepStrictEqual(r2, {
+    opening: { start: 85, end: 175 },
+    ending: { start: 1300, end: 1390 },
+  });
+});
+
+test('classifySkipRanges: 2 интервала (intro+ED, intro+OP, recap+OP, один OP/ED)', () => {
+  assert.deepStrictEqual(
+    classifySkipRanges([{ start: 0, end: 10 }, { start: 1320, end: 1410 }], 1420),
+    { opening: null, ending: { start: 1320, end: 1410 } },
+  );
+  assert.deepStrictEqual(
+    classifySkipRanges([{ start: 0, end: 10 }, { start: 12, end: 102 }], 1420),
+    { opening: { start: 0, end: 102 }, ending: null },
+  );
+  // Два ранних интервала без длительности — выбирает лучший как OP
+  assert.deepStrictEqual(
+    classifySkipRanges([{ start: 10, end: 50 }, { start: 90, end: 180 }], 0),
+    { opening: { start: 90, end: 180 }, ending: null },
+  );
+  // Единственный ранний vs единственный поздний
+  assert.deepStrictEqual(
+    classifySkipRanges([{ start: 90, end: 180 }], 1420),
+    { opening: { start: 90, end: 180 }, ending: null },
+  );
+  assert.deepStrictEqual(
+    classifySkipRanges([{ start: 1300, end: 1390 }], 1420),
+    { opening: null, ending: { start: 1300, end: 1390 } },
+  );
+});
+
+// --- 3. sanitizeSkipMarks и короткие серии ---
+test('sanitizeSkipMarks: границы, короткометражки и перекрытия', () => {
+  // Короткое аниме 180 с: OP 20 с и ED 18 с допустимы
+  assert.deepStrictEqual(
+    sanitizeSkipMarks({ opening: { start: 5, end: 25 }, ending: { start: 155, end: 173 } }, 180),
+    { opening: { start: 5, end: 25 }, ending: { start: 155, end: 173 } },
+  );
+  // Обычное 24-мин аниме: слишком короткий OP отсекается, слишком поздний OP отсекается
+  assert.strictEqual(sanitizeSkipMarks({ opening: { start: 80, end: 95 } }, 1420), null);
+  assert.strictEqual(sanitizeSkipMarks({ opening: { start: 1100, end: 1190 } }, 1420), null);
+  // ED слишком рано (< 45%) отсекается
+  assert.strictEqual(sanitizeSkipMarks({ ending: { start: 300, end: 390 } }, 1420), null);
+  // Перекрытие OP и ED: если ED начался рано (< 60%), отбрасывается ED
+  assert.deepStrictEqual(
+    sanitizeSkipMarks({ opening: { start: 500, end: 680 }, ending: { start: 670, end: 760 } }, 1420),
+    { opening: { start: 500, end: 680 }, ending: null },
+  );
+  // Перекрытие OP и ED: если ED в нормальной зоне (>= 60%), отбрасывается OP
+  assert.deepStrictEqual(
+    sanitizeSkipMarks({ opening: { start: 800, end: 960 }, ending: { start: 950, end: 1040 } }, 1420),
+    { opening: null, ending: { start: 950, end: 1040 } },
+  );
+});
+
+// --- 4. skipFromLibriaEpisode и вывод по соседним сериям ---
+test('skipFromLibriaEpisode: отсекает преролл озвучки как opening', () => {
+  const res = skipFromLibriaEpisode({
+    duration: 1420,
+    opening: { start: 0, stop: 12 },
+    ending: { start: 1320, stop: 1410 },
+  });
+  assert.deepStrictEqual(res, { opening: null, ending: { start: 1320, end: 1410 } });
+  assert.strictEqual(skipFromLibriaEpisode(null), null);
+});
+
+test('inferConsistentEnding: требует >= 3 серий с разбросом <= 10 с', () => {
+  const makeEp = (dur, fromEnd, len) => ({ duration: dur, ending: { start: dur - fromEnd, stop: dur - fromEnd + len } });
+  assert.strictEqual(inferConsistentEnding([makeEp(1420, 100, 90), makeEp(1420, 100, 90)]), null);
+  assert.strictEqual(inferConsistentEnding([makeEp(1420, 100, 90), makeEp(1420, 100, 90), makeEp(1420, 125, 90)]), null);
+  const inf = inferConsistentEnding([makeEp(1420, 100, 90), makeEp(1422, 102, 91), makeEp(1419, 98, 89)]);
+  assert.deepStrictEqual(inf, { fromEnd: 100, len: 90, duration: 1420 });
+});
+
+test('inferConsistentOpening: требует >= 4 серий со строгим разбросом', () => {
+  const makeEp = (dur, start, len) => ({ duration: dur, opening: { start, stop: start + len } });
+  assert.strictEqual(inferConsistentOpening([makeEp(1420, 85, 90), makeEp(1420, 85, 90), makeEp(1420, 85, 90)]), null);
+  assert.strictEqual(inferConsistentOpening([makeEp(1420, 85, 90), makeEp(1420, 85, 90), makeEp(1420, 85, 90), makeEp(1420, 92, 90)]), null);
+  assert.strictEqual(inferConsistentOpening([makeEp(1420, 85, 90), makeEp(1420, 85, 90), makeEp(1420, 85, 90), makeEp(1440, 85, 90)]), null);
+  const inf = inferConsistentOpening([makeEp(1420, 85, 90), makeEp(1421, 86, 90), makeEp(1419, 84.5, 91), makeEp(1422, 85.5, 89)]);
+  assert.strictEqual(inf.start, 85.3);
+  assert.strictEqual(inf.len, 90);
+  assert.strictEqual(inf.duration, 1421);
+});
+
+// --- 5. rangesAgree, verifySpanOffset и computeSkipChecksum ---
+test('rangesAgree и verifySpanOffset: допуски и сдвиг бампера', () => {
+  assert.strictEqual(rangesAgree({ start: 85, end: 175 }, { start: 87.5, end: 178 }), true);
+  assert.strictEqual(rangesAgree({ start: 85, end: 175 }, { start: 87.6, end: 177.6 }), false);
+  assert.strictEqual(rangesAgree({ start: 85, end: 175 }, { start: 85, end: 179 }), false);
+  assert.strictEqual(rangesAgree(null, { start: 85, end: 175 }), false);
+
+  const a = { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 } };
+  const bShift = { opening: { start: 95, end: 185 }, ending: { start: 1330, end: 1420 } };
+  const bBadLen = { opening: { start: 95, end: 192 }, ending: { start: 1330, end: 1420 } };
+  const bBadSpan = { opening: { start: 95, end: 185 }, ending: { start: 1350, end: 1440 } };
+  const bHuge = { opening: { start: 150, end: 240 }, ending: { start: 1385, end: 1475 } };
+  assert.strictEqual(verifySpanOffset(a, bShift), 10);
+  assert.strictEqual(verifySpanOffset(bShift, a), -10);
+  assert.strictEqual(verifySpanOffset(a, bBadLen), null);
+  assert.strictEqual(verifySpanOffset(a, bBadSpan), null);
+  assert.strictEqual(verifySpanOffset(a, bHuge), null);
+});
+
+test('computeSkipChecksum: детерминизм, одиночная метка и отклонение битых данных', () => {
+  const cs1 = computeSkipChecksum({ opening: { start: 85.2, end: 175.1 }, ending: { start: 1320.4, end: 1410.2 } }, 1420);
+  const cs2 = computeSkipChecksum({ opening: { start: 85.22, end: 175.08 }, ending: { start: 1320.41, end: 1410.19 } }, 1420);
+  assert.strictEqual(cs1.valid, true);
+  assert.match(cs1.checksum, /^[0-9a-f]{8}$/);
+  assert.strictEqual(cs1.checksum, cs2.checksum);
+  assert.strictEqual(cs1.gap, 1145);
+
+  const csOpOnly = computeSkipChecksum({ opening: { start: 85, end: 175 } }, 1420);
+  assert.strictEqual(csOpOnly.valid, true);
+  assert.strictEqual(csOpOnly.gap, null);
+  assert.strictEqual(csOpOnly.edLen, 0);
+
+  const csBad = computeSkipChecksum({ opening: { start: 100, end: 110 }, ending: { start: 105, end: 200 } }, 1420);
+  assert.strictEqual(csBad.valid, false);
+  assert.strictEqual(csBad.checksum, null);
+});
+
+// --- 6. fallback.js: метаданные, сравнение, AniSkip, delta и перекрёстная сверка ---
+test('parseTitleMeta: сезоны, части, римские цифры и числительные', () => {
+  const m1 = parseTitleMeta('Attack on Titan: Final Season Part II');
+  assert.strictEqual(m1.part, 2);
+  assert.strictEqual(m1.isFinal, true);
+  const m2 = parseTitleMeta('Монолог фармацевта второй сезон');
+  assert.strictEqual(m2.season, 2);
+  const m3 = parseTitleMeta('Re:Zero 3rd Season');
+  assert.strictEqual(m3.season, 3);
+  const m4 = parseTitleMeta('Some Title (Movie)');
+  assert.strictEqual(m4.format, 'movie');
+  const m5 = parseTitleMeta('Some Title OVA');
+  assert.strictEqual(m5.format, 'special');
+});
+
+test('compareTitles: совпадающие названия выше конфликтующих сезонов и форматов', () => {
+  const good = compareTitles(parseTitleMeta('Frieren'), parseTitleMeta('Frieren'));
+  const badSeason = compareTitles(parseTitleMeta('Attack on Titan Season 2'), parseTitleMeta('Attack on Titan Season 3'));
+  const badFormat = compareTitles(parseTitleMeta('Attack on Titan'), parseTitleMeta('Attack on Titan Movie'));
+  assert.strictEqual(good, 1.0);
+  assert.strictEqual(badSeason, 0);
+  assert.strictEqual(badFormat, 0);
+});
+
+test('pickBestAniSkipEntry: предпочитает стандартную длину 80–98 с и близкий хронометраж', () => {
+  const entries = [
+    { skipType: 'op', episodeLength: 1420, interval: { startTime: 85, endTime: 105 } },   // 20 с (короткий)
+    { skipType: 'op', episodeLength: 1420, interval: { startTime: 85, endTime: 175 } },   // 90 с (эталон)
+    { skipType: 'op', episodeLength: 1800, interval: { startTime: 85, endTime: 175 } },   // чужая длительность
+  ];
+  const picked = pickBestAniSkipEntry(entries, 'op', 1420);
+  assert.deepStrictEqual(picked.interval, { startTime: 85, endTime: 175 });
+  assert.strictEqual(picked.episodeLength, 1420);
+});
+
+test('computeDelta: якорь на потоке и защита от выхода ED за конец файла', () => {
+  const op = { start: 85, end: 175 };
+  const ed = { start: 1320, end: 1410 };
+  // Ровный файл +12 с бампера
+  assert.strictEqual(computeDelta(op, ed, 1420, 97, null, 1432), 12);
+  // Защита от выхода конца ED за пределы длительности файла (refEd.end=1430 > refLen=1420 + 3)
+  assert.strictEqual(computeDelta(op, { start: 1340, end: 1430 }, 1420, null, null, 1426), 0);
+});
+
+test('crossVerifySkipMarks: консенсус, сдвиг бампера, отсев выброса и уровни уверенности', () => {
+  // 2 источника сходятся → verified
+  const exact = crossVerifySkipMarks({
+    aniCandidate: { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 }, duration: 1420 },
+    libCandidate: { opening: { start: 85.4, end: 175.6 }, ending: { start: 1320.2, end: 1410.4 }, duration: 1420 },
+    duration: 1420,
+  });
+  assert.strictEqual(exact.verified, true);
+  assert.strictEqual(exact.confidence, 'verified');
+  assert.match(exact.checksum, /^[0-9a-f]{8}$/);
+
+  // Сдвиг бампера +10 с
+  const shifted = crossVerifySkipMarks({
+    aniCandidate: { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 }, duration: 1420 },
+    libCandidate: { opening: { start: 95, end: 185 }, ending: { start: 1330, end: 1420 }, duration: 1430 },
+    duration: 1430,
+    isLibriaStream: true,
+  });
+  assert.strictEqual(shifted.verified, true);
+  assert.strictEqual(shifted.agreement.shiftedBy, 10);
+  assert.ok(Math.abs(shifted.skip.opening.start - 95) < 1.5);
+
+  // 3 источника: выброс от aniskip отсекается
+  const out = crossVerifySkipMarks({
+    native: { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 } },
+    libCandidate: { opening: { start: 85.3, end: 175.3 }, ending: { start: 1320.1, end: 1410.1 }, duration: 1420 },
+    aniCandidate: { opening: { start: 20, end: 110 }, ending: { start: 1320, end: 1410 }, duration: 1420 },
+    duration: 1420,
+  });
+  assert.strictEqual(out.verified, true);
+  assert.ok(Math.abs(out.skip.opening.start - 85) < 1.5);
+
+  // Один точный источник → high
+  const singleHigh = crossVerifySkipMarks({
+    aniCandidate: { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 }, duration: 1420 },
+    duration: 1420,
+  });
+  assert.strictEqual(singleHigh.verified, false);
+  assert.strictEqual(singleHigh.confidence, 'high');
+
+  // Один источник с другим хронометражом → medium
+  const singleMed = crossVerifySkipMarks({
+    aniCandidate: { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 }, duration: 1435 },
+    duration: 1420,
+  });
+  assert.strictEqual(singleMed.verified, false);
+  assert.strictEqual(singleMed.confidence, 'medium');
+
+  // Только выведенный из соседних серий → inferred
+  const inf = crossVerifySkipMarks({
+    inferredOpening: { start: 85, len: 90, duration: 1420 },
+    duration: 1420,
+  });
+  assert.strictEqual(inf.verified, false);
+  assert.strictEqual(inf.confidence, 'inferred');
+
+  // Пустой вход
+  const empty = crossVerifySkipMarks({ duration: 1420 });
+  assert.strictEqual(empty.skip, null);
+  assert.strictEqual(empty.confidence, null);
+  assert.strictEqual(empty.checksum, null);
+});
+
+// --- 7. Регрессия: подписи Kodik и вывод по соседним сериям AniSkip ---
+test('stripKodikSigParams: снимает d/s/ip/sign/hash, сохраняя параметры выбора серии', () => {
+  const onlySig = stripKodikSigParams('https://kodikplayer.com/seria/1705358/c186a6f49166daed36d2467c2b7c9101/720p?d=2026121922&s=abcdef&ip=1.2.3.4&sign=xyz&hash=h1');
+  assert.strictEqual(onlySig.changed, true);
+  assert.strictEqual(onlySig.cleanSearch, '');
+  assert.strictEqual(onlySig.url.pathname, '/seria/1705358/c186a6f49166daed36d2467c2b7c9101/720p');
+
+  const mixed = stripKodikSigParams('https://kodik.info/seria/123/abc/720p?season=1&episode=25&only_episode=true&only_translations=610&d=2026121922&s=abc&ip=1.2.3.4');
+  assert.strictEqual(mixed.changed, true);
+  assert.strictEqual(mixed.cleanSearch, '?season=1&episode=25&only_episode=true&only_translations=610');
+
+  const clean = stripKodikSigParams('https://kodikplayer.com/seria/123/abc/720p?episode=3');
+  assert.strictEqual(clean.changed, false);
+  assert.strictEqual(clean.cleanSearch, '?episode=3');
+
+  assert.strictEqual(stripKodikSigParams('not-a-valid-url'), null);
+});
+
+test('buildAniNeighborEpisodes + inferConsistentEnding(minSamples=2): свежая серия из соседей', () => {
+  // Реальные данные AniSkip для MAL 59741 (серии 23 и 24 при отсутствии 25-й)
+  const rawLists = [
+    [
+      { skipType: 'ed', episodeLength: 1420.074, interval: { startTime: 1300.6, endTime: 1420.074 } },
+    ],
+    [
+      { skipType: 'ed', episodeLength: 1420.032, interval: { startTime: 1299.8, endTime: 1420 } },
+    ],
+    [
+      // Короткий клип <= 180 с должен игнорироваться
+      { skipType: 'ed', episodeLength: 120, interval: { startTime: 90, endTime: 115 } },
+    ],
+  ];
+  const eps = buildAniNeighborEpisodes(rawLists);
+  assert.strictEqual(eps.length, 2);
+  const infEd = inferConsistentEnding(eps, 2);
+  assert.ok(infEd);
+  assert.ok(Math.abs(infEd.fromEnd - 119.9) <= 0.5, `fromEnd=${infEd.fromEnd}`);
+  assert.ok(Math.abs(infEd.len - 119.9) <= 0.5, `len=${infEd.len}`);
+
+  // Несогласованные эндинги не дают вывода
+  const badEps = buildAniNeighborEpisodes([
+    [{ skipType: 'ed', episodeLength: 1420, interval: { startTime: 1300, endTime: 1420 } }],
+    [{ skipType: 'ed', episodeLength: 1420, interval: { startTime: 1260, endTime: 1350 } }],
+  ]);
+  assert.strictEqual(inferConsistentEnding(badEps, 2), null);
+});
+
+test('inferConsistentOpening(minSamples=3): требует >= 3 согласованных серий', () => {
+  const makeEp = (dur, start, len) => ({ duration: dur, opening: { start, stop: start + len } });
+  assert.strictEqual(inferConsistentOpening([makeEp(1420, 174, 91), makeEp(1420, 174, 91)], 3), null);
+  const infOp = inferConsistentOpening([makeEp(1420, 174, 91), makeEp(1421, 175, 90), makeEp(1420, 173.5, 91)], 3);
+  assert.ok(infOp);
+  assert.ok(Math.abs(infOp.start - 174.2) <= 0.5);
+  assert.ok(Math.abs(infOp.len - 90.7) <= 0.5);
+});
+
+console.log(`ALL ${passed} SKIP-MARKS UNIT TESTS PASSED`);

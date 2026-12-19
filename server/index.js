@@ -41,7 +41,7 @@ const MIME = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8',
   '.css': 'text/css; charset=utf-8', '.json': 'application/json; charset=utf-8', '.svg': 'image/svg+xml',
   '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.ico': 'image/x-icon',
-  '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf',
+  '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.otf': 'font/otf', '.webmanifest': 'application/manifest+json; charset=utf-8',
 };
 
 const normBase = (u) => {
@@ -98,17 +98,143 @@ async function resolveApiBase() {
   return apiBase;
 }
 
-function readBody(req) {
+const MAX_BODY_BYTES = 10 * 1024 * 1024;
+const ALLOWED_EXTERNAL_BASENAMES = new Set(['mpv', 'mpv.exe', 'vlc', 'vlc.exe']);
+const METADATA_HOSTS = new Set(['metadata.google.internal', 'metadata.goog', 'metadata', 'instance-data', 'localhost', 'ip6-localhost', 'ip6-loopback']);
+
+function isPrivateOrReservedIp(ipRaw) {
+  const s = String(ipRaw || '').trim().toLowerCase().replace(/^\[|\]$/g, '').split('%')[0];
+  if (!s) return true;
+  if (net.isIPv4(s)) {
+    const p = s.split('.').map(Number);
+    const [a, b] = p;
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true;
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true;
+    if (a === 192 && b === 0 && (p[2] === 0 || p[2] === 2)) return true;
+    if (a === 198 && (b === 18 || b === 19)) return true;
+    if (a >= 224) return true;
+    return false;
+  }
+  if (net.isIPv6(s)) {
+    if (s === '::' || s === '::1' || /^0:0:0:0:0:0:0:[01]$/.test(s)) return true;
+    if (s.startsWith('::ffff:')) return isPrivateOrReservedIp(s.slice(7));
+    if (/^(fe80|fc|fd|ff)[0-9a-f]*:/i.test(s)) return true;
+    return false;
+  }
+  return false;
+}
+
+async function validateOutboundUrl(raw) {
+  let u;
+  try { u = new URL(String(raw || '').trim()); } catch {
+    throw Object.assign(new Error('Invalid URL'), { statusCode: 400 });
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+    throw Object.assign(new Error('Only http(s) URLs allowed'), { statusCode: 400 });
+  }
+  if (u.username || u.password) {
+    throw Object.assign(new Error('URL credentials are not allowed'), { statusCode: 400 });
+  }
+  const host = (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
+  if (!host || METADATA_HOSTS.has(host) || host.endsWith('.localhost') || host.endsWith('.internal')) {
+    throw Object.assign(new Error('Forbidden target host'), { statusCode: 403 });
+  }
+  if (net.isIP(host)) {
+    if (isPrivateOrReservedIp(host)) {
+      throw Object.assign(new Error('Forbidden private or reserved IP'), { statusCode: 403 });
+    }
+    return u;
+  }
+  const addrs = await dns.promises.lookup(host, { all: true }).catch(() => []);
+  if (!addrs.length) return u;
+  for (const a of addrs) {
+    if (isPrivateOrReservedIp(a.address)) {
+      throw Object.assign(new Error('Target resolves to private or reserved IP'), { statusCode: 403 });
+    }
+  }
+  return u;
+}
+
+async function fetchSafe(rawUrl, init = {}, maxRedirects = 5) {
+  let cur = (await validateOutboundUrl(rawUrl)).toString();
+  for (let hop = 0; hop <= maxRedirects; hop++) {
+    const r = await fetch(cur, { ...init, redirect: 'manual' });
+    if (r.status >= 300 && r.status < 400) {
+      const loc = r.headers.get('location');
+      try { await r.body?.cancel(); } catch { /* ignore */ }
+      if (!loc || hop === maxRedirects) return r;
+      cur = (await validateOutboundUrl(new URL(loc, cur).toString())).toString();
+      continue;
+    }
+    return r;
+  }
+  throw Object.assign(new Error('Too many redirects'), { statusCode: 400 });
+}
+
+function normOriginHost(raw) {
+  let h = String(raw || '').split(',')[0].trim().toLowerCase().replace(/\.+$/, '');
+  if (h.endsWith(':443')) h = h.slice(0, -4);
+  else if (h.endsWith(':80')) h = h.slice(0, -3);
+  return h;
+}
+
+function sameOrigin(req) {
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  const origin = req.headers.origin;
+  const referer = req.headers.referer;
+  const allowedHosts = new Set([
+    normOriginHost(req.headers['x-forwarded-host']),
+    normOriginHost(req.headers.host),
+  ].filter(Boolean));
+
+  if (origin) {
+    try {
+      const originHost = normOriginHost(new URL(origin).host);
+      if (allowedHosts.has(originHost)) return true;
+      // Chromium sets forbidden Sec-Fetch-Site: same-origin even when reverse proxy rewrites Host
+      if (site === 'same-origin') return true;
+      return false;
+    } catch { return false; }
+  }
+  if (site === 'same-origin' || site === 'none') return true;
+  if (site === 'cross-site') return false;
+  if (referer) {
+    try {
+      const refHost = normOriginHost(new URL(referer).host);
+      if (allowedHosts.has(refHost)) return true;
+      return false;
+    } catch { return false; }
+  }
+  // Reject same-site without matching Origin/Referer to prevent sibling-origin access
+  if (site) return false;
+  return true;
+}
+
+function readBody(req, maxBytes = MAX_BODY_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => resolve(Buffer.concat(chunks)));
-    req.on('error', reject);
+    let total = 0;
+    let settled = false;
+    const fail = (err) => { if (settled) return; settled = true; reject(err); };
+    req.on('data', (c) => {
+      total += c.length;
+      if (total > maxBytes) {
+        req.destroy();
+        fail(Object.assign(new Error('Payload too large'), { statusCode: 413 }));
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => { if (!settled) { settled = true; resolve(Buffer.concat(chunks)); } });
+    req.on('error', fail);
   });
 }
 
 function send(res, status, body, headers = {}) {
-  res.writeHead(status, { 'Cache-Control': 'no-store', ...headers });
+  res.writeHead(status, { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff', ...headers });
   res.end(body);
 }
 const sendJson = (res, status, obj) => send(res, status, JSON.stringify(obj), { 'Content-Type': 'application/json; charset=utf-8' });
@@ -129,6 +255,7 @@ const CONNECT_ERRORS = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_E
 const REPEATABLE_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/(google|vk|telegram|yandex|signIn|qr\/(create|status)))/;
 const CACHEABLE_READ_POST = /\/(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/)/;
 const MUTATING_GET = /\/(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|subscribe|unsubscribe)(\/|$)/;
+const NO_CACHE_GET = /\/(notification\/|profile\/preference\/notification\/|auth\/qr\/)/;
 const LONG_TTL_API = /\/(config\/toggles|schedule|type\/all|episode\/\d+)/;
 
 const inflightApi = new Map();
@@ -148,7 +275,9 @@ function apiCacheTtl(pathname) {
 
 async function fetchUpstream(relPath, opts, headerFactory) {
   const bases = mirrorList();
-  const firstTarget = new URL(relPath, bases[0]);
+  const firstBaseUrl = new URL(bases[0]);
+  const firstTarget = new URL(relPath, firstBaseUrl);
+  if (firstTarget.origin !== firstBaseUrl.origin) throw Object.assign(new Error('Invalid proxy path'), { statusCode: 400 });
   const isSignIn = /\/auth\/signIn$/.test(firstTarget.pathname);
   const isQrCreate = /\/auth\/qr\/create$/.test(firstTarget.pathname);
   const isAuth = /\/auth\//.test(firstTarget.pathname);
@@ -158,7 +287,9 @@ async function fetchUpstream(relPath, opts, headerFactory) {
   for (let attempt = 0; ; attempt++) {
     const last = attempt >= maxAttempts;
     const base = bases[attempt % bases.length];
-    const target = new URL(relPath, base);
+    const baseUrl = new URL(base);
+    const target = new URL(relPath, baseUrl);
+    if (target.origin !== baseUrl.origin) throw Object.assign(new Error('Invalid proxy path'), { statusCode: 400 });
     const reqOpts = headerFactory ? { ...opts, headers: headerFactory() } : opts;
     try {
       const r = await fetch(target, { ...reqOpts, signal: AbortSignal.timeout(idempotent ? 10000 : 25000) });
@@ -226,7 +357,7 @@ async function handleApi(req, res, url) {
     const ms = Date.now() - t0;
     if (res.statusCode >= 400 || ms > 3000) logError({ path: url.pathname, status: res.statusCode, ms });
   });
-  const relPath = url.pathname.replace(/^\/api\//, '') + url.search;
+  const relPath = url.pathname.replace(/^\/api\/+/, '') + url.search;
   const ct = req.headers['content-type'];
   const apiVer = req.headers['x-api-version'];
   const makeHeaders = () => {
@@ -243,7 +374,7 @@ async function handleApi(req, res, url) {
     opts.body = bodyBuf;
   }
 
-  const isCacheableGet = req.method === 'GET' && !MUTATING_GET.test(url.pathname);
+  const isCacheableGet = req.method === 'GET' && !MUTATING_GET.test(url.pathname) && !NO_CACHE_GET.test(url.pathname);
   const isCacheablePost = req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname);
   const cacheable = isCacheableGet || isCacheablePost;
   const bodyKey = isCacheablePost && bodyBuf ? bodyBuf.toString('utf8') : '';
@@ -289,12 +420,18 @@ async function handleApi(req, res, url) {
 // объясняет, в чём дело. Только http(s), без тела ответа
 async function handleProbe(req, res, url) {
   const target = url.searchParams.get('url') || '';
-  if (!/^https?:\/\//i.test(target)) return sendJson(res, 400, { error: 'url required' });
+  let valid;
+  try { valid = await validateOutboundUrl(target); } catch (e) {
+    return sendJson(res, e.statusCode || 400, { error: e.message || 'url required' });
+  }
   try {
-    const r = await fetch(target, { method: 'GET', redirect: 'follow', headers: { 'User-Agent': PLAYER_UA, Range: 'bytes=0-0' }, signal: AbortSignal.timeout(8000) });
+    const r = await fetchSafe(valid.toString(), { method: 'GET', headers: { 'User-Agent': PLAYER_UA, Range: 'bytes=0-0' }, signal: AbortSignal.timeout(8000) });
     try { await r.body?.cancel(); } catch { /* тело не нужно */ }
-    sendJson(res, 200, { status: r.status, host: new URL(r.url || target).host });
-  } catch (e) { sendJson(res, 200, { status: 0, error: String(e.message || e) }); }
+    sendJson(res, 200, { status: r.status, host: new URL(r.url || valid.toString()).host });
+  } catch (e) {
+    if (e && e.statusCode) return sendJson(res, e.statusCode, { error: e.message });
+    sendJson(res, 200, { status: 0, error: String(e.message || e) });
+  }
 }
 
 async function handleParse(req, res, url) {
@@ -336,11 +473,13 @@ async function handleSkipMarks(req, res, url) {
       source: url.searchParams.get('source') || '',
       episodesTotal: Number(url.searchParams.get('episodes_total') || 0),
       opStart: url.searchParams.get('op_start'),
+      opEnd: url.searchParams.get('op_end'),
       edStart: url.searchParams.get('ed_start'),
+      edEnd: url.searchParams.get('ed_end'),
     });
     sendJson(res, 200, data);
   } catch (e) {
-    sendJson(res, 200, { skip: null, malId: null, source: null, error: String(e && e.message || e) });
+    sendJson(res, 200, { skip: null, malId: null, source: null, verified: false, confidence: null, checksum: null, error: String(e && e.message || e) });
   }
 }
 
@@ -371,15 +510,21 @@ function rewritePlaylist(text, base, p) {
 async function handleStream(req, res, url) {
   const target = url.searchParams.get('url');
   if (!target) return send(res, 400, 'url required');
+  let valid;
+  try { valid = await validateOutboundUrl(target); } catch (e) {
+    return send(res, e.statusCode || 400, e.message || 'invalid url');
+  }
+  const safeTarget = valid.toString();
+  const cleanHeaderVal = (v) => String(v || '').replace(/[\r\n\0]/g, '').slice(0, 4096);
   const p = {
-    referer: url.searchParams.get('referer') || '',
-    ua: url.searchParams.get('ua') || '',
-    cookie: url.searchParams.get('cookie') || '',
+    referer: cleanHeaderVal(url.searchParams.get('referer')),
+    ua: cleanHeaderVal(url.searchParams.get('ua')),
+    cookie: cleanHeaderVal(url.searchParams.get('cookie')),
   };
   const headers = { 'User-Agent': p.ua || PLAYER_UA };
   if (p.referer) headers.Referer = p.referer;
   if (p.cookie) headers.Cookie = p.cookie;
-  if (req.headers.range) headers.Range = req.headers.range;
+  if (req.headers.range) headers.Range = cleanHeaderVal(req.headers.range);
   headers['Accept-Encoding'] = 'identity'; // fetch иначе распакует gzip и content-length разойдётся с телом
   // Узлы CDN (Kodik — p12/p13.solodcdn.com…) временами подвисают посреди сегмента: без своего таймаута hls.js ждал
   // до 120 с (maxLoadTimeMs), и видео стояло. Тишина дольше STREAM_IDLE_MS — обрываем, клиент повторит запрос
@@ -392,31 +537,35 @@ async function handleStream(req, res, url) {
     const last = attempt >= RETRY_DELAYS.length;
     idle();
     try {
-      r = await fetch(target, { headers, redirect: 'follow', signal: ac.signal });
+      r = await fetchSafe(safeTarget, { headers, signal: ac.signal });
       if (last || r.status < 500) break;
-      logError({ path: '/stream', host: new URL(target).host, status: r.status, retry: attempt + 1 });
+      logError({ path: '/stream', host: valid.host, status: r.status, retry: attempt + 1 });
       r.body?.cancel().catch(() => {});
     } catch (e) {
+      if (e && e.statusCode) {
+        clearTimeout(timer);
+        return send(res, e.statusCode, e.message || 'forbidden');
+      }
       if (res.destroyed) return; // клиент ушёл (переключил серию, перемотал)
       if (last) throw e;
-      logError({ path: '/stream', host: new URL(target).host, error: String(e && e.message || e), cause: String(e && e.cause && e.cause.code || ''), retry: attempt + 1 });
+      logError({ path: '/stream', host: valid.host, error: String(e && e.message || e), cause: String(e && e.cause && e.cause.code || ''), retry: attempt + 1 });
     }
     await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[attempt]));
   }
   const ctype = r.headers.get('content-type') || '';
-  const finalUrl = r.url || target;
+  const finalUrl = r.url || safeTarget;
   // Kodik отдаёт «…:hls:manifest.m3u8» с Content-Type video/MP2T, поэтому смотрим и на путь
   if (/mpegurl/i.test(ctype) || /\.m3u8(\?|$)/i.test(new URL(finalUrl).pathname + new URL(finalUrl).search)) {
     const text = await r.text();
     clearTimeout(timer);
     if (text.startsWith('#EXTM3U')) {
       return send(res, r.status, rewritePlaylist(text, finalUrl, p), {
-        'Content-Type': 'application/vnd.apple.mpegurl', 'Access-Control-Allow-Origin': '*',
+        'Content-Type': 'application/vnd.apple.mpegurl',
       });
     }
     return send(res, r.status, text, { 'Content-Type': ctype || 'text/plain' });
   }
-  const out = { 'Access-Control-Allow-Origin': '*' };
+  const out = {};
   for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
     const v = r.headers.get(h);
     if (v) out[h] = v;
@@ -448,32 +597,47 @@ async function handleStream(req, res, url) {
 // На ПК запускаем mpv или VLC с теми же заголовками.
 function findPlayer(custom) {
   const { execFileSync } = require('child_process');
+  const cleanCustom = typeof custom === 'string' ? custom.trim() : '';
+  let only = '';
   const candidates = [];
-  if (custom) candidates.push(custom);
+  if (cleanCustom && cleanCustom !== 'auto') {
+    const lower = cleanCustom.toLowerCase();
+    if (lower === 'mpv' || lower === 'vlc') {
+      only = lower;
+    } else {
+      const base = path.basename(cleanCustom).toLowerCase();
+      if (!ALLOWED_EXTERNAL_BASENAMES.has(base) || cleanCustom.includes('\0')) return null;
+      candidates.push(cleanCustom);
+      only = base.startsWith('vlc') ? 'vlc' : 'mpv';
+    }
+  }
+  const names = only ? [only] : ['mpv', 'vlc'];
   const lookup = process.platform === 'win32' ? 'where' : 'which';
-  for (const name of ['mpv', 'vlc']) {
+  for (const name of names) {
     try {
       const out = execFileSync(lookup, [name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
       candidates.push(...out.split(/\r?\n/).filter(Boolean));
     } catch (_) { /* нет в PATH */ }
   }
   if (process.platform === 'win32') {
-    candidates.push(
-      'C:\\Program Files\\VideoLAN\\VLC\\vlc.exe',
-      'C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe',
-      'C:\\Program Files\\mpv\\mpv.exe',
-    );
+    if (!only || only === 'vlc') {
+      candidates.push('C:\\Program Files\\VideoLAN\\VLC\\vlc.exe', 'C:\\Program Files (x86)\\VideoLAN\\VLC\\vlc.exe');
+    }
+    if (!only || only === 'mpv') {
+      candidates.push('C:\\Program Files\\mpv\\mpv.exe');
+    }
   } else if (process.platform === 'darwin') {
-    candidates.push(
-      '/Applications/mpv.app/Contents/MacOS/mpv',
-      '/Applications/VLC.app/Contents/MacOS/VLC',
-      '/opt/homebrew/bin/mpv',
-      '/usr/local/bin/mpv',
-    );
+    if (!only || only === 'mpv') candidates.push('/Applications/mpv.app/Contents/MacOS/mpv', '/opt/homebrew/bin/mpv', '/usr/local/bin/mpv');
+    if (!only || only === 'vlc') candidates.push('/Applications/VLC.app/Contents/MacOS/VLC');
   } else {
-    candidates.push('/usr/bin/mpv', '/usr/local/bin/mpv', '/usr/bin/vlc', '/snap/bin/vlc');
+    if (!only || only === 'mpv') candidates.push('/usr/bin/mpv', '/usr/local/bin/mpv');
+    if (!only || only === 'vlc') candidates.push('/usr/bin/vlc', '/snap/bin/vlc');
   }
-  return candidates.find((p) => { try { return fs.statSync(p).isFile(); } catch (_) { return false; } }) || null;
+  return candidates.find((p) => {
+    try {
+      return ALLOWED_EXTERNAL_BASENAMES.has(path.basename(p).toLowerCase()) && fs.statSync(p).isFile();
+    } catch (_) { return false; }
+  }) || null;
 }
 
 // Где сейчас сторонний плеер (для «Продолжить» и синхронизации истории): mpv отвечает по своему каналу команд
@@ -521,22 +685,38 @@ function trackVlc(s, port, password) {
 const freePort = () => new Promise((ok) => { const srv = net.createServer().listen(0, '127.0.0.1', () => { const p = srv.address().port; srv.close(() => ok(p)); }); });
 
 async function handleExternal(req, res) {
-  const { url, referer, cookie, title, player, start } = JSON.parse((await readBody(req)).toString('utf8') || '{}');
-  if (!url) return sendJson(res, 400, { ok: false, error: 'url required' });
+  let body = {};
+  try { body = JSON.parse((await readBody(req, 256 * 1024)).toString('utf8') || '{}') || {}; } catch {
+    return sendJson(res, 400, { ok: false, error: 'invalid json' });
+  }
+  const { url, referer, cookie, title, player, start } = body;
+  if (!url || typeof url !== 'string' || url.trim().startsWith('-')) return sendJson(res, 400, { ok: false, error: 'url required' });
+  let validUrl;
+  try { validUrl = await validateOutboundUrl(url); } catch (e) {
+    return sendJson(res, e.statusCode || 400, { ok: false, error: e.message || 'invalid url' });
+  }
+  const safeUrl = validUrl.toString();
+  if (player && typeof player === 'string' && !['auto', 'mpv', 'vlc'].includes(player.toLowerCase()) && !ALLOWED_EXTERNAL_BASENAMES.has(path.basename(player).toLowerCase())) {
+    return sendJson(res, 400, { ok: false, error: 'unsupported player' });
+  }
   const exe = findPlayer(player);
   if (!exe) return sendJson(res, 200, { ok: false, error: 'Сторонний плеер не найден (установите mpv или VLC)' });
   const ua = PLAYER_UA;
   const isVlc = /vlc/i.test(path.basename(exe));
   const at = Math.floor(Number(start) || 0); // с какой секунды (продолжить серию с того же места)
+  const cleanArg = (v, max = 2048) => String(v || '').replace(/[\r\n\0]/g, '').slice(0, max);
+  const safeReferer = cleanArg(referer);
+  const safeCookie = cleanArg(cookie);
+  const safeTitle = cleanArg(title, 256);
   const id = crypto.randomBytes(8).toString('hex');
   const s = { pos: null, dur: null, done: false };
   const vlcPort = isVlc ? await freePort() : 0; const vlcPass = crypto.randomBytes(12).toString('hex');
   const pipe = process.platform === 'win32' ? `\\\\.\\pipe\\anix-mpv-${id}` : path.join(os.tmpdir(), `anix-mpv-${id}`);
   const args = isVlc
-    ? [url, `--http-referrer=${referer || ''}`, `--http-user-agent=${ua}`, `--meta-title=${title || ''}`, ...(at > 0 ? [`--start-time=${at}`] : []),
-      '--extraintf=http', '--http-host=127.0.0.1', `--http-port=${vlcPort}`, `--http-password=${vlcPass}`]
-    : [url, `--referrer=${referer || ''}`, `--user-agent=${ua}`, `--force-media-title=${title || ''}`,
-      ...(cookie ? [`--http-header-fields=Cookie: ${cookie}`] : []), ...(at > 0 ? [`--start=${at}`] : []), `--input-ipc-server=${pipe}`];
+    ? [`--http-referrer=${safeReferer}`, `--http-user-agent=${ua}`, `--meta-title=${safeTitle}`, ...(at > 0 ? [`--start-time=${at}`] : []),
+      '--extraintf=http', '--http-host=127.0.0.1', `--http-port=${vlcPort}`, `--http-password=${vlcPass}`, '--', safeUrl]
+    : [`--referrer=${safeReferer}`, `--user-agent=${ua}`, `--force-media-title=${safeTitle}`,
+      ...(safeCookie ? [`--http-header-fields=Cookie: ${safeCookie}`] : []), ...(at > 0 ? [`--start=${at}`] : []), `--input-ipc-server=${pipe}`, '--', safeUrl];
   const { spawn } = require('child_process');
   const child = spawn(exe, args, { detached: true, stdio: 'ignore' });
   child.on('error', () => { s.done = true; });
@@ -582,7 +762,7 @@ async function handleSocial(req, res, url) {
 }
 
 const staticCache = new Map();
-const GZIPPABLE_EXT = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg']);
+const GZIPPABLE_EXT = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.webmanifest']);
 const IMMUTABLE_PREFIXES = ['/fonts/', '/icons/', '/vendor/', '/lottie/'];
 const STAT_FRESH_MS = process.env.ANIX_PACKAGED ? 60000 : 1000;
 
@@ -660,7 +840,11 @@ function handleStatic(req, res, url) {
 }
 
 function prewarmStaticAssets() {
-  const hot = ['/index.html', '/css/app.css', '/strings.json', '/js/app.js', '/js/layout.js', '/js/api.js', '/js/ui.js', '/js/store.js'];
+  const hot = [
+    '/index.html', '/css/app.css', '/strings.json', '/manifest.webmanifest',
+    '/js/app.js', '/js/api.js', '/js/ui.js', '/js/store.js',
+    '/js/router.js', '/js/layout.js', '/js/platform.js', '/js/screens/common.js', '/js/screens/home.js',
+  ];
   for (const p of hot) {
     const file = path.resolve(PUBLIC_DIR, '.' + p);
     fs.stat(file, (statErr, st) => {
@@ -777,6 +961,21 @@ function createServer() {
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
+      const needsSameOrigin = url.pathname.startsWith('/api/')
+        || url.pathname === '/parse'
+        || url.pathname === '/fallback/episodes'
+        || url.pathname === '/skip-marks'
+        || url.pathname === '/probe'
+        || url.pathname === '/stream'
+        || url.pathname === '/external'
+        || url.pathname === '/external/status'
+        || url.pathname === '/__api-mirror'
+        || url.pathname === '/__errors'
+        || (url.pathname.startsWith('/social/') && url.pathname !== '/social/google/result')
+        || (url.pathname.startsWith('/ai/') && url.pathname !== '/ai/oauth/openrouter/callback');
+      if (needsSameOrigin && !sameOrigin(req)) {
+        return sendJson(res, 403, { error: 'Forbidden cross-origin request' });
+      }
       if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
       if (url.pathname === '/parse') return await handleParse(req, res, url);
       if (url.pathname === '/fallback/episodes') return await handleFallbackEpisodes(req, res, url);
@@ -793,7 +992,7 @@ function createServer() {
       if (url.pathname === '/__api-mirror') {
         if (req.method === 'POST') {
           let body = {};
-          try { body = JSON.parse((await readBody(req)).toString('utf8') || '{}') || {}; } catch (_) { body = {}; }
+          try { body = JSON.parse((await readBody(req, 64 * 1024)).toString('utf8') || '{}') || {}; } catch (_) { body = {}; }
           const list = mirrorList();
           const reqBase = normBase(body.base);
           if (reqBase && list.includes(reqBase)) apiBase = reqBase;
@@ -809,7 +1008,7 @@ function createServer() {
       return handleStatic(req, res, url);
     } catch (e) {
       logError({ path: url.pathname, error: String(e && e.message || e), cause: String(e && e.cause && (e.cause.code || e.cause.message) || '') });
-      if (!res.headersSent) sendJson(res, 502, { code: -1, error: String(e && e.message || e) });
+      if (!res.headersSent) sendJson(res, (e && e.statusCode) || 502, { code: -1, error: String(e && e.message || e) });
       else res.end();
     }
   });
@@ -839,7 +1038,10 @@ if (require.main === module) {
   start().then(({ url, apiBase: b }) => {
     console.log(`NavixOne: ${url}  (API: ${b})`);
     if (process.argv.includes('--open')) {
-      require('child_process').exec(`start "" "${url}"`);
+      const { spawn } = require('child_process');
+      if (process.platform === 'win32') spawn('rundll32.exe', ['url.dll,FileProtocolHandler', url], { detached: true, stdio: 'ignore' }).unref();
+      else if (process.platform === 'darwin') spawn('open', [url], { detached: true, stdio: 'ignore' }).unref();
+      else spawn('xdg-open', [url], { detached: true, stdio: 'ignore' }).unref();
     }
   }).catch((e) => { console.error(e); process.exit(1); });
 }

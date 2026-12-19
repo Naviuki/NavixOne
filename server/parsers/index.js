@@ -111,20 +111,44 @@ function fakeQuality(src, q) {
   return !!real && Number(real[1]) < Number(q);
 }
 
+// Anixart добавляет в episode/target параметры подписи (?d=...&s=...&ip=...), из-за которых kodikplayer.com
+// отдаёт страницу ошибки "Error code: ds" (709 байт) вместо плеера с parseSkipButton.
+// Снимаем только подпись, сохраняя параметры выбора серии/сезона/озвучки.
+const KODIK_SIG_PARAMS = ['d', 's', 'ip', 'sign', 'hash'];
+function stripKodikSigParams(urlStr) {
+  try {
+    const u = new URL(urlStr);
+    let changed = false;
+    for (const k of KODIK_SIG_PARAMS) {
+      if (u.searchParams.has(k)) { u.searchParams.delete(k); changed = true; }
+    }
+    return { url: u, cleanSearch: u.searchParams.toString() ? `?${u.searchParams.toString()}` : '', changed };
+  } catch {
+    return null;
+  }
+}
+
 async function kodik(r) {
-  const u = new URL(r.input);
-  const page = `https://kodikplayer.com${u.pathname}${u.search}`;
-  // страница плеера — параллельно: сохраняем query-параметры (season/episode), иначе Kodik не отдаёт parseSkipButton
+  const parsed = stripKodikSigParams(r.input);
+  const u = parsed ? parsed.url : new URL(r.input);
+  const cleanSearch = parsed ? parsed.cleanSearch : u.search;
+  const page = `https://kodikplayer.com${u.pathname}${cleanSearch}`;
+  // страница плеера — параллельно: без подписи Anixart, но с query-параметрами (season/episode), чтобы Kodik отдавал parseSkipButton
   const htmlP = getText(page, { ua: KODIK_UA, headers: { Referer: 'https://kodikplayer.com/' } });
   try { await kodikFtor(r, page, htmlP); } catch { /* запасной путь ниже */ }
   if (!Object.keys(r.playback).length && config.get('kodik.token')) await kodikApi(r);
   let html = await htmlP;
   r.skip = parseKodikSkipButton(html);
+  const raceText = (url, ref) => Promise.race([
+    getText(url, { ua: KODIK_UA, headers: { Referer: ref } }),
+    new Promise((resolve) => setTimeout(() => resolve(''), 2500)),
+  ]);
+  if (!r.skip && cleanSearch) {
+    const bareHtml = await raceText(`https://kodikplayer.com${u.pathname}`, 'https://kodikplayer.com/');
+    if (bareHtml && bareHtml !== html) r.skip = parseKodikSkipButton(bareHtml);
+  }
   if (!r.skip && u.host !== 'kodikplayer.com') {
-    const altHtml = await Promise.race([
-      getText(r.input, { ua: KODIK_UA, headers: { Referer: `${u.origin}/` } }),
-      new Promise((resolve) => setTimeout(() => resolve(''), 2500)),
-    ]);
+    const altHtml = await raceText(`https://${u.host}${u.pathname}${cleanSearch}`, `${u.origin}/`);
     if (altHtml && altHtml !== html) r.skip = parseKodikSkipButton(altHtml);
   }
 }
@@ -349,7 +373,9 @@ async function okru(r, ctx) {
 }
 
 function pickParser(url) {
-  const host = new URL(url).host;
+  const u = new URL(url);
+  if ((u.protocol !== 'http:' && u.protocol !== 'https:') || u.username || u.password) throw new Error('Invalid url');
+  const host = u.host;
   if (KODIK.includes(host)) return kodik;
   if (host === 'video.sibnet.ru') return sibnet;
   if (host === 'sovetromantica.com') return sovetRomantica;
@@ -373,4 +399,4 @@ async function parse(url, ctx = {}) {
 
 function isKodik(url) { try { return KODIK.includes(new URL(url).host); } catch { return false; } }
 
-module.exports = { parse, isKodik, DEFAULT_UA };
+module.exports = { parse, isKodik, stripKodikSigParams, DEFAULT_UA };

@@ -21,7 +21,9 @@ function discussRow(rel) {
   const row = releaseRow(rel);
   const info = row.querySelector('.info');
   info.querySelector('.desc')?.remove();
-  info.append(h('div', { class: 'muted', style: { fontSize: '13px' }, html: t('format_comments_count', `<b>${Number(rel.comment_per_day_count) || 0}</b>`) }));
+  const cnt = String(Number(rel.comment_per_day_count) || 0);
+  const parts = String(t('format_comments_count', '__COUNT__')).split('__COUNT__');
+  info.append(h('div', { class: 'muted', style: { fontSize: '13px' } }, parts[0] || '', h('b', null, cnt), parts[1] || ''));
   return row;
 }
 

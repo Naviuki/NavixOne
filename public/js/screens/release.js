@@ -17,6 +17,56 @@ const BROADCAST = ['', 'каждый понедельник', 'каждый вт
 const STAR_LABELS = ['', 'Ужасно', 'Плохо', 'Нормально', 'Хорошо', 'Отлично'];
 const cap = (s) => (s ? s[0].toUpperCase() + s.slice(1) : s);
 
+function safeCssColor(v) {
+  const s = String(v || '').trim();
+  if (/^#[0-9a-f]{3,8}$/i.test(s)) return s;
+  if (/^rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\)$/i.test(s)) return s;
+  return '';
+}
+
+function safeNoteContent(raw) {
+  const src = String(raw || '');
+  if (!src) return null;
+  if (typeof DOMParser !== 'function') return [src];
+  const doc = new DOMParser().parseFromString(`<div>${src}</div>`, 'text/html');
+  const root = doc.body.firstElementChild;
+  if (!root) return [src];
+  const out = [];
+  const walk = (node, target) => {
+    for (const child of node.childNodes) {
+      if (child.nodeType === Node.TEXT_NODE) {
+        if (child.textContent) target.push(child.textContent);
+        continue;
+      }
+      if (child.nodeType !== Node.ELEMENT_NODE) continue;
+      const tag = child.tagName.toLowerCase();
+      if (tag === 'br') { target.push(document.createElement('br')); continue; }
+      if (tag === 'b' || tag === 'strong' || tag === 'i' || tag === 'em' || tag === 'p') {
+        const inner = [];
+        walk(child, inner);
+        target.push(h(tag, null, ...inner));
+        continue;
+      }
+      if (tag === 'a') {
+        const href = String(child.getAttribute('href') || '').trim();
+        let safeHref = '';
+        try {
+          const u = new URL(href, location.origin);
+          if (u.protocol === 'http:' || u.protocol === 'https:') safeHref = u.toString();
+        } catch { /* ignore */ }
+        const inner = [];
+        walk(child, inner);
+        if (safeHref) target.push(h('a', { href: safeHref, target: '_blank', rel: 'noopener noreferrer' }, ...inner));
+        else target.push(...inner);
+        continue;
+      }
+      walk(child, target);
+    }
+  };
+  walk(root, out);
+  return out;
+}
+
 function bigGrade(g) {
   const v = Math.trunc(Number(g) * 100) / 100;
   const s = String(v).replace(/\.?0+$/, '');
@@ -65,7 +115,7 @@ function infoRowsView(rel, { preview = false } = {}) {
   if (rel.genres) infoRows.push(['ic_tune_variant', h('span', null, ...linkJoin('', rel.genres, 4))]);
   if (rel.translators) infoRows.push(['ic_voice', rel.translators]);
   if (rel.release_date) infoRows.push(['ic_calendar', rel.release_date]);
-  return h('div', { class: 'info-rows' }, infoRows.map(([ic, txt, raw]) => h('div', { class: 'info-row' }, raw ? h('img', { src: `/icons/${ic}.svg`, style: { width: '20px', height: '20px' } }) : icon(ic), h('div', null, txt))));
+  return h('div', { class: 'info-rows' }, infoRows.map(([ic, txt, raw]) => h('div', { class: 'info-row' }, raw ? h('img', { src: `/icons/${ic}.svg`, alt: '', style: { width: '20px', height: '20px' }, onerror: (e) => { e.currentTarget.style.visibility = 'hidden'; } }) : icon(ic), h('div', null, txt))));
 }
 
 // Пока грузится release/{id}: шапка из данных карточки списка,
@@ -116,7 +166,7 @@ function previewPage(p) {
           title ? h('h1', { class: 'rel-title' }, title) : line('55%', 'big'),
           p?.title_ru && p?.title_original ? h('div', { class: 'rel-orig' }, p.title_original) : line('35%'),
           h('div', { class: 'row', style: { gap: '6px', marginTop: '4px', flexWrap: 'wrap' } }, block({ width: '36px', height: '22px', borderRadius: '6px' }), block({ width: '86px', height: '22px', borderRadius: '6px' })),
-          p?.note ? h('div', { class: 'rel-note', html: p.note, style: noteStyle(p) }) : null,
+          p?.note ? h('div', { class: 'rel-note', style: noteStyle(p) }, ...(safeNoteContent(p.note) || [])) : null,
           // «Не смотрю», «♡ число», «💬 число»
           h('div', { class: 'rel-actions' }, pill('124px'), pill('96px'), pill('64px')),
           // «Смотреть» и «Смотреть вместе»
@@ -399,7 +449,7 @@ registerScreen('release', ({ id, random, profileId, status, collectionId, preloa
           h('div', { class: 'row rel-badges', style: { gap: '6px', marginTop: '4px', flexWrap: 'wrap' } },
             rel.age_rating > 0 ? h('button', { type: 'button', class: 'badge', onclick: () => dialog({ title: t('information'), content: h('p', { style: { whiteSpace: 'pre-line' } }, t('age_rating_info')), actions: [{ label: t('close'), primary: true }] }) }, AGE[rel.age_rating]) : null,
             rel.title_alt || rel.title_original ? h('button', { type: 'button', class: 'badge', onclick: () => titleInfo(rel) }, icon('ic_info_outline', 'xs'), 'Названия') : null),
-          rel.note ? h('div', { class: 'rel-note', html: rel.note, style: noteStyle(rel) }) : null,
+          rel.note ? h('div', { class: 'rel-note', style: noteStyle(rel) }, ...(safeNoteContent(rel.note) || [])) : null,
           h('div', { class: 'rel-actions' }, listBtn, favBtn,
             h('button', { type: 'button', class: 'btn list-btn', onclick: () => navigate('comments', { kind: 'release', id: rel.id, release: rel }), onpointerdown: preComments }, icon('ic_comment_outline', 'sm'), commentsCount = h('span', null, digits(commentCount(rel))))),
           h('div', { style: { marginTop: '14px' } }, watch))));
@@ -470,9 +520,9 @@ function heroBg(src) {
 
 function noteStyle(rel) {
   const dark = document.documentElement.dataset.theme === 'dark';
-  const bg = dark ? rel.note_background_color_dark : rel.note_background_color_light;
-  const fg = dark ? rel.note_text_color_dark : rel.note_text_color_light;
-  return { background: bg || '', color: fg || '' };
+  const bg = safeCssColor(dark ? rel.note_background_color_dark : rel.note_background_color_light);
+  const fg = safeCssColor(dark ? rel.note_text_color_dark : rel.note_text_color_light);
+  return { background: bg, color: fg };
 }
 
 function titleInfo(rel) {
@@ -666,7 +716,7 @@ function videoBanners(rel) {
   if (!banners.length) card.append(h('div', { class: 'muted' }, 'Ой, а тут пока ничего нет!'));
   // плитки ведут к видео раздела, а не увеличивают картинку — курсор-указатель, а не лупа скриншотов (.vb в app.css)
   else card.append(h('div', { class: 'screens' }, banners.map((b) => h('div', { class: 'vb', style: { position: 'relative', cursor: 'pointer', flex: 'none' }, onclick: () => navigate('release-videos', { release: rel, categoryId: Number(b.value), categoryName: b.name }) },
-    h('img', { src: b.image, referrerpolicy: 'no-referrer' }), h('div', { style: { position: 'absolute', left: '10px', bottom: '8px', color: '#fff', fontWeight: 500, textShadow: '0 1px 4px #000' } }, b.name),
+    h('img', { src: b.image, alt: '', referrerpolicy: 'no-referrer', onerror: (e) => { e.currentTarget.style.opacity = '0'; } }), h('div', { style: { position: 'absolute', left: '10px', bottom: '8px', color: '#fff', fontWeight: 500, textShadow: '0 1px 4px #000' } }, b.name),
     b.is_new ? h('span', { class: 'badge', style: { position: 'absolute', top: '6px', left: '6px', background: 'var(--carmine)', color: '#fff' } }, 'NEW') : null))));
   return card;
 }
@@ -675,7 +725,7 @@ function screenshots(rel) {
   const s = rel.screenshot_images || [];
   if (!s.length) return null;
   return h('div', { class: 'card' }, h('div', { class: 'card-title' }, 'Кадры'),
-    h('div', { class: 'screens' }, s.map((src, k) => { const i = h('img', { src, loading: 'lazy', referrerpolicy: 'no-referrer' }); i.onclick = () => imageViewer(src, { images: s, index: k, title: rel.title_ru || rel.title_original || '' }); return i; })));
+    h('div', { class: 'screens' }, s.map((src, k) => { const i = h('img', { src, alt: '', loading: 'lazy', referrerpolicy: 'no-referrer', onerror: (e) => e.currentTarget.remove() }); i.onclick = () => imageViewer(src, { images: s, index: k, title: rel.title_ru || rel.title_original || '' }); return i; })));
 }
 
 // Связанные релизы — вся франшиза по порядку выхода. В ответе release/{id} только первые три, поэтому

@@ -132,6 +132,7 @@ const DEFAULTS = {
   PLAYER_SEEK_STEP: 10,
   PLAYER_HOTKEYS: null,
   PLAYER_UI_CONFIG: null,
+  PLAYER_UI_TEMPLATES: { list: [], updatedAt: 0 },
   // AI-помощник: провайдер (Google Gemini по умолчанию, Claude на ПК, либо любой свой), модель и глубина рассуждений
   AI_PROVIDER_ID: 'gemini',
   AI_GEMINI_MODEL: 'gemini-4-hydrogen',
@@ -155,11 +156,21 @@ let epIndexSource = null;
 let epByRelease = new Map(); // releaseId → Map<epFullKey, Episode>
 try {
   window.addEventListener('storage', (e) => {
-    if (!e.key) { prefCache.clear(); prefRawSnap.clear(); dbCache.clear(); dbRawSnap.clear(); epIndexSource = null; epByRelease.clear(); return; }
+    if (!e.key) {
+      prefCache.clear(); prefRawSnap.clear(); dbCache.clear(); dbRawSnap.clear(); epIndexSource = null; epByRelease.clear();
+      try { applyTheme(); } catch { /* ignore */ }
+      try { window.dispatchEvent(new CustomEvent('pref-storage-changed', { detail: { key: '*' } })); } catch { /* ignore */ }
+      return;
+    }
+    if (e.key === 'anixart.theme') {
+      try { applyTheme(); } catch { /* ignore */ }
+      return;
+    }
     if (e.key.startsWith(PREFIX)) {
       const k = e.key.slice(PREFIX.length);
       prefCache.delete(k);
       prefRawSnap.delete(k);
+      try { window.dispatchEvent(new CustomEvent('pref-storage-changed', { detail: { key: k } })); } catch { /* ignore */ }
     }
     dbCache.delete(e.key);
     dbRawSnap.delete(e.key);
@@ -462,6 +473,7 @@ export const db = {
     const out = [];
     for (const [rid, rec] of Object.entries(records || {})) {
       const r = Number(rid);
+      if (!Number.isInteger(r) || r <= 0) continue;
       const eps = {};
       for (const e of Object.values(rec?.eps || {})) {
         if (e && e.releaseId === r && Number.isFinite(e.sourceId) && Number.isFinite(e.position)) eps[epKey(e.sourceId, e.position)] = e;

@@ -754,7 +754,7 @@ function removeLayers() {
   for (const id of ['season-atmo', 'season-top', 'season-canvas', 'season-particles', 'winter-aurora', 'winter-snow', 'winter-garland']) {
     document.getElementById(id)?.remove();
   }
-  document.documentElement.classList.remove('season-scrolling');
+  document.documentElement.classList.remove('season-scrolling', 'has-garland');
   mountedSeason = null;
   cachedPaused = null;
   cachedInPlayer = null;
@@ -771,6 +771,7 @@ export function applySeason() {
   const fxOff = isFxDisabled();
   root.classList.toggle('seasonal-theme', !!season && !fxOff);
   root.classList.toggle('winter-theme', season === 'winter' && !fxOff);
+  root.classList.toggle('has-garland', season === 'winter' && !fxOff);
   if (season && !fxOff) root.dataset.season = season;
   else delete root.dataset.season;
 
@@ -820,6 +821,7 @@ export function initWinter() {
   inited = true;
   document.addEventListener('visibilitychange', syncPauseState);
   window.addEventListener('animations-changed', syncPauseState);
+  window.addEventListener('effects-changed', () => applySeason());
   window.addEventListener('layout-changed', syncPauseState);
   window.addEventListener('resize', () => {
     clearTimeout(resizeTimer);

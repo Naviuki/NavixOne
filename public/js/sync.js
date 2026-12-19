@@ -11,6 +11,7 @@
 import { auth } from './api.js';
 import { db, prefs, onWatchChange, setSyncClock } from './store.js';
 import { lastAt, epAt } from './sync-merge.js';
+import { getPlayerUiRaw, listPlayerTemplates, mergeCloudPlayerUi } from './player-ui.js';
 
 const SERVER = 'https://anix-sync.seva-lazuka.workers.dev';
 const base = () => localStorage.getItem('anixart.sync.url') || SERVER; // тесты — свой сервер
@@ -153,6 +154,36 @@ const markOnly = (e) => e.isWatched && e.markedAt != null && !e.manual && !e.sta
 
 let blocked = null; // токен, который сервер не принял (403): не стучимся, пока не сменится вход
 const enabled = () => !!(prefs.get('SYNC_HISTORY') && auth.loggedIn && auth.profileId && blocked !== auth.token);
+let applyingRemoteUi = false;
+let lastUiSyncAt = 0;
+
+function hasLocalPlayerUi() {
+  try {
+    return !!(localStorage.getItem('anixart.pref.PLAYER_UI_CONFIG') || localStorage.getItem('anixart.pref.PLAYER_UI_TEMPLATES'));
+  } catch { return false; }
+}
+function playerUiSyncPayload() {
+  const active = getPlayerUiRaw();
+  const templates = listPlayerTemplates();
+  const maxTplAt = templates.reduce((m, item) => Math.max(m, Number(item?.updatedAt || 0)), 0);
+  const at = Math.max(Number(active?.updatedAt || 0), maxTplAt, 1);
+  return { at, active, templates };
+}
+export function getPlayerUiSyncInfo() {
+  return { loggedIn: !!auth.loggedIn, enabled: enabled(), lastSyncAt: lastUiSyncAt };
+}
+export async function syncPlayerUiNow() {
+  if (!auth.loggedIn || !auth.profileId) return { ok: false, reason: 'auth' };
+  if (!prefs.get('SYNC_HISTORY')) return { ok: false, reason: 'disabled' };
+  markDirty(0, ['0:1']);
+  try {
+    await syncPull({ force: true });
+    await flush();
+    return { ok: true, lastSyncAt: lastUiSyncAt || Date.now() };
+  } catch (e) {
+    return { ok: false, reason: e?.message || 'network' };
+  }
+}
 
 // --- Очередь: аниме → { n — счётчик изменений, keys — изменившиеся записи (sync-merge.js) или all — всё аниме }.
 // Отправленное снимается, только если за время отправки аниме не менялось
@@ -226,6 +257,14 @@ async function push({ keepalive = false } = {}) {
   const parts = []; const nothing = [];
   for (const r of rids) {
     const entry = dirty[r]; const kn = known[r] || {};
+    if (r === '0') {
+      if (!hasLocalPlayerUi()) { nothing.push(r); continue; }
+      const payload = playerUiSyncPayload();
+      if (payload.at <= (kn['0:1'] || 0)) { nothing.push(r); continue; }
+      const part = { last: null, eps: { '0:1': payload } };
+      parts.push({ r, rec: part, size: JSON.stringify(part).length, final: true });
+      continue;
+    }
     const rec = db.syncRecord(Number(r), entry.all ? null : entry.keys);
     const last = rec.last && lastAt(rec.last) > (kn.last || 0) ? rec.last : null;
     let part = { last, eps: {} }; let size = last ? JSON.stringify(last).length : 0; let any = !!last;
@@ -245,6 +284,10 @@ async function push({ keepalive = false } = {}) {
     for (const p of batch) releases[p.r] = p.rec;
     await request('POST', '/v1/push', { pid, releases }, keepalive);
     remember(pid, releases);
+    if (releases['0']) {
+      lastUiSyncAt = Date.now();
+      try { window.dispatchEvent(new CustomEvent('player-ui-sync-updated')); } catch { /* ignore */ }
+    }
     done(batch.filter((p) => p.final).map((p) => p.r));
     sentAny = true;
     batch = []; size = 0;
@@ -275,6 +318,13 @@ async function pull() {
     const j = await request('GET', `/v1/pull?pid=${pid}&cursor=${encodeURIComponent(cursor)}`);
     if (auth.profileId !== pid) return; // сменили аккаунт, пока шёл запрос
     remember(pid, j.releases);
+    const uiRemote = j.releases?.['0']?.eps?.['0:1'];
+    if (uiRemote) {
+      applyingRemoteUi = true;
+      try { mergeCloudPlayerUi(uiRemote); } finally { applyingRemoteUi = false; }
+      lastUiSyncAt = Date.now();
+      try { window.dispatchEvent(new CustomEvent('player-ui-sync-updated')); } catch { /* ignore */ }
+    }
     for (const r of db.applySync(j.releases)) window.dispatchEvent(new CustomEvent('watch-synced', { detail: { releaseId: r } }));
     cursor = j.cursor;
     setState({ cursors: { ...state().cursors, [pid]: cursor } });
@@ -294,7 +344,10 @@ function onAuth() {
   if (!auth.loggedIn || !auth.profileId) { stopWakeChannel(); return; }
   const pid = auth.profileId; const st = state();
   if (st.owner !== pid) {
-    if (st.owner == null) for (const r of db.ownReleases()) markDirty(r); // первый вход: своя история — в аккаунт
+    if (st.owner == null) {
+      for (const r of db.ownReleases()) markDirty(r); // первый вход: своя история — в аккаунт
+      if (hasLocalPlayerUi()) markDirty(0, ['0:1']);
+    }
     else save(K.dirty, {}); // другой аккаунт: накопленное — не его
     setState({ owner: pid });
   }
@@ -314,6 +367,13 @@ export function initSync() {
     const every = document.documentElement.classList.contains('android-pip') ? T('pushPip') : T('push');
     schedule(Math.max(T('quick'), lastPush + every - Date.now()));
   });
+  const onUiDirty = () => {
+    if (applyingRemoteUi || !enabled()) return;
+    markDirty(0, ['0:1']);
+    schedule(T('quick'));
+  };
+  window.addEventListener('player-ui-changed', onUiDirty);
+  window.addEventListener('player-ui-templates-changed', onUiDirty);
   window.addEventListener('auth-changed', onAuth);
   // пауза, перемотка и закрытие плеера — сразу, не дожидаясь интервала
   document.addEventListener('pause', (e) => { if (e.target instanceof HTMLVideoElement) schedule(T('quick')); }, true);

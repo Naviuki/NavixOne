@@ -1,6 +1,6 @@
 // Мини-набор UI-примитивов (аналог Material-компонентов приложения).
 import { lottieIcon, bellIcon, emptyIcon, errorIcon, hoverIcon } from './lottie.js';
-import { remembered } from './api.js';
+import { remembered, toMirror } from './api.js';
 import { touch } from './platform.js';
 
 export function h(tag, attrs, ...children) {
@@ -47,7 +47,12 @@ function append(el, children) {
     const c = children[i];
     if (c == null || c === false) continue;
     if (Array.isArray(c)) { append(el, c); continue; }
-    el.appendChild(c instanceof Node ? c : document.createTextNode(String(c)));
+    if (c instanceof Node) {
+      el.appendChild(c);
+      if (c.nodeName === 'IMG' && c.classList?.contains('noimg')) el.classList?.add('is-noimg');
+    } else {
+      el.appendChild(document.createTextNode(String(c)));
+    }
   }
 }
 
@@ -261,7 +266,7 @@ export function dialog({ title, content, actions = [], onClose, cls = '', dismis
     closed = true;
     document.removeEventListener('keydown', onKey);
     backdrop.classList.add('closing'); // плавное закрытие, затем удаление
-    setTimeout(() => backdrop.remove(), 160);
+    setTimeout(() => backdrop.remove(), 180);
     onClose && onClose();
   };
   const onKey = (e) => { if (e.key === 'Escape' && dismissible()) close(); };
@@ -1295,11 +1300,24 @@ function rememberSeenImage(src) {
   if (seenImages.size >= SEEN_IMG_MAX) seenImages.delete(seenImages.values().next().value);
   seenImages.add(src);
 }
+export const TRANSPARENT_PX = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+
+export function noImgFallback(e) {
+  const el = e?.currentTarget;
+  if (!el) return;
+  el.alt = '';
+  el.src = TRANSPARENT_PX;
+  el.classList.add('noimg', 'loaded');
+  el.parentElement?.classList.add('is-noimg');
+}
+
 export function img(src, cls = '', alt = '', opts = null) {
   const eager = !!(opts && opts.eager);
+  const label = alt ? String(alt) : '';
   const el = h('img', {
     class: `${cls} fade`.trim(),
-    alt,
+    alt: '',
+    'aria-label': label || null,
     loading: eager ? 'eager' : 'lazy',
     decoding: 'async',
     fetchpriority: eager ? 'high' : null,
@@ -1307,13 +1325,42 @@ export function img(src, cls = '', alt = '', opts = null) {
   });
   const known = !!(src && seenImages.has(src));
   if (known) el.classList.add('loaded');
-  if (src) el.src = src; else el.classList.add('noimg', 'loaded');
-  if (el.complete && el.naturalWidth) {
+  if (src) {
+    el.src = src;
+  } else {
+    el.src = TRANSPARENT_PX;
+    el.classList.add('noimg', 'loaded');
+  }
+  if (el.complete && el.naturalWidth && src) {
     el.classList.add('loaded');
     rememberSeenImage(src);
-  } else if (!known && src) {
-    el.addEventListener('load', () => { el.classList.add('loaded'); rememberSeenImage(src); }, { once: true });
+  } else if (src) {
+    el.addEventListener('load', () => {
+      if (el.classList.contains('noimg')) return;
+      el.classList.add('loaded');
+      el.parentElement?.classList.remove('is-noimg');
+      rememberSeenImage(el.currentSrc || el.src || src);
+    });
   }
-  el.addEventListener('error', () => { el.classList.add('noimg'); el.classList.add('loaded'); el.removeAttribute('src'); }, { once: true });
+  let triedMirror = false;
+  const markBroken = () => {
+    el.alt = '';
+    el.src = TRANSPARENT_PX;
+    el.classList.add('noimg', 'loaded');
+    el.parentElement?.classList.add('is-noimg');
+  };
+  if (src) {
+    el.addEventListener('error', () => {
+      if (!triedMirror) {
+        triedMirror = true;
+        const m = toMirror(src, true);
+        if (m && m !== src && m !== el.src && /^https?:\/\//i.test(m)) {
+          el.src = m;
+          return;
+        }
+      }
+      markBroken();
+    });
+  }
   return el;
 }

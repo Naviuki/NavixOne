@@ -364,7 +364,7 @@ registerScreen('profile-settings', async (_p, ctx) => {
     status.sub.textContent = st.status || 'Не установлен';
     nick.sub.textContent = login;
     badge.sub.textContent = st.badge?.name || 'Не установлен';
-    badgeSlot.replaceChildren(st.badge?.image_url && st.badge.type === 0 ? h('img', { class: 'badge-img sm', src: st.badge.image_url, referrerpolicy: 'no-referrer', alt: '' }) : '');
+    badgeSlot.replaceChildren(st.badge?.image_url && st.badge.type === 0 ? h('img', { class: 'badge-img sm', src: st.badge.image_url, referrerpolicy: 'no-referrer', alt: '', onerror: (e) => { e.currentTarget.style.visibility = 'hidden'; } }) : '');
     email.sub.textContent = st.email_hint ? `Сейчас: ${st.email_hint}` : 'Изменить Email учетной записи';
     privacyItems.forEach((el) => el.paint());
     if (incognito) incognito.cb.checked = !!st.is_incognito;
@@ -629,7 +629,7 @@ registerScreen('profile-badges', ({ badgeId = null } = {}, ctx) => {
             toast(on ? 'Значок снят' : 'Значок установлен', { ok: true });
           } catch { toast(FAIL); }
         },
-      }, h('img', { class: 'badge-img', src: b.image_url || '', referrerpolicy: 'no-referrer', alt: '' }),
+      }, h('img', { class: 'badge-img', src: b.image_url || '', referrerpolicy: 'no-referrer', alt: '', onerror: (e) => { e.currentTarget.style.visibility = 'hidden'; } }),
       h('div', { class: 'grow' }, h('div', null, b.name || 'Значок'), b.timestamp ? h('div', { class: 'sub' }, `Получен ${formatDate(b.timestamp)}`) : null), mark);
       queueMicrotask(paint);
       return row;

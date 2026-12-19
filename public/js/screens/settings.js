@@ -1,6 +1,6 @@
 // Настройки: разделы в боковом меню (на узком окне — полоса сверху), справа — пункты выбранного раздела
 import { h, icon, toast, sheet, prompt, confirmDialog, dialog, nudge, swipePages, cssZoom, localBox, scrollToX } from '../ui.js';
-import { A, auth } from '../api.js';
+import { A, auth, forgetRecent } from '../api.js';
 import { t, prefs, theme, setTheme } from '../store.js';
 import { registerScreen, navigate } from '../router.js';
 import { backToolbar, openExternal } from './common.js';
@@ -42,7 +42,7 @@ import {
   isQuickContinuePinned, setQuickContinuePinned, resetQuickContinueSettings,
 } from '../quick-continue.js';
 import { SEEK_STEPS, getSeekStep, setSeekStep, hotkeyEditorDialog } from '../hotkeys.js';
-import { syncSettingChanged } from '../sync.js';
+import { syncSettingChanged, syncPlayerUiNow, getPlayerUiSyncInfo } from '../sync.js';
 import { neuralState, runCheck, NEURAL_HINT, onNeuralChecked } from '../upscale/phone-check.js';
 import {
   PLAYER_PRESETS, PLAYER_PRESET_MAP,
@@ -51,7 +51,8 @@ import {
   PLAYER_TOP_STYLES, PLAYER_CHIPS_POSITIONS, PLAYER_SEEK_POSITIONS,
   PLAYER_SEEK_HEIGHTS, PLAYER_TAP_ACTIONS, PLAYER_DIM_LEVELS, PLAYER_BUTTON_META,
   getPlayerUi, setPlayerUiPreset, patchPlayerUi, setPlayerUiButton, resetPlayerUi,
-  playerUiSummary,
+  playerUiSummary, listPlayerTemplates, savePlayerTemplate, applyPlayerTemplate,
+  renamePlayerTemplate, deletePlayerTemplate, exportPlayerUiBundle, importPlayerUiBundle,
 } from '../player-ui.js';
 
 function item(ic, title, sub, onClick) {
@@ -63,18 +64,6 @@ function toggle(ic, title, sub, key, onChange) {
   const cb = h('input', { type: 'checkbox' }); cb.checked = get();
   cb.onchange = () => { set(cb.checked); onChange && onChange(cb.checked); };
   return h('label', { class: 'menu-item' }, icon(ic), h('div', { class: 'grow' }, h('div', null, title), sub ? h('div', { class: 'sub' }, sub) : null), h('span', { class: 'switch' }, cb, h('span')));
-}
-// Переключатель с подтверждением и перезапуском (альтернативное соединение, режим экономии)
-function restartToggle(ic, title, sub, key, enableText, disableText) {
-  const cb = h('input', { type: 'checkbox' }); cb.checked = !!prefs.get(key);
-  cb.onchange = async () => {
-    const want = cb.checked;
-    cb.checked = !want; // применяем только после «Да»
-    if (!(await confirmDialog(title, want ? enableText : disableText, t('yes')))) return;
-    prefs.set(key, want);
-    location.reload(); // «Приложение будет перезапущено»
-  };
-  return h('label', { class: 'menu-item' }, icon(ic), h('div', { class: 'grow' }, h('div', null, title), h('div', { class: 'sub' }, sub)), h('span', { class: 'switch' }, cb, h('span')));
 }
 function fmtBytes(n) {
   if (n >= 1 << 30) return `${(n / (1 << 30)).toFixed(1)} ГБ`;
@@ -1095,6 +1084,7 @@ function lookSection(onCleanup) {
       'REDUCED_FX', (on) => {
         document.documentElement.classList.toggle('reduced-fx', !!on);
         try { localStorage.setItem('anixart.reducedfx.resolved', on ? '1' : '0'); } catch { /* ignore */ }
+        window.dispatchEvent(new CustomEvent('effects-changed', { detail: { reducedFx: !!on } }));
       }),
     toggle('ic_tune', 'Режим Android TV',
       'D-pad навигация с пульта и крупные сетки (на Android TV включается автоматически)',
@@ -1120,7 +1110,7 @@ function playerUiCard(onCleanup) {
     onclick: (e) => { e.stopPropagation(); resetPlayerUi(); paint(); },
   }, 'Сброс');
 
-  // Живой мини-предпросмотр плеера (16:9) — наглядно показывает раскладку, масштаб, центр и шкалу
+  // Живой мини-предпросмотр плеера (16:9) — наглядно показывает раскладку, масштаб, центр, капсулы и шкалу
   const pvTopChips = h('div', { class: 'pui-pv-chips' },
     h('span', { class: 'pui-pv-chip' }, 'AniLibria'),
     h('span', { class: 'pui-pv-chip' }, '12 с.'));
@@ -1144,18 +1134,19 @@ function playerUiCard(onCleanup) {
   const pvBottomChips = h('div', { class: 'pui-pv-bchips' },
     h('span', { class: 'pui-pv-chip' }, 'AniLibria'),
     h('span', { class: 'pui-pv-chip' }, '12 с.'));
-  const pvBarLeft = h('div', { class: 'pui-pv-bar-g' },
+  const pvBarLeft = h('div', { class: 'pui-pv-bar-g pui-pv-cap-left' },
     h('i', { class: 'pui-pv-dot', dataset: { bk: 'prev' } }),
-    h('i', { class: 'pui-pv-dot is-play', dataset: { bk: 'play' } }),
-    h('i', { class: 'pui-pv-dot', dataset: { bk: 'next' } }),
     h('i', { class: 'pui-pv-dot', dataset: { bk: 'step' } }),
+    h('i', { class: 'pui-pv-dot is-play', dataset: { bk: 'play' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'step2' } }),
+    h('i', { class: 'pui-pv-dot', dataset: { bk: 'next' } }));
+  const pvBarRight = h('div', { class: 'pui-pv-bar-g pui-pv-cap-right' },
     h('i', { class: 'pui-pv-dot', dataset: { bk: 'vol' } }),
-    h('span', { class: 'pui-pv-time' }, '08:14 / 23:40'));
-  const pvBarRight = h('div', { class: 'pui-pv-bar-g' },
+    h('span', { class: 'pui-pv-time' }, '08:14 / 23:40'),
     h('span', { class: 'pui-pv-pill', dataset: { bk: 'speed' } }, '1x'),
+    h('i', { class: 'pui-pv-dot is-gear' }),
     h('i', { class: 'pui-pv-dot', dataset: { bk: 'fit' } }),
     h('i', { class: 'pui-pv-dot', dataset: { bk: 'pip' } }),
-    h('i', { class: 'pui-pv-dot is-gear' }),
     h('i', { class: 'pui-pv-dot', dataset: { bk: 'fs' } }));
   const pvBar = h('div', { class: 'pui-pv-bar' }, pvBarLeft, h('span', { class: 'pui-pv-grow' }), pvBarRight);
   const pvBottom = h('div', { class: 'pui-pv-bottom' }, pvBottomChips, pvSeek, pvBar);
@@ -1196,17 +1187,17 @@ function playerUiCard(onCleanup) {
     };
   };
 
-  const groups = [
-    makeChoiceGroup('Центральные кнопки', PLAYER_CENTER_MODES, 'centerMode', 2),
-    makeChoiceGroup('Нижняя панель', PLAYER_BOTTOM_LAYOUTS, 'bottomLayout', 2),
-    makeChoiceGroup('Верхняя шапка', PLAYER_TOP_STYLES, 'topStyle', 3),
-    makeChoiceGroup('Озвучка и выбор серии', PLAYER_CHIPS_POSITIONS, 'chipsPos', 2),
-    makeChoiceGroup('Положение шкалы перемотки', PLAYER_SEEK_POSITIONS, 'seekPos', 3),
-    makeChoiceGroup('Толщина шкалы', PLAYER_SEEK_HEIGHTS, 'seekHeight', 3),
-    makeChoiceGroup('Одиночное нажатие на видео', PLAYER_TAP_ACTIONS, 'tapAction', 1),
-    makeChoiceGroup('Автоскрытие панели', PLAYER_HIDE_DELAYS, 'hideDelay', 3),
-    makeChoiceGroup('Затемнение под панелями', PLAYER_DIM_LEVELS, 'dimLevel', 3),
-  ];
+  const groups = {
+    centerMode: makeChoiceGroup('Центральные кнопки', PLAYER_CENTER_MODES, 'centerMode', 2),
+    bottomLayout: makeChoiceGroup('Нижняя панель', PLAYER_BOTTOM_LAYOUTS, 'bottomLayout', 2),
+    topStyle: makeChoiceGroup('Верхняя шапка', PLAYER_TOP_STYLES, 'topStyle', 3),
+    chipsPos: makeChoiceGroup('Озвучка и выбор серии', PLAYER_CHIPS_POSITIONS, 'chipsPos', 2),
+    seekPos: makeChoiceGroup('Положение шкалы перемотки', PLAYER_SEEK_POSITIONS, 'seekPos', 3),
+    seekHeight: makeChoiceGroup('Толщина шкалы', PLAYER_SEEK_HEIGHTS, 'seekHeight', 3),
+    tapAction: makeChoiceGroup('Одиночное нажатие на видео', PLAYER_TAP_ACTIONS, 'tapAction', 1),
+    hideDelay: makeChoiceGroup('Автоскрытие панели', PLAYER_HIDE_DELAYS, 'hideDelay', 3),
+    dimLevel: makeChoiceGroup('Затемнение под панелями', PLAYER_DIM_LEVELS, 'dimLevel', 3),
+  };
 
   const miniProgCb = h('input', { type: 'checkbox' });
   miniProgCb.onchange = () => { patchPlayerUi({ miniProgress: miniProgCb.checked }); paint(); };
@@ -1226,6 +1217,243 @@ function playerUiCard(onCleanup) {
       h('span', { class: 'switch' }, cb, h('span')));
   });
 
+  // --- Мои шаблоны, синхронизация с аккаунтом и экспорт/импорт ---
+  const tplNameInput = h('input', {
+    type: 'text', class: 'pui-input', maxlength: 40,
+    placeholder: 'Название нового шаблона…', 'aria-label': 'Название нового шаблона',
+  });
+  const saveTplBtn = h('button', {
+    class: 'scale-chip on pui-save-btn', type: 'button',
+    onclick: () => {
+      const name = tplNameInput.value.trim();
+      if (!name) { toast('Введите название шаблона'); tplNameInput.focus(); return; }
+      const entry = savePlayerTemplate(name, getPlayerUi());
+      if (!entry) return;
+      applyPlayerTemplate(entry.id);
+      tplNameInput.value = '';
+      toast(`Шаблон «${entry.name}» сохранён`);
+      paint();
+    },
+  }, 'Сохранить');
+  tplNameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveTplBtn.click(); } });
+  const tplListEl = h('div', { class: 'pui-tpl-list' });
+  const syncStatusEl = h('div', { class: 'sub' });
+  const syncNowBtn = h('button', {
+    class: 'scale-chip', type: 'button',
+    onclick: async () => {
+      syncNowBtn.disabled = true;
+      const r = await syncPlayerUiNow();
+      syncNowBtn.disabled = false;
+      if (r.ok) toast('Настройки и шаблоны плеера синхронизированы');
+      else if (r.reason === 'auth') toast('Войдите в аккаунт для синхронизации между устройствами');
+      else if (r.reason === 'disabled') toast('Включите «Синхронизация истории» в разделе Аккаунт');
+      else toast('Не удалось синхронизировать — попробуем позже автоматически');
+      paintSync();
+    },
+  }, 'Синхронизировать сейчас');
+
+  const fileInp = h('input', {
+    type: 'file', accept: '.json,application/json,.txt,text/plain', hidden: true,
+    onchange: async () => {
+      const file = fileInp.files?.[0];
+      fileInp.value = '';
+      if (!file) return;
+      if (file.size > 128 * 1024) { toast('Файл шаблона слишком большой'); return; }
+      try {
+        const text = await file.text();
+        const res = importPlayerUiBundle(text, { applyActive: true });
+        toast(`Импортировано: ${res.count ? `${res.count} шабл.` : 'конфигурация плеера'}`);
+        paint();
+      } catch (e) {
+        toast(e?.message || 'Не удалось импортировать шаблон');
+      }
+    },
+  });
+
+  async function copyShareCode() {
+    const code = exportPlayerUiBundle({ includeTemplates: true, compactCode: true });
+    try {
+      await navigator.clipboard.writeText(code);
+      toast('Код шаблона NX1 скопирован в буфер обмена');
+    } catch {
+      const box = h('textarea', { class: 'pui-code-area', readonly: true }, code);
+      dialog({
+        title: 'Код шаблона (NX1)',
+        content: [h('p', { class: 'sub' }, 'Скопируйте этот код и вставьте на другом устройстве:'), box],
+        actions: [{ label: 'Закрыть', primary: true }],
+      });
+      setTimeout(() => { box.focus(); box.select(); }, 30);
+    }
+  }
+
+  function downloadJsonBundle() {
+    const json = exportPlayerUiBundle({ includeTemplates: true, compactCode: false });
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `navix-player-templates-${new Date().toISOString().slice(0, 10)}.json`;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('Файл шаблонов сохранён');
+  }
+
+  function openPasteImportDialog() {
+    const area = h('textarea', {
+      class: 'pui-code-area',
+      placeholder: 'Вставьте код NX1:... или JSON файл настроек плеера',
+    });
+    const d = dialog({
+      title: 'Импорт шаблонов плеера',
+      content: [h('p', { class: 'sub' }, 'Поддерживается код NX1 и JSON-экспорт NavixOne. Существующие шаблоны сохранятся.'), area],
+      actions: [
+        { label: 'Отмена' },
+        {
+          label: 'Импортировать',
+          primary: true,
+          close: false,
+          onClick: () => {
+            try {
+              const res = importPlayerUiBundle(area.value, { applyActive: true });
+              d.close();
+              toast(`Импортировано: ${res.count ? `${res.count} шабл.` : 'настройки плеера'}`);
+              paint();
+            } catch (e) {
+              toast(e?.message || 'Ошибка формата шаблона');
+            }
+          },
+        },
+      ],
+    });
+    setTimeout(() => area.focus(), 30);
+  }
+
+  // Компактные внутренние вкладки кастомайзера (удобно на телефоне и ПК — без длинной простыни)
+  const SUBTABS = [
+    ['presets', 'Пресеты'],
+    ['layout', 'Раскладка'],
+    ['buttons', 'Кнопки'],
+    ['gestures', 'Жесты'],
+    ['templates', 'Шаблоны'],
+  ];
+  let activeSub = 'presets';
+  const subBtns = new Map();
+  const subPanes = {
+    presets: h('div', { class: 'pui-pane' },
+      h('div', { class: 'quick-ctrl-label' }, 'Готовые пресеты'),
+      h('div', { class: 'pui-presets' }, ...presetBtns),
+      presetDesc,
+      scaleLabel,
+      h('div', { class: 'scale-bar' },
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить кнопки плеера', onclick: () => { patchPlayerUi({ scale: getPlayerUi().scale - PLAYER_UI_SCALE_STEP }); paint(); } }, '−'),
+        scaleInp,
+        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить кнопки плеера', onclick: () => { patchPlayerUi({ scale: getPlayerUi().scale + PLAYER_UI_SCALE_STEP }); paint(); } }, '+')),
+      h('div', { class: 'scale-presets' }, ...scaleQuickBtns)),
+    layout: h('div', { class: 'pui-pane' },
+      groups.bottomLayout.el,
+      groups.centerMode.el,
+      groups.topStyle.el,
+      groups.chipsPos.el,
+      groups.seekPos.el,
+      groups.seekHeight.el,
+      groups.dimLevel.el,
+      miniProgRow),
+    buttons: h('div', { class: 'pui-pane' },
+      h('div', { class: 'pui-quick-row' },
+        h('span', { class: 'quick-ctrl-label' }, 'Кнопки на панелях'),
+        h('div', { class: 'pui-quick-btns' },
+          h('button', { class: 'scale-chip', type: 'button', onclick: () => { patchPlayerUi({ buttons: Object.fromEntries(PLAYER_BUTTON_META.map(([k]) => [k, true])) }); paint(); } }, 'Все'),
+          h('button', { class: 'scale-chip', type: 'button', onclick: () => { patchPlayerUi({ buttons: Object.fromEntries(PLAYER_BUTTON_META.map(([k]) => [k, k === 'fullscreen' || k === 'lock'])) }); paint(); } }, 'Минимум'))),
+      h('div', { class: 'pui-toggles' }, ...btnToggles)),
+    gestures: h('div', { class: 'pui-pane' },
+      groups.tapAction.el,
+      groups.hideDelay.el),
+    templates: h('div', { class: 'pui-pane' },
+      h('div', { class: 'quick-ctrl-label' }, 'Сохранить текущий вид как шаблон'),
+      h('div', { class: 'pui-tpl-create' }, tplNameInput, saveTplBtn),
+      h('div', { class: 'quick-ctrl-label' }, 'Мои шаблоны'),
+      tplListEl,
+      h('div', { class: 'pui-sync-box' },
+        h('div', { class: 'grow' },
+          h('div', { class: 'title' }, 'Синхронизация с аккаунтом'),
+          syncStatusEl),
+        syncNowBtn),
+      h('div', { class: 'quick-ctrl-label' }, 'Экспорт и импорт между устройствами'),
+      h('div', { class: 'pui-io-grid' },
+        h('button', { class: 'scale-chip pui-opt', type: 'button', onclick: copyShareCode }, 'Копировать код NX1'),
+        h('button', { class: 'scale-chip pui-opt', type: 'button', onclick: openPasteImportDialog }, 'Вставить код / JSON'),
+        h('button', { class: 'scale-chip pui-opt', type: 'button', onclick: downloadJsonBundle }, 'Экспорт JSON'),
+        h('button', { class: 'scale-chip pui-opt', type: 'button', onclick: () => fileInp.click() }, 'Импорт из файла'),
+        fileInp)),
+  };
+
+  const setSubTab = (id) => {
+    activeSub = id;
+    for (const [k, btn] of subBtns) btn.classList.toggle('on', k === id);
+    for (const [k, pane] of Object.entries(subPanes)) pane.hidden = k !== id;
+  };
+  const subBar = h('div', { class: 'pui-subtabs', role: 'tablist' },
+    ...SUBTABS.map(([id, lbl]) => {
+      const b = h('button', {
+        class: 'pui-subtab', type: 'button', role: 'tab',
+        onclick: () => setSubTab(id),
+      }, lbl);
+      subBtns.set(id, b);
+      return b;
+    }));
+
+  const paintSync = () => {
+    const info = getPlayerUiSyncInfo();
+    if (!info.loggedIn) syncStatusEl.textContent = 'Войдите в аккаунт, чтобы шаблоны автоматически переносились на все ваши устройства';
+    else if (!info.enabled) syncStatusEl.textContent = 'Включите «Синхронизация истории» в разделе Аккаунт для автообмена между устройствами';
+    else if (info.lastSyncAt) syncStatusEl.textContent = `Синхронизировано · ${new Date(info.lastSyncAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    else syncStatusEl.textContent = 'Аккаунт подключён — шаблоны синхронизируются автоматически';
+  };
+
+  const paintTemplates = (cfg) => {
+    const list = listPlayerTemplates();
+    if (!list.length) {
+      tplListEl.replaceChildren(h('div', { class: 'pui-tpl-empty sub' }, 'Пока нет сохранённых шаблонов. Настройте кнопки или раскладку и сохраните свой первый шаблон выше.'));
+      return;
+    }
+    tplListEl.replaceChildren(...list.map((tpl) => {
+      const active = cfg.preset === 'custom' && cfg.templateId === tpl.id;
+      const layoutLabel = PLAYER_BOTTOM_LAYOUTS.find(([k]) => k === tpl.cfg.bottomLayout)?.[1] || tpl.cfg.bottomLayout;
+      return h('div', { class: `pui-tpl-row ${active ? 'on' : ''}` },
+        h('div', { class: 'grow pui-tpl-meta' },
+          h('div', { class: 'pui-tpl-name' }, tpl.name, active ? h('span', { class: 'pui-tpl-badge' }, 'Активен') : null),
+          h('div', { class: 'sub' }, `${layoutLabel} · ${tpl.cfg.scale}%`)),
+        h('div', { class: 'pui-tpl-actions' },
+          h('button', {
+            class: `scale-chip ${active ? 'on' : ''}`, type: 'button',
+            onclick: () => { applyPlayerTemplate(tpl.id); toast(`Применён шаблон «${tpl.name}»`); paint(); },
+          }, active ? 'Активен' : 'Применить'),
+          h('button', {
+            class: 'icon-btn pui-tpl-ic', type: 'button', title: 'Перезаписать текущими настройками',
+            onclick: () => { savePlayerTemplate(tpl.name, getPlayerUi(), tpl.id); applyPlayerTemplate(tpl.id); toast(`Шаблон «${tpl.name}» обновлён`); paint(); },
+          }, icon('ic_check_circle_outline', 'sm')),
+          h('button', {
+            class: 'icon-btn pui-tpl-ic', type: 'button', title: 'Переименовать',
+            onclick: async () => {
+              const nextName = await prompt('Название шаблона', { value: tpl.name });
+              if (!nextName || !nextName.trim()) return;
+              renamePlayerTemplate(tpl.id, nextName.trim());
+              paint();
+            },
+          }, icon('ic_edit_outline', 'sm')),
+          h('button', {
+            class: 'icon-btn pui-tpl-ic danger', type: 'button', title: 'Удалить шаблон',
+            onclick: async () => {
+              if (!(await confirmDialog('Удалить шаблон?', `Шаблон «${tpl.name}» будет удалён с устройства и при следующей синхронизации.`))) return;
+              deletePlayerTemplate(tpl.id);
+              paint();
+            },
+          }, icon('ic_trash_outline', 'sm'))));
+    }));
+  };
+
   const paint = () => {
     const cfg = getPlayerUi();
     const b = cfg.buttons || {};
@@ -1233,19 +1461,23 @@ function playerUiCard(onCleanup) {
     resetBtn.hidden = cfg.preset === 'auto';
     presetBtns.forEach((btn) => btn.classList.toggle('on', btn.dataset.preset === cfg.preset));
     if (cfg.preset === 'custom') {
-      presetDesc.textContent = 'Свой набор настроек — все изменения сразу применяются к плееру на текущем устройстве.';
+      presetDesc.textContent = cfg.templateName
+        ? `Активный шаблон «${cfg.templateName}» — изменения сразу применяются к плееру.`
+        : 'Свой набор настроек — при желании сохраните его во вкладке «Шаблоны» для быстрого переключения и переноса.';
     } else {
       presetDesc.textContent = PLAYER_PRESET_MAP[cfg.preset]?.desc || '';
     }
     scaleInp.value = String(cfg.scale);
     scaleLabel.textContent = `Размер кнопок и подписей: ${cfg.scale}%`;
     scaleQuickBtns.forEach((btn) => btn.classList.toggle('on', Number(btn.dataset.pct) === cfg.scale));
-    groups.forEach(({ key, btns }) => {
+    Object.entries(groups).forEach(([key, g]) => {
       const cur = String(cfg[key]);
-      btns.forEach((btn) => btn.classList.toggle('on', btn.dataset.val === cur));
+      g.btns.forEach((btn) => btn.classList.toggle('on', btn.dataset.val === cur));
     });
     miniProgCb.checked = !!cfg.miniProgress;
     btnCbs.forEach((cb, key) => { cb.checked = !!b[key]; });
+    paintTemplates(cfg);
+    paintSync();
 
     // Обновляем живой предпросмотр
     preview.dataset.top = cfg.topStyle;
@@ -1270,13 +1502,13 @@ function playerUiCard(onCleanup) {
     pvCenter.querySelector('[data-ck="next"]').hidden = !(cm === 'transport' || cm === 'full') || !b.prevNext;
     pvCenter.querySelector('[data-ck="rew"]').hidden = !(cm === 'seek' || cm === 'full');
     pvCenter.querySelector('[data-ck="fwd"]').hidden = !(cm === 'seek' || cm === 'full');
-    const hideMob = cfg.bottomLayout === 'mobile';
     const hideMin = cfg.bottomLayout === 'minimal';
-    pvBarLeft.querySelector('[data-bk="play"]').hidden = hideMob;
-    pvBarLeft.querySelector('[data-bk="prev"]').hidden = !b.prevNext || hideMob || hideMin;
-    pvBarLeft.querySelector('[data-bk="next"]').hidden = !b.prevNext || hideMob || hideMin;
-    pvBarLeft.querySelector('[data-bk="step"]').hidden = !b.seekStep || hideMob || hideMin;
-    pvBarLeft.querySelector('[data-bk="vol"]').hidden = !b.volume || hideMin;
+    pvBarLeft.querySelector('[data-bk="play"]').hidden = false;
+    pvBarLeft.querySelector('[data-bk="prev"]').hidden = !b.prevNext || hideMin;
+    pvBarLeft.querySelector('[data-bk="next"]').hidden = !b.prevNext || hideMin;
+    pvBarLeft.querySelector('[data-bk="step"]').hidden = !b.seekStep || hideMin;
+    pvBarLeft.querySelector('[data-bk="step2"]').hidden = !b.seekStep || hideMin;
+    pvBarRight.querySelector('[data-bk="vol"]').hidden = !b.volume || hideMin;
     pvBarRight.querySelector('[data-bk="speed"]').hidden = !b.speedBtn || hideMin;
     pvBarRight.querySelector('[data-bk="fit"]').hidden = !b.fit || hideMin;
     pvBarRight.querySelector('[data-bk="pip"]').hidden = !b.pip || hideMin;
@@ -1285,6 +1517,7 @@ function playerUiCard(onCleanup) {
     pvTopRight.querySelector('[data-k="lock"]').hidden = !b.lock;
     pvTopRight.querySelector('[data-k="mini"]').hidden = !b.mini;
   };
+  setSubTab('presets');
   paint();
 
   const card = foldableCard({
@@ -1297,28 +1530,28 @@ function playerUiCard(onCleanup) {
     onCleanup,
     body: [
       preview,
-      h('div', { class: 'quick-ctrl-label' }, 'Готовые пресеты'),
-      h('div', { class: 'pui-presets' }, ...presetBtns),
-      presetDesc,
-      scaleLabel,
-      h('div', { class: 'scale-bar' },
-        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Уменьшить кнопки плеера', onclick: () => { patchPlayerUi({ scale: getPlayerUi().scale - PLAYER_UI_SCALE_STEP }); paint(); } }, '−'),
-        scaleInp,
-        h('button', { class: 'scale-step', type: 'button', 'aria-label': 'Увеличить кнопки плеера', onclick: () => { patchPlayerUi({ scale: getPlayerUi().scale + PLAYER_UI_SCALE_STEP }); paint(); } }, '+')),
-      h('div', { class: 'scale-presets' }, ...scaleQuickBtns),
-      ...groups.map((g) => g.el),
-      miniProgRow,
-      h('div', { class: 'quick-ctrl-label' }, 'Кнопки на панелях'),
-      h('div', { class: 'pui-toggles' }, ...btnToggles),
+      subBar,
+      ...Object.values(subPanes),
     ],
   });
 
   const onExtChange = () => {
-    if (!card.isConnected) { window.removeEventListener('player-ui-changed', onExtChange); return; }
+    if (!card.isConnected) {
+      window.removeEventListener('player-ui-changed', onExtChange);
+      window.removeEventListener('player-ui-templates-changed', onExtChange);
+      window.removeEventListener('player-ui-sync-updated', paintSync);
+      return;
+    }
     paint();
   };
   window.addEventListener('player-ui-changed', onExtChange);
-  onCleanup?.(() => window.removeEventListener('player-ui-changed', onExtChange));
+  window.addEventListener('player-ui-templates-changed', onExtChange);
+  window.addEventListener('player-ui-sync-updated', paintSync);
+  onCleanup?.(() => {
+    window.removeEventListener('player-ui-changed', onExtChange);
+    window.removeEventListener('player-ui-templates-changed', onExtChange);
+    window.removeEventListener('player-ui-sync-updated', paintSync);
+  });
   return card;
 }
 
@@ -1518,9 +1751,18 @@ function advancedSection() {
         }
       },
     ),
-    restartToggle('ic_preference_data', t('alternative_connection'), t('alternative_connection_summary'), 'FORCE_SHOULD_USE_MIRROR_URLS',
-      t('alternative_connection_enable_text'), t('alternative_connection_disable_text')),
-    restartToggle('ic_preference_update', t('economy_mode'), t('economy_mode_summary'), 'ECONOMY_MODE', t('economy_mode_enable_text'), t('economy_mode_disable_text')),
+    toggle('ic_preference_data', t('alternative_connection'), t('alternative_connection_summary'), 'FORCE_SHOULD_USE_MIRROR_URLS', (on) => {
+      forgetRecent();
+      window.dispatchEvent(new CustomEvent('mirror-changed', { detail: { enabled: !!on } }));
+      A.toggles().then((tg) => { prefs.applyToggles(tg); window.__toggles = tg; }).catch(() => {});
+      toast(on ? 'Альтернативное соединение включено' : 'Альтернативное соединение выключено', { ok: true });
+    }),
+    toggle('ic_preference_update', t('economy_mode'), t('economy_mode_summary'), 'ECONOMY_MODE', (on) => {
+      document.documentElement.classList.toggle('economy', !!on);
+      window.dispatchEvent(new CustomEvent('animations-changed', { detail: { enabled: !on && prefs.get('UI_ANIMATIONS') !== false } }));
+      window.dispatchEvent(new CustomEvent('effects-changed', { detail: { economy: !!on } }));
+      toast(on ? 'Режим экономии включён' : 'Режим экономии выключен', { ok: true });
+    }),
     window.anixartNative?.clearWebCache ? item('ic_trash_outline', t('clear_webview_cache'), t('clear_webview_cache_summary'), async () => {
       if (!(await confirmDialog(t('clear_webview_cache'), t('clear_webview_cache_summary'), t('yes')))) return;
       toast(t('clearing_cache_progress'));
@@ -1580,6 +1822,7 @@ let lastSection = 'look'; // повторный заход в настройки
 // params.section — открыть сразу нужный раздел («Редактировать» в профиле → «Аккаунт»)
 registerScreen('settings', ({ section } = {}, ctx) => {
   const nav = h('div', { class: 'settings-nav', role: 'tablist', 'aria-label': 'Разделы настроек' });
+  const navScroll = h('div', { class: 'settings-nav-scroll' });
   const ink = h('span', { class: 'settings-ink', 'aria-hidden': 'true' });
   const body = h('div', { class: 'settings-body', role: 'tabpanel' });
   const built = new Map();
@@ -1600,19 +1843,19 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     return cachedIsRow;
   };
   const updateNavEdges = () => {
-    if (!nav.isConnected || !detectIsRow()) {
-      nav.classList.remove('is-fade-l', 'is-fade-r');
+    if (!navScroll.isConnected || !detectIsRow()) {
+      navScroll.classList.remove('is-fade-l', 'is-fade-r');
       return;
     }
-    const max = nav.scrollWidth - nav.clientWidth;
-    nav.classList.toggle('is-fade-l', max > 4 && nav.scrollLeft > 4);
-    nav.classList.toggle('is-fade-r', max > 4 && nav.scrollLeft < max - 4);
+    const max = navScroll.scrollWidth - navScroll.clientWidth;
+    navScroll.classList.toggle('is-fade-l', max > 4 && navScroll.scrollLeft > 4);
+    navScroll.classList.toggle('is-fade-r', max > 4 && navScroll.scrollLeft < max - 4);
   };
   const placeInk = (animate, precomputedBox = null, forceRowCheck = false) => {
-    if (!nav.isConnected) return null;
+    if (!nav.isConnected || !navScroll.isConnected) return null;
     const isRow = detectIsRow(forceRowCheck);
     const b = buttons.get(current);
-    const box = precomputedBox || ((isRow && b) ? localBox(b, nav) : null);
+    const box = precomputedBox || ((isRow && b) ? localBox(b, navScroll) : null);
     nav.classList.toggle('has-ink', isRow);
     if (!isRow || !box || box.w < 1) {
       ink.style.opacity = '0';
@@ -1626,12 +1869,12 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     return box;
   };
   const centerActive = (smooth, cachedBox = null) => {
-    if (!nav.isConnected) return;
+    if (!navScroll.isConnected || !detectIsRow()) return;
     const b = buttons.get(current);
-    if (!b || nav.scrollWidth <= nav.clientWidth + 1) return;
-    const box = cachedBox || localBox(b, nav);
+    if (!b || navScroll.scrollWidth <= navScroll.clientWidth + 1) return;
+    const box = cachedBox || localBox(b, navScroll);
     if (!box || box.w < 1) return;
-    scrollToX(nav, box.x - (box.innerW - box.w) / 2, smooth);
+    scrollToX(navScroll, box.x - (box.innerW - box.w) / 2, smooth);
   };
   // swiped — раздел сменили свайпом (swipePages): новый въезжает сбоку сам, без проявления
   function select(id, byUser, swiped = false) {
@@ -1640,7 +1883,7 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     current = s.id; lastSection = s.id;
     // Читаем геометрию активной вкладки ДО перестройки DOM правой колонки, чтобы не провоцировать forced reflow
     const activeBtn = buttons.get(s.id);
-    const preBox = (nav.isConnected && detectIsRow() && activeBtn) ? localBox(activeBtn, nav) : null;
+    const preBox = (navScroll.isConnected && detectIsRow() && activeBtn) ? localBox(activeBtn, navScroll) : null;
     buttons.forEach((b, k) => { const on = k === s.id; b.classList.toggle('active', on); b.setAttribute('aria-selected', String(on)); b.tabIndex = on ? 0 : -1; });
     const box = placeInk(!!byUser, preBox);
     const nextList = build(s);
@@ -1661,16 +1904,17 @@ registerScreen('settings', ({ section } = {}, ctx) => {
   for (const s of SECTIONS) {
     const b = h('button', { type: 'button', class: 'settings-tab', role: 'tab', 'data-section': s.id, onclick: () => select(s.id, true) }, icon(s.icon), h('span', null, s.title));
     buttons.set(s.id, b);
-    nav.append(b);
+    navScroll.append(b);
   }
-  nav.append(ink);
+  navScroll.append(ink);
+  nav.append(navScroll);
   let navRaf = 0;
   let edgeRaf = 0;
   const onNavScroll = () => {
     if (edgeRaf || disposed) return;
     edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; updateNavEdges(); });
   };
-  nav.addEventListener('scroll', onNavScroll, { passive: true });
+  navScroll.addEventListener('scroll', onNavScroll, { passive: true });
   const runNavSync = () => {
     navRaf = 0;
     if (disposed || !nav.isConnected) return;
@@ -1685,7 +1929,7 @@ registerScreen('settings', ({ section } = {}, ctx) => {
   const cleanup = () => {
     if (navRaf) { cancelAnimationFrame(navRaf); navRaf = 0; }
     if (edgeRaf) { cancelAnimationFrame(edgeRaf); edgeRaf = 0; }
-    nav.removeEventListener('scroll', onNavScroll);
+    navScroll.removeEventListener('scroll', onNavScroll);
     ro.disconnect();
     window.removeEventListener('viewport-orientation-changed', resyncNav);
     window.removeEventListener('uiscale-changed', resyncNav);
@@ -1698,8 +1942,8 @@ registerScreen('settings', ({ section } = {}, ctx) => {
   let lastNavW = -1;
   let lastNavH = -1;
   const ro = new ResizeObserver(() => {
-    const w = nav.clientWidth;
-    const ht = nav.clientHeight;
+    const w = navScroll.clientWidth || nav.clientWidth;
+    const ht = navScroll.clientHeight || nav.clientHeight;
     if (w === lastNavW && ht === lastNavH) return;
     lastNavW = w;
     lastNavH = ht;
@@ -1707,12 +1951,14 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     resyncNav();
   });
   ro.observe(nav);
+  ro.observe(navScroll);
   window.addEventListener('viewport-orientation-changed', resyncNav);
   window.addEventListener('uiscale-changed', resyncNav);
   window.addEventListener('layout-changed', resyncNav);
   window.addEventListener('nav-scale-changed', resyncNav);
   window.addEventListener('fonts-loaded', resyncNav);
   window.addEventListener('screen-shown', resyncNav);
+  document.fonts?.ready?.then(() => { if (!disposed) resyncNav(); }).catch(() => {});
   ctx?.setOnShow?.(() => { resyncNav(); });
   ctx?.setDispose?.(() => { disposed = true; cleanup(); });
   // палец — свайп по разделу влево-вправо, как по вкладкам; стрелки — по разделам
@@ -1738,7 +1984,7 @@ registerScreen('settings', ({ section } = {}, ctx) => {
     if (disposed || f.discord !== false || !buttons.has('discord')) return;
     buttons.get('discord').remove();
     if (current === 'discord') select('look');
-    else requestAnimationFrame(() => placeInk(false));
+    else requestAnimationFrame(() => { const b = placeInk(false); updateNavEdges(); return b; });
   }).catch(() => {});
   select(section || lastSection);
   return h('div', null, backToolbar('Настройки'), h('div', { class: 'settings' }, h('div', { class: 'settings-in' }, nav, body)));

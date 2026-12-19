@@ -95,10 +95,29 @@ function emit(event) {
 }
 function note(line) { log.push(`${new Date().toISOString()} ${line}`); if (log.length > 300) log = log.slice(-300); }
 
-function isBlockedHost(host) {
+function escHtml(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function isBlockedHost(rawHost) {
+  let host = String(rawHost || '').trim().toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
   if (!host || BLOCKED_HOSTS.has(host)) return true;
-  if (host.startsWith('169.254.')) return true;
-  if (/^(fe80|fc|fd)[0-9a-f]*:/i.test(host)) return true;
+  if (host === '::' || host === '0:0:0:0:0:0:0:0') return true;
+  if (host.startsWith('::ffff:')) host = host.slice(7);
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1') return false; // local Ollama / LM Studio allowed only in /ai/*
+  if (host.endsWith('.internal') || host.endsWith('.local')) return true;
+  const m4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (m4) {
+    const a = Number(m4[1]); const b = Number(m4[2]);
+    if (a === 0 || a === 10 || a === 169 && b === 254 || a === 172 && b >= 16 && b <= 31 || a === 192 && b === 168 || a === 100 && b >= 64 && b <= 127) return true;
+    return false;
+  }
+  if (/^(fe[89ab]|fc|fd)[0-9a-f]*:/i.test(host)) return true;
   return false;
 }
 
@@ -169,11 +188,20 @@ function startOpenRouterOauth(rawOrigin) {
 }
 
 function oauthHtmlPage(ok, title, subtitle, payload, targetOrigin) {
+  const safeTitle = escHtml(title);
+  const safeSubtitle = escHtml(subtitle);
   const safePayload = payload ? JSON.stringify(payload).replace(/</g, '\\u003c') : 'null';
-  const safeOrigin = JSON.stringify(targetOrigin || '*').replace(/</g, '\\u003c');
+  const validOrigin = (() => {
+    if (!targetOrigin) return '';
+    try {
+      const u = new URL(String(targetOrigin));
+      return (u.protocol === 'http:' || u.protocol === 'https:') ? u.origin : '';
+    } catch { return ''; }
+  })();
+  const safeOrigin = JSON.stringify(validOrigin).replace(/</g, '\\u003c');
   return `<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>${title}</title>
+<title>${safeTitle}</title>
 <style>
   body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#111114;color:#f4f4f6;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;padding:24px;box-sizing:border-box}
   .card{max-width:420px;width:100%;background:#1b1b20;border:1px solid rgba(255,255,255,.1);border-radius:18px;padding:26px 24px;text-align:center;box-shadow:0 18px 48px rgba(0,0,0,.45)}
@@ -181,11 +209,12 @@ function oauthHtmlPage(ok, title, subtitle, payload, targetOrigin) {
   h1{margin:0 0 8px;font-size:18px;font-weight:600}
   p{margin:0;font-size:14px;line-height:1.45;color:rgba(244,244,246,.72)}
 </style></head>
-<body><div class="card"><div class="dot">${ok ? '✓' : '!'}</div><h1>${title}</h1><p>${subtitle}</p></div>
+<body><div class="card"><div class="dot">${ok ? '✓' : '!'}</div><h1>${safeTitle}</h1><p>${safeSubtitle}</p></div>
 <script>
   try {
     var p = ${safePayload};
-    if (p && window.opener) window.opener.postMessage(p, ${safeOrigin});
+    var o = ${safeOrigin};
+    if (p && o && window.opener) window.opener.postMessage(p, o);
   } catch (e) {}
   ${ok ? 'setTimeout(function(){ try { window.close(); } catch(e) {} }, 1100);' : ''}
 </script></body></html>`;
@@ -858,26 +887,73 @@ async function testProvider(provider) {
   return { ok: true, model };
 }
 
-function readJson(req) {
+const MAX_JSON_BYTES = 2 * 1024 * 1024;
+function readJson(req, limit = MAX_JSON_BYTES) {
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on('data', (c) => chunks.push(c));
-    req.on('end', () => { try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { reject(e); } });
-    req.on('error', reject);
+    let total = 0;
+    let done = false;
+    req.on('data', (c) => {
+      if (done) return;
+      total += c.length;
+      if (total > limit) {
+        done = true;
+        const err = new Error('Payload too large');
+        err.statusCode = 413;
+        reject(err);
+        try { req.destroy(); } catch { /* ignore */ }
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (done) return;
+      done = true;
+      try { resolve(chunks.length ? JSON.parse(Buffer.concat(chunks).toString('utf8')) : {}); } catch (e) { reject(e); }
+    });
+    req.on('error', (e) => { if (!done) { done = true; reject(e); } });
   });
 }
-const json = (res, status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(obj)); };
+const json = (res, status, obj) => { res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }); res.end(JSON.stringify(obj)); };
 const errText = (e) => (e && (e.message || (e.data && e.data.message))) || String(e);
+
+function normOriginHost(raw) {
+  let h = String(raw || '').split(',')[0].trim().toLowerCase().replace(/\.+$/, '');
+  if (h.endsWith(':443')) h = h.slice(0, -4);
+  else if (h.endsWith(':80')) h = h.slice(0, -3);
+  return h;
+}
+
+function isSameOriginReq(req) {
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  const origin = req.headers.origin;
+  const allowedHosts = new Set([
+    normOriginHost(req.headers['x-forwarded-host']),
+    normOriginHost(req.headers.host),
+  ].filter(Boolean));
+  if (origin) {
+    try {
+      const originHost = normOriginHost(new URL(origin).host);
+      if (allowedHosts.has(originHost)) return true;
+      return site === 'same-origin';
+    } catch { return false; }
+  }
+  if (site === 'same-origin' || site === 'none') return true;
+  if (site) return false;
+  return true;
+}
 
 // Вход в Claude: окно консоли с `claude auth login` (OAuth в браузере); логин общий с Claude Code
 function login(kind) {
   fs.mkdirSync(WORK_DIR, { recursive: true });
-  const exe = findClaudeExe() || 'claude';
+  const exe = findClaudeExe();
+  if (!exe || !fs.existsSync(exe)) throw new Error('Claude CLI не найден');
   const flag = kind === 'console' ? '--console' : '--claudeai';
   if (process.platform === 'win32') {
-    spawn('cmd.exe', ['/c', 'start', '"Вход в Claude"', 'cmd', '/k', `"${exe}" auth login ${flag}`], { detached: true, stdio: 'ignore', windowsVerbatimArguments: true, cwd: WORK_DIR }).unref();
+    if (/[&|<>^%!"\r\n]/.test(exe)) throw new Error('Недопустимый путь к Claude CLI');
+    spawn(exe, ['auth', 'login', flag], { detached: true, stdio: 'ignore', shell: false, windowsHide: false, cwd: WORK_DIR }).unref();
   } else {
-    spawn(exe, ['auth', 'login', flag], { detached: true, stdio: 'ignore' }).unref();
+    spawn(exe, ['auth', 'login', flag], { detached: true, stdio: 'ignore', shell: false, cwd: WORK_DIR }).unref();
   }
 }
 
@@ -899,8 +975,12 @@ function probeAuth() {
 
 async function handleAi(req, res, url) {
   const p = url.pathname;
+  if (p === '/ai/oauth/openrouter/callback' && req.method === 'GET') {
+    return handleOpenRouterCallback(res, url);
+  }
+  if (!isSameOriginReq(req)) return json(res, 403, { error: 'Cross-origin request denied' });
   if (p === '/ai/events') {
-    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive' });
+    res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Content-Type-Options': 'nosniff' });
     res.write(`data: ${JSON.stringify({ type: 'hello', authStatus })}\n\n`);
     clients.add(res);
     const ping = setInterval(() => res.write(': ping\n\n'), 20000);
@@ -908,11 +988,12 @@ async function handleAi(req, res, url) {
     return;
   }
   if (p === '/ai/log') return json(res, 200, log);
-  if (p === '/ai/oauth/openrouter/callback' && req.method === 'GET') {
-    return handleOpenRouterCallback(res, url);
-  }
   if (req.method !== 'POST') return json(res, 405, { error: 'POST only' });
-  const body = await readJson(req).catch(() => ({}));
+  let body;
+  try { body = await readJson(req); } catch (e) {
+    if (e && e.statusCode === 413) return json(res, 413, { error: 'Payload too large' });
+    return json(res, 400, { error: 'Invalid JSON' });
+  }
   try {
     switch (p) {
       case '/ai/status': {

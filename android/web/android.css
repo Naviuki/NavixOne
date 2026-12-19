@@ -6,6 +6,7 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 
 /* «Картинка в картинке» (MainActivity): в маленьком окне — только видео, без кнопок плеера, тостов и окон */
 .android-pip .player-overlay > :not(.player-stage),
+.android-pip .player-controls, .android-pip .skip-row,
 .android-pip .player-stage > :not(video),
 .android-pip #toast, .android-pip .backdrop,
 .android-pip #quick-continue, .android-pip #quick-strip { display: none !important; }
@@ -26,7 +27,8 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
    кнопки, пропуск опенинга и индикаторы перемотки — в стороне от него */
 .android .player-overlay:not(.mini) .player-top { padding: calc(10px + var(--cut-t, 0px)) calc(14px + var(--cut-r, 0px)) 10px calc(14px + var(--cut-l, 0px)); }
 .android .player-overlay:not(.mini) .player-controls { padding: 34px calc(16px + var(--cut-r, 0px)) calc(10px + var(--cut-b, 0px)) calc(16px + var(--cut-l, 0px)); }
-.android .player-overlay:not(.mini) .skip-row { right: calc(24px + var(--cut-r, 0px)); }
+.android .player-overlay:not(.mini)[data-p-bottom="mobile"] .player-controls { padding-top: 12px; }
+.android .player-overlay:not(.mini) .skip-row { margin-right: calc(20px + var(--cut-r, 0px)); margin-left: calc(20px + var(--cut-l, 0px)); }
 .android .seek-ind.left { left: calc(48px + var(--cut-l, 0px)); }
 .android .seek-ind.right { right: calc(48px + var(--cut-r, 0px)); }
 
@@ -36,6 +38,19 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 /* Шапка прячется при прокрутке вниз (hidebar.js, как в Anixart): уезжает вверх, прилипшее под ней (вкладки, чипы
    серий, поле комментария, разделы настроек — top: --stick-top в app.css) поднимается к верху экрана. Движение —
    hidebar.js (одно на всех, transform), не transition: переход top отставал от шапки, и между ними мелькала щель */
+.android:not([data-nav="top"]) #viewport .screen .appbar {
+  height: auto;
+  min-height: calc(var(--appbar-h, 48px) + max(var(--cut-t, 0px), var(--garland-safe, 0px)));
+  padding-top: max(var(--cut-t, 0px), var(--garland-safe, 0px));
+}
+.android:not([data-nav="top"]) #viewport {
+  --stick-top: calc(var(--appbar-h, 48px) + max(var(--cut-t, 0px), var(--garland-safe, 0px)));
+}
+.android.has-garland[data-nav="top"] #topnav {
+  height: auto;
+  min-height: calc(48px + max(var(--cut-t, 0px), var(--garland-safe, 0px)));
+  padding-top: max(var(--cut-t, 0px), var(--garland-safe, 0px));
+}
 .android.bar-hidden #viewport { --stick-top: 0px; }
 .android.bar-hidden #viewport .screen .appbar { transform: translateY(-100%); }
 
@@ -110,7 +125,5 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
   right: var(--cut-r, 0px);
   bottom: var(--cut-b, 0px);
 }
-.android .screen[data-screen="settings"] .appbar::before {
-  will-change: transform;
-}
+
 

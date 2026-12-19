@@ -463,7 +463,7 @@ async function profileView(id, { fromMain = false, blog = null, cover = '', anim
         h('div', { class: 'name' },
           h('span', null, p.login),
           p.is_verified ? icon('ic_verified', 'sm verified') : null,
-          p.badge?.image_url ? h('img', { src: p.badge.image_url, alt: '', width: 24, height: 24, referrerpolicy: 'no-referrer', class: 'profile-badge-img' }) : null),
+          p.badge?.image_url ? h('img', { src: p.badge.image_url, alt: '', width: 24, height: 24, referrerpolicy: 'no-referrer', class: 'profile-badge-img', onerror: (e) => e.currentTarget.remove() }) : null),
         h('div', { class: 'profile-status muted' }, p.status || 'Статус не установлен'),
         h('div', { class: 'profile-meta muted' },
           h('span', { class: 'profile-rep', title: 'Уровень репутации пользователя' }, icon('ic_stars', 'xs'), ` ${p.rating_score ?? 0}`),

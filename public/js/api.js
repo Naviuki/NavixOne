@@ -175,6 +175,7 @@ const READ_POST_RE = /^(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+
 const RETRY_POST_RE = /^(filter\/|discover\/|search\/|channel\/all\/|channel\/\d+\/article\/all\/|auth\/qr\/)/;
 // Мутирующие GET-эндпоинты бекенда Anixart (никогда не кэшируются и сбрасывают короткий кэш)
 const MUTATING_GET_RE = /(?:^|\/)(add|delete|edit|vote|pin|unpin|read|send|remove|hide|random|blocklist\/(add|remove)|subscribe|unsubscribe)(?:\/|$)/;
+const NO_CACHE_GET_RE = /^(?:notification\/|profile\/preference\/notification\/|auth\/qr\/)/;
 const LONG_TTL_RE = /^(config\/toggles|schedule|type\/all|episode\/\d+)/;
 
 const inflightReq = new Map();
@@ -190,7 +191,7 @@ function invalidateRespCache() {
 }
 
 function isCacheableRead(method, cleanPath) {
-  if (method === 'GET') return !MUTATING_GET_RE.test(cleanPath);
+  if (method === 'GET') return !MUTATING_GET_RE.test(cleanPath) && !NO_CACHE_GET_RE.test(cleanPath);
   if (method === 'POST') return READ_POST_RE.test(cleanPath);
   return false;
 }
@@ -201,7 +202,7 @@ function cacheTtlFor(cleanPath) {
   return 18000;
 }
 
-async function request(method, path, { query = {}, body, form, json, apiVersion, withToken = true, noCache = false } = {}) {
+async function request(method, path, { query = {}, body, form, json, apiVersion, withToken = true, noCache = false, timeout, signal } = {}) {
   const cleanPath = path.replace(/^\//, '');
   const params = { ...query };
   if (withToken && auth.token && params.token === undefined) params.token = auth.token;
@@ -225,12 +226,15 @@ async function request(method, path, { query = {}, body, form, json, apiVersion,
   const cacheable = !noCache && isCacheableRead(method, cleanPath);
   const retryable = method === 'GET' || RETRY_POST_RE.test(cleanPath);
   const cacheKey = cacheable ? `${method}|${url}|${apiVersion || ''}|${typeof payload === 'string' ? payload : ''}` : null;
+  const timeoutMs = Number.isFinite(timeout) ? timeout : (body instanceof FormData ? 25000 : 15000);
 
   if (!cacheable && !cleanPath.startsWith('auth/qr/')) invalidateRespCache();
 
   if (cacheKey) {
     const hit = respCache.get(cacheKey);
     if (hit && Date.now() - hit.at < hit.ttl) {
+      respCache.delete(cacheKey);
+      respCache.set(cacheKey, hit);
       return hit.data;
     }
     if (hit) respCache.delete(cacheKey);
@@ -239,8 +243,15 @@ async function request(method, path, { query = {}, body, form, json, apiVersion,
   const exec = async () => {
     const maxAttempts = retryable ? 3 : 1;
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
+      const ac = new AbortController();
+      const onOuterAbort = () => ac.abort(signal?.reason);
+      if (signal) {
+        if (signal.aborted) throw signal.reason || new DOMException('Aborted', 'AbortError');
+        signal.addEventListener('abort', onOuterAbort, { once: true });
+      }
+      const tm = timeoutMs > 0 ? setTimeout(() => ac.abort(new DOMException('Request timeout', 'TimeoutError')), timeoutMs) : 0;
       try {
-        const r = await fetch(url, { method, headers, body: payload });
+        const r = await fetch(url, { method, headers, body: payload, signal: ac.signal });
         const text = await r.text();
         let data;
         try { data = text ? JSON.parse(text) : {}; } catch { data = { raw: text }; }
@@ -261,11 +272,15 @@ async function request(method, path, { query = {}, body, form, json, apiVersion,
         }
         return out;
       } catch (e) {
+        if (signal?.aborted) throw e;
         if (retryable && attempt + 1 < maxAttempts && !(e instanceof ApiError)) {
           await new Promise((ok) => setTimeout(ok, attempt === 0 ? 250 : 650));
           continue;
         }
         throw e;
+      } finally {
+        clearTimeout(tm);
+        if (signal) signal.removeEventListener('abort', onOuterAbort);
       }
     }
   };
@@ -418,10 +433,10 @@ export const A = {
   statusEdit: (status) => api.post('profile/preference/status/edit', { status }),
   changePassword: (current, next) => api.form('profile/preference/password/change', { current, new: next }),
   // notifications
-  notifCount: () => api.get('notification/count'),
-  notifAll: (page) => api.get(`notification/all/${page}`),
-  notifRead: () => api.get('notification/read'),
-  notifDeleteAll: () => api.get('notification/delete/all'),
+  notifCount: () => api.get('notification/count', undefined, { noCache: true }),
+  notifAll: (page) => api.get(`notification/all/${page}`, undefined, { noCache: true }),
+  notifRead: () => api.get('notification/read', undefined, { noCache: true }),
+  notifDeleteAll: () => api.get('notification/delete/all', undefined, { noCache: true }),
   // feed / channels / articles
   feed: (page, channelId, date = 0) => api.get(`feed/all/${page}`, { channel_id: channelId, date }),
   latestArticles: (page) => api.get(`feed/latest/all/${page}`),
@@ -609,6 +624,19 @@ window.addEventListener('auth-changed', () => {
 export function forgetRecent() {
   recent.clear(); relPrefetch.clear(); reads.clear(); inflight.clear();
   respCache.clear(); swrClearAll();
+}
+export function forgetNotificationsCache() {
+  for (const k of reads.keys()) { if (k.startsWith('notifications:')) reads.delete(k); }
+  for (const k of inflight.keys()) { if (k.startsWith('notifications:')) inflight.delete(k); }
+  for (const k of respCache.keys()) { if (k.includes('/api/notification/')) respCache.delete(k); }
+  try {
+    const drop = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(SWR_PREFIX) && k.includes('.notifications:')) drop.push(k);
+    }
+    for (const k of drop) localStorage.removeItem(k);
+  } catch { /* ignore */ }
 }
 
 export default api;

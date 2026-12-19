@@ -140,6 +140,23 @@ function sanitizeSkipMarks(skip, duration = 0) {
   return opening || ending ? { opening, ending } : null;
 }
 
+function pickEnding(candidates, duration = 0) {
+  if (!candidates.length) return null;
+  const d = Number(duration);
+  const hasDur = Number.isFinite(d) && d > 60;
+  const edStartFloor = hasDur ? Math.max(90, d * 0.48) : 600;
+  const inEndZone = candidates.filter((r) => r.start >= edStartFloor);
+  if (!inEndZone.length) return null;
+  const scoreEd = (r) => {
+    const dur = rangeDuration(r);
+    const idealBonus = dur >= 75 && dur <= 105 ? 200 : dur >= 55 && dur <= 130 ? 110 : dur >= 40 ? 40 : 0;
+    // Избегаем коротких анонсов следующей серии (15–30 с) после настоящего эндинга
+    const previewPenalty = (dur < 38 && inEndZone.length > 1) ? -120 : 0;
+    return idealBonus + previewPenalty + dur;
+  };
+  return inEndZone.slice().sort((a, b) => scoreEd(b) - scoreEd(a))[0];
+}
+
 function classifySkipRanges(ranges, duration = 0) {
   const list = (ranges || []).filter(Boolean).slice().sort((a, b) => a.start - b.start);
   if (!list.length) return null;
@@ -149,10 +166,9 @@ function classifySkipRanges(ranges, duration = 0) {
   const edStartFloor = hasDur ? Math.max(90, d * 0.52) : 600;
 
   if (list.length >= 3) {
-    const last = list[list.length - 1];
-    const hasEnding = last.start >= edStartFloor;
-    const ending = hasEnding ? last : null;
-    const beforeEnd = hasEnding ? list.slice(0, -1) : list;
+    // Выбираем лучший эндинг во второй половине (не путая с коротким анонсом после ED)
+    const ending = pickEnding(list.slice(1), d);
+    const beforeEnd = ending ? list.filter((r) => r !== ending && r.end <= ending.start + 5) : list;
     const op = pickOpening(beforeEnd, d);
     const intro = beforeEnd.find((r) => r !== op && isVoiceoverIntro(r, d));
     const opening = mergeIntroWithOpening(intro, op);
@@ -178,15 +194,18 @@ function classifySkipRanges(ranges, duration = 0) {
   return sanitizeSkipMarks(only.start >= edStartFloor ? { opening: null, ending: only } : { opening: only, ending: null }, d);
 }
 
-// Kodik: parseSkipButton("1:49-3:19,23:32-25:13", "anime"), skip_button / skipButton в JS/JSON плеера
+// Kodik: parseSkipButton("1:49-3:19,23:32-25:13", "anime"), skip_button / skip_times в JS/JSON,
+// секунды ("109-199,1412-1513"), data-skip атрибуты и JSON-массивы [{start/from, end/to, type}]
 function parseKodikSkipButton(html, duration = 0) {
   const src = String(html || '');
   if (!src) return null;
 
-  const rangeListRe = /(\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*[-–—]\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:\s*[,;]\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?\s*[-–—]\s*\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?)*)/;
+  const numOrClock = '(?:\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)';
+  const rangeListRe = new RegExp(`(${numOrClock}\\s*[-–—]\\s*${numOrClock}(?:\\s*[,;]\\s*${numOrClock}\\s*[-–—]\\s*${numOrClock})*)`);
   const m = src.match(/parseSkipButton\(\s*["']([^"']*)["']\s*(?:,\s*["'][^"']*["'])?\s*\)/)
     || src.match(new RegExp(`["']?skip_?button["']?\\s*[:=]\\s*["']${rangeListRe.source}["']`, 'i'))
-    || src.match(new RegExp(`["']?skip_?times?["']?\\s*[:=]\\s*["']${rangeListRe.source}["']`, 'i'));
+    || src.match(new RegExp(`["']?skip_?times?["']?\\s*[:=]\\s*["']${rangeListRe.source}["']`, 'i'))
+    || src.match(new RegExp(`data-skip(?:-button|-times)?=["']${rangeListRe.source}["']`, 'i'));
 
   if (m && m[1] && m[1].trim()) {
     const ranges = m[1].trim().split(/[,;]+/).map((part) => {
@@ -195,6 +214,39 @@ function parseKodikSkipButton(html, duration = 0) {
     }).filter(Boolean);
     const classified = classifySkipRanges(ranges, duration);
     if (classified) return classified;
+  }
+
+  // JSON-массив: skip_times / skipTimes / skip: [{from, to, type}, ...]
+  const arrM = src.match(/["']?(?:skip_?times?|skip)["']?\s*:\s*(\[\s*\{[\s\S]{5,1200}?\}\s*\])/i);
+  if (arrM && arrM[1]) {
+    try {
+      const items = JSON.parse(arrM[1]);
+      if (Array.isArray(items) && items.length) {
+        let opening = null;
+        let ending = null;
+        const generic = [];
+        for (const it of items) {
+          const r = rangeFromUnknown(it);
+          if (!r) continue;
+          const kind = String(it?.type || it?.skipType || it?.kind || it?.title || '').toLowerCase();
+          if (/(?:^|\b)(?:op|opening|mixed-op)(?:\b|$)|опенинг|заставк/.test(kind)) {
+            if (!opening || rangeDuration(r) > rangeDuration(opening)) opening = r;
+          } else if (/(?:^|\b)(?:ed|ending|mixed-ed)(?:\b|$)|эндинг|концовк|титры/.test(kind)) {
+            if (!ending || rangeDuration(r) > rangeDuration(ending)) ending = r;
+          } else {
+            generic.push(r);
+          }
+        }
+        if (opening || ending) {
+          const res = sanitizeSkipMarks({ opening, ending }, duration);
+          if (res) return res;
+        }
+        if (generic.length) {
+          const res = classifySkipRanges(generic, duration);
+          if (res) return res;
+        }
+      }
+    } catch { /* невалидный JSON фрагмент */ }
   }
 
   // Запасной вариант: явные JSON-поля opening / ending в конфиге плеера
@@ -225,9 +277,8 @@ function median(arr) {
 }
 
 // Если у свежей серии ещё нет своих меток, но минимум у 3 серий того же релиза
-// эндинг стоит в одном и том же месте от конца (разброс <= 8 с) — безопасно выводим эндинг.
-// Опенинг так не угадываем: длина пролога до опенинга меняется от серии к серии.
-function inferConsistentEnding(episodes) {
+// эндинг стоит в одном и том же месте от конца (разброс <= 10 с) — безопасно выводим эндинг.
+function inferConsistentEnding(episodes, minSamples = 3) {
   const samples = [];
   for (const o of episodes || []) {
     const dur = Number(o?.duration) || 0;
@@ -238,16 +289,102 @@ function inferConsistentEnding(episodes) {
     if (len < ED_MIN_DURATION || len > ED_MAX_DURATION) continue;
     samples.push({ fromEnd: dur - sk.ending.start, len, dur });
   }
-  if (samples.length < 3) return null;
+  if (samples.length < minSamples) return null;
   const fromEnds = samples.map((x) => x.fromEnd);
   const lens = samples.map((x) => x.len);
   const durs = samples.map((x) => x.dur);
-  if (Math.max(...fromEnds) - Math.min(...fromEnds) > 8) return null;
-  if (Math.max(...lens) - Math.min(...lens) > 8) return null;
+  if (Math.max(...fromEnds) - Math.min(...fromEnds) > 10) return null;
+  if (Math.max(...lens) - Math.min(...lens) > 10) return null;
   return {
     fromEnd: Math.round(median(fromEnds) * 10) / 10,
     len: Math.round(median(lens) * 10) / 10,
     duration: Math.round(median(durs)),
+  };
+}
+
+// Строгий вывод опенинга: только если >= 4 серий имеют фиксированный опенинг
+// (разброс начала <= 2.5 с, длины <= 3 с и общей длительности <= 6 с).
+function inferConsistentOpening(episodes, minSamples = 4) {
+  const samples = [];
+  for (const o of episodes || []) {
+    const dur = Number(o?.duration) || 0;
+    if (dur <= 180) continue;
+    const sk = skipFromLibriaEpisode(o);
+    if (!sk?.opening) continue;
+    const len = sk.opening.end - sk.opening.start;
+    if (len < OP_MIN_DURATION || len > OP_MAX_DURATION) continue;
+    samples.push({ start: sk.opening.start, len, dur });
+  }
+  if (samples.length < minSamples) return null;
+  const starts = samples.map((x) => x.start);
+  const lens = samples.map((x) => x.len);
+  const durs = samples.map((x) => x.dur);
+  if (Math.max(...starts) - Math.min(...starts) > 2.5) return null;
+  if (Math.max(...lens) - Math.min(...lens) > 3) return null;
+  if (Math.max(...durs) - Math.min(...durs) > 6) return null;
+  return {
+    start: Math.round(median(starts) * 10) / 10,
+    len: Math.round(median(lens) * 10) / 10,
+    duration: Math.round(median(durs)),
+  };
+}
+
+function fnv1aHex(str) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return h.toString(16).padStart(8, '0');
+}
+
+// Проверяет, совпадают ли два интервала по началу и длительности в пределах допуска
+function rangesAgree(a, b, tolStart = 2.5, tolLen = 3.0) {
+  if (!a || !b) return false;
+  const lenA = rangeDuration(a);
+  const lenB = rangeDuration(b);
+  return Math.abs(a.start - b.start) <= tolStart && Math.abs(lenA - lenB) <= tolLen;
+}
+
+// Проверка общего мастера серии: если OP/ED длительности и интервал между OP и ED совпадают,
+// возвращаем постоянный сдвиг delta (например, бампер русской озвучки), иначе null.
+function verifySpanOffset(a, b, tolLen = 2.8, tolSpan = 3.5) {
+  if (!a?.opening || !a?.ending || !b?.opening || !b?.ending) return null;
+  const opLenA = rangeDuration(a.opening);
+  const opLenB = rangeDuration(b.opening);
+  const edLenA = rangeDuration(a.ending);
+  const edLenB = rangeDuration(b.ending);
+  if (Math.abs(opLenA - opLenB) > tolLen || Math.abs(edLenA - edLenB) > tolLen) return null;
+  const spanA = a.ending.start - a.opening.end;
+  const spanB = b.ending.start - b.opening.end;
+  if (Math.abs(spanA - spanB) > tolSpan) return null;
+  const dOp = b.opening.start - a.opening.start;
+  const dEd = b.ending.start - a.ending.start;
+  if (Math.abs(dOp - dEd) > 3.0) return null;
+  const delta = Math.round(((dOp + dEd) / 2) * 10) / 10;
+  return (delta >= -15 && delta <= 48) ? delta : null;
+}
+
+// Детерминированная контрольная сумма и проверка инвариантов пары OP/ED относительно длительности серии
+function computeSkipChecksum(skip, duration = 0) {
+  const s = sanitizeSkipMarks(skip, duration);
+  if (!s) return { valid: false, checksum: null, opLen: 0, edLen: 0, gap: null };
+  const q = (v) => (v == null ? 'x' : String(Math.round(Number(v))));
+  const d = Number(duration) > 60 ? Math.round(Number(duration)) : 0;
+  const opLen = s.opening ? Math.round(rangeDuration(s.opening)) : 0;
+  const edLen = s.ending ? Math.round(rangeDuration(s.ending)) : 0;
+  const gap = (s.opening && s.ending) ? Math.round(s.ending.start - s.opening.end) : null;
+  const canonical = [
+    'op', s.opening ? `${q(s.opening.start)}-${q(s.opening.end)}` : 'none',
+    'ed', s.ending ? `${q(s.ending.start)}-${q(s.ending.end)}` : 'none',
+    'd', String(d),
+  ].join('|');
+  return {
+    valid: true,
+    checksum: fnv1aHex(canonical),
+    opLen,
+    edLen,
+    gap,
   };
 }
 
@@ -259,5 +396,9 @@ module.exports = {
   mergeIntroWithOpening,
   sanitizeSkipMarks,
   inferConsistentEnding,
+  inferConsistentOpening,
+  rangesAgree,
+  verifySpanOffset,
+  computeSkipChecksum,
 };
 

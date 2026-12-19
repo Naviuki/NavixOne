@@ -41,6 +41,11 @@ function pruneJunkFiles(dir) {
     } else {
       const n = ent.name.toLowerCase();
       if (n.endsWith('.map') || n.endsWith('.d.ts') || n.endsWith('.d.mts') || n.endsWith('.d.cts') || n.endsWith('.ts')
+        || n.endsWith('.tsbuildinfo') || n.endsWith('.pdb') || n.endsWith('.lib') || n.endsWith('.exp')
+        || n.endsWith('.obj') || n.endsWith('.o') || n.endsWith('.c') || n.endsWith('.cc') || n.endsWith('.cpp')
+        || n.endsWith('.h') || n.endsWith('.hpp') || n.endsWith('.gyp') || n.endsWith('.gypi')
+        || n === 'makefile' || n === 'tsconfig.json' || n === '.eslintrc' || n === '.eslintrc.json'
+        || n === '.eslintrc.js' || n === '.prettierrc' || n === '.prettierrc.json'
         || n === 'readme.md' || n === 'changelog.md' || n === 'history.md' || n === 'contributing.md') {
         freed += sizeOf(full);
         rmSafe(full);

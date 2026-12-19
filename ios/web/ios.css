@@ -23,12 +23,12 @@ html {
 
 .ios #viewport .screen .appbar {
   height: auto;
-  padding-top: var(--safe-t);
-  min-height: calc(var(--appbar-h, 48px) + var(--safe-t));
+  padding-top: max(var(--safe-t), var(--garland-safe, 0px));
+  min-height: calc(var(--appbar-h, 48px) + max(var(--safe-t), var(--garland-safe, 0px)));
 }
 
 .ios #viewport {
-  --stick-top: calc(var(--appbar-h, 48px) + var(--safe-t));
+  --stick-top: calc(var(--appbar-h, 48px) + max(var(--safe-t), var(--garland-safe, 0px)));
   padding-left: var(--safe-l);
   padding-right: var(--safe-r);
   overscroll-behavior-y: contain;
@@ -46,8 +46,8 @@ html {
 }
 
 .ios[data-nav="top"] #topnav {
-  padding-top: var(--safe-t);
-  min-height: calc(48px + var(--safe-t));
+  padding-top: max(var(--safe-t), var(--garland-safe, 0px));
+  min-height: calc(48px + max(var(--safe-t), var(--garland-safe, 0px)));
   height: auto;
 }
 .ios[data-nav="top"] #viewport .screen .appbar {
@@ -85,7 +85,8 @@ html {
 .ios .player-overlay:not(.mini) .player-controls {
   padding: 34px calc(16px + var(--safe-r)) calc(10px + var(--safe-b)) calc(16px + var(--safe-l));
 }
-.ios .player-overlay:not(.mini) .skip-row { right: calc(24px + var(--safe-r)); }
+.ios .player-overlay:not(.mini)[data-p-bottom="mobile"] .player-controls { padding-top: 12px; }
+.ios .player-overlay:not(.mini) .skip-row { margin-right: calc(20px + var(--safe-r)); margin-left: calc(20px + var(--safe-l)); }
 .ios .seek-ind.left { left: calc(48px + var(--safe-l)); }
 .ios .seek-ind.right { right: calc(48px + var(--safe-r)); }
 .ios .player-overlay:not(.mini) .player-stage { touch-action: none; }
@@ -150,7 +151,5 @@ html {
   right: var(--safe-r, 0px);
   bottom: var(--safe-b, 0px);
 }
-.ios .screen[data-screen="settings"] .appbar::before {
-  will-change: transform;
-}
+
 

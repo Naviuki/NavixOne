@@ -1,5 +1,5 @@
-import { h, icon, centerEmpties } from './ui.js';
-import { A, auth } from './api.js';
+import { h, icon, centerEmpties, toast } from './ui.js';
+import { A, auth, forgetRecent } from './api.js';
 import { loadStrings, t, prefs, applyTheme } from './store.js';
 import { initRouter, switchTab, navigate, TABS, resetAllTabs, backTab } from './router.js';
 import { warmCoreScreens } from './screens/index.js';
@@ -13,11 +13,11 @@ import { initLinks } from './links.js';
 import { initPush } from './push.js';
 import { initSync } from './sync.js'; // история просмотра — общая для ПК и телефона
 import { hideBarOnScroll } from './hidebar.js';
-import { initLayout, measureBars, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics, getNavLayout } from './layout.js';
+import {
+  initLayout, measureBars, syncDockIndicator, getVisibleNavTabs, syncViewportMetrics, getNavLayout,
+  applyLayout, applyGlass, applyNavSize, applyCardSize, applyUiScale, applyAnimations,
+} from './layout.js';
 import { initTvNavigation } from './tv.js';
-import { initWinter } from './winter.js';
-import { initQuickContinue } from './quick-continue.js';
-import { initQuickStrip } from './quick-strip.js';
 
 let activeTab = '';
 let lastNotifCount = 0;
@@ -150,7 +150,7 @@ async function main() {
     if (e.detail > 1 && was && (was === el || !was.isConnected) && !e.target.closest('.player-overlay, input, textarea, select, [contenteditable]')) { e.stopPropagation(); e.preventDefault(); }
   }, true);
   document.addEventListener('animationend', (e) => {
-    if (/^(content-in|screen-fade|screen-forward|screen-back)$/.test(e.animationName) && !e.target.classList.contains('screen')) e.target.classList.add('appeared');
+    if (/^(content-in|card-in|screen-fade|screen-forward|screen-back)$/.test(e.animationName) && !e.target.classList.contains('screen')) e.target.classList.add('appeared');
   }, true);
   await loadStrings();
   initLayout(); // стиль панели, Жидкое стекло, масштаб, размер карточек и режим Android TV — до сборки кнопок
@@ -183,6 +183,7 @@ async function main() {
   });
 
   // Мягкое обновление метрик и перерисовка при возврате окна из фона (Web / Desktop / Mobile)
+  let lastBadgeSync = 0;
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       requestAnimationFrame(() => {
@@ -190,22 +191,29 @@ async function main() {
         measureBars();
         syncDockIndicator(false);
       });
+      const now = Date.now();
+      if (now - lastBadgeSync >= 20000) {
+        lastBadgeSync = now;
+        refreshNotifBadge();
+      }
     }
   });
 
   initLinks(); // ссылки на Anixart — в приложении (links.js)
-  initQuickContinue(); // плавающая панель «Продолжить просмотр»
-  initQuickStrip(); // адаптивная быстрая лента закладок (широкие и горизонтальные экраны)
   if (MOBILE && window.anixartNative?.onDeepLink) {
     const diag = (u) => { if (/^(?:anixdesktop|navix):\/\/upscale-diag/.test(u || '')) import('./upscale/diag.js').then((m) => m.runDiag()).catch((e) => window.__anixLog?.(`diag: ${e && e.message}`)); };
     window.anixartNative.onDeepLink(diag); launchLink().then(diag);
   }
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 120));
-  // Фоновые подсистемы стартуют после первой отрисовки — первый экран появляется мгновенно
+  // Фоновые подсистемы и некритичные панели подгружаются после первой отрисовки — первый экран появляется мгновенно
   requestAnimationFrame(() => {
     A.toggles().then((tg) => { prefs.applyToggles(tg); window.__toggles = tg; }).catch(() => {});
     refreshNotifBadge();
-    initWinter(); // автоматическое зимнее оформление (1 декабря — 31 января)
+    import('./quick-continue.js').then((m) => m.initQuickContinue()).catch(() => {});
+    import('./quick-strip.js').then((m) => m.initQuickStrip()).catch(() => {});
+    if (!prefs.get('ECONOMY_MODE') && !prefs.get('REDUCED_FX') && prefs.get('SEASON_MODE') !== 'off' && prefs.get('WINTER_MODE') !== 'off') {
+      import('./winter.js').then((m) => m.initWinter()).catch(() => {});
+    }
     initPush(); // телефон: уведомления Anixart системными (push.js)
     try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
   });
@@ -215,6 +223,9 @@ async function main() {
       preloadLottie(); // анимации интерфейса — заранее, в простое
     }
     preloadIcons(); // иконки страницы аниме и шапок — заранее
+    if (!MOBILE && !window.anixartNative) {
+      import('./sw-register.js').then((m) => m.initServiceWorker()).catch(() => {}); // кэш только для веб-версии
+    }
   });
   setTimeout(startupUpdateCheck, 2200); // вышла ли новая версия — когда первый экран загрузился (update.js)
   setInterval(refreshNotifBadge, 120000);
@@ -251,6 +262,59 @@ function preloadIcons() {
   };
   pump();
 }
+
+// Мгновенное применение изменений настроек между вкладками/окнами и при возврате эффектов без перезапуска
+const maybeLoadWinter = () => {
+  if (!prefs.get('ECONOMY_MODE') && !prefs.get('REDUCED_FX') && prefs.get('SEASON_MODE') !== 'off' && prefs.get('WINTER_MODE') !== 'off') {
+    import('./winter.js').then((m) => m.initWinter()).catch(() => {});
+  }
+};
+const maybeLoadLottie = () => {
+  if (!prefs.get('ECONOMY_MODE') && !prefs.get('REDUCED_FX') && prefs.get('UI_ANIMATIONS') !== false) {
+    preloadLottie();
+  }
+};
+window.addEventListener('effects-changed', () => { maybeLoadWinter(); maybeLoadLottie(); });
+window.addEventListener('animations-changed', () => { maybeLoadLottie(); });
+window.addEventListener('pref-storage-changed', (e) => {
+  const k = e.detail?.key || '*';
+  const all = k === '*';
+  if (all || k === 'ECONOMY_MODE') {
+    const on = !!prefs.get('ECONOMY_MODE');
+    document.documentElement.classList.toggle('economy', on);
+    window.dispatchEvent(new CustomEvent('animations-changed', { detail: { enabled: !on && prefs.get('UI_ANIMATIONS') !== false } }));
+    window.dispatchEvent(new CustomEvent('effects-changed', { detail: { economy: on } }));
+  }
+  if (all || k === 'REDUCED_FX') {
+    const on = !!prefs.get('REDUCED_FX');
+    document.documentElement.classList.toggle('reduced-fx', on);
+    try { localStorage.setItem('anixart.reducedfx.resolved', on ? '1' : '0'); } catch { /* ignore */ }
+    window.dispatchEvent(new CustomEvent('effects-changed', { detail: { reducedFx: on } }));
+  }
+  if (all || k === 'UI_ANIMATIONS') applyAnimations();
+  if (all || k.startsWith('GLASS_')) applyGlass();
+  if (all || k === 'NAV_LAYOUT' || k === 'TV_MODE' || k === 'COMPACT_NAV') applyLayout();
+  if (all || k === 'NAV_SIZE' || k === 'NAV_SCALE') applyNavSize();
+  if (all || k === 'CARD_SIZE' || k === 'CARD_SCALE') applyCardSize();
+  if (all || k === 'UI_SCALE') applyUiScale();
+  if (all || k === 'NAV_HIDDEN_TABS' || k === 'NAV_ORDER' || k === 'NAV_CUSTOM_ORDER') rebuildAllNavs();
+  if (all || k === 'VIEW_TYPE') window.dispatchEvent(new CustomEvent('view-type-changed', { detail: { viewType: prefs.get('VIEW_TYPE') || 0 } }));
+  if (all || k === 'TV_HINTS') {
+    document.documentElement.classList.toggle('no-tv-hints', prefs.get('TV_HINTS') === false);
+    window.dispatchEvent(new CustomEvent('tv-hints-changed'));
+  }
+  if (all || k === 'PLAYER_UI_CONFIG') {
+    import('./player-ui.js').then((m) => window.dispatchEvent(new CustomEvent('player-ui-changed', { detail: m.getPlayerUi() }))).catch(() => {});
+  }
+  if (all || k === 'SEASON_MODE' || k === 'WINTER_MODE') maybeLoadWinter();
+  if (all || k === 'FORCE_SHOULD_USE_MIRROR_URLS') {
+    forgetRecent();
+    window.dispatchEvent(new CustomEvent('mirror-changed', { detail: { enabled: !!prefs.get('FORCE_SHOULD_USE_MIRROR_URLS') } }));
+  }
+});
+window.addEventListener('sw-updated', () => {
+  toast('Обновление загружено — новые модули уже активны', { ok: true, ms: 3400 });
+});
 
 window.addEventListener('auth-changed', () => { resetAllTabs(); refreshNotifBadge(); });
 window.addEventListener('notifications-read', () => paintNotifBadge(0));

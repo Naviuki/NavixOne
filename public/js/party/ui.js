@@ -39,7 +39,8 @@ function bubble({ ava, title, text, cls = '' }) {
 function chatBubble(m) {
   if (m.me || (chatVisible() && document.hasFocus())) return;
   const who = party.room ? present().find((p) => p.id === m.from) : null;
-  const ava = who?.avatar ? h('img', { src: who.avatar, referrerpolicy: 'no-referrer', alt: '' }) : h('span', { class: 'ava' }, (m.name || '?').slice(0, 1).toUpperCase());
+  const avaFallback = () => h('span', { class: 'ava' }, (m.name || '?').slice(0, 1).toUpperCase());
+  const ava = who?.avatar ? h('img', { src: who.avatar, referrerpolicy: 'no-referrer', alt: '', onerror: (e) => e.currentTarget.replaceWith(avaFallback()) }) : avaFallback();
   bubble({ ava, title: m.name, text: m.text });
 }
 // Права хоста перешли: новому хосту — заметное «Вы теперь хост», остальным — кто теперь хост
@@ -57,7 +58,8 @@ function noticeBubble(n) {
   if (chatVisible() && matchMedia('(max-width: 600px)').matches) return;
   const who = party.room ? present().find((p) => p.id === n.from) : null;
   const src = n.avatar ?? who?.avatar;
-  const ava = src ? h('img', { src, referrerpolicy: 'no-referrer', alt: '' }) : h('span', { class: 'ava' }, (n.who || '?').slice(0, 1).toUpperCase());
+  const avaFallback = () => h('span', { class: 'ava' }, (n.who || '?').slice(0, 1).toUpperCase());
+  const ava = src ? h('img', { src, referrerpolicy: 'no-referrer', alt: '', onerror: (e) => e.currentTarget.replaceWith(avaFallback()) }) : avaFallback();
   bubble({ cls: 'notice', ava, title: n.who, text: n.text });
 }
 // Служебное уведомление совместного просмотра («Код скопирован», «Управляет только хост», ошибки входа…) — той же
@@ -103,7 +105,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
     // https-ссылка: anixdesktop:// мессенджеры не делают кликабельной — страница-переходник (docs/watch) откроет приложение
     const invite = () => copy(`Смотрим аниме вместе в ${APP_NAME}: ${INVITE_URL}#${r.code}\nКод комнаты: ${code}`, 'Приглашение скопировано — отправьте его друзьям');
     const people = present().map((p) => h('div', { class: 'party-member', dataset: { id: p.id } },
-      p.avatar ? h('img', { src: p.avatar, referrerpolicy: 'no-referrer', alt: '' }) : h('span', { class: 'ava' }, (p.name || '?').slice(0, 1).toUpperCase()),
+      p.avatar ? h('img', { src: p.avatar, referrerpolicy: 'no-referrer', alt: '', onerror: (e) => e.currentTarget.replaceWith(h('span', { class: 'ava' }, (p.name || '?').slice(0, 1).toUpperCase())) }) : h('span', { class: 'ava' }, (p.name || '?').slice(0, 1).toUpperCase()),
       h('span', { class: 'grow' }, p.me ? `${p.name} (вы)` : p.name),
       p.id === host ? h('span', { class: 'tag' }, 'хост') : null,
       amHost && !p.me ? h('button', { class: 'btn btn-tonal sm give-host', title: `Отдать права хоста: ${p.name}`, onclick: () => giveHost(p.id) }, 'Сделать хостом') : null));
@@ -111,7 +113,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
     ctrl.onchange = () => setControl(ctrl.checked ? 'all' : 'host');
     const c = s && s.content;
     const now = c ? h('div', { class: 'party-item now link', title: 'Открыть страницу аниме', onclick: () => openReleasePage(c, onClose) },
-      c.image ? h('img', { src: c.image, referrerpolicy: 'no-referrer', alt: '' }) : null,
+      c.image ? h('img', { src: c.image, referrerpolicy: 'no-referrer', alt: '', onerror: (e) => { e.currentTarget.style.opacity = '0'; } }) : null,
       h('div', { class: 'grow' }, h('b', null, c.title), h('small', null, [c.epName, c.dub].filter(Boolean).join(' · '))),
       !inPlayer && !r.player ? h('button', { class: 'icon-btn', title: 'Открыть плеер', onclick: (e) => { e.stopPropagation(); onClose?.(); openContent(c); } }, icon('ic_play', 'sm')) : null)
       : h('div', { class: 'party-hint' }, inPlayer ? 'Серия, которую вы смотрите, включится у всех.' : 'Откройте любую серию во встроенном плеере — она включится у всех.');
@@ -160,7 +162,7 @@ export function roomView({ inPlayer = false, onClose } = {}) {
     const open = (e) => { if (e.target.closest('button') || Date.now() - dragEndAt < 300) return; openReleasePage(c, onClose); };
     return h('div', { class: `party-item link ${amHost ? 'sortable' : ''}`, 'data-id': it.id, title: 'Открыть страницу аниме', onclick: open },
       amHost ? h('span', { class: 'drag', title: 'Перетащите, чтобы поменять порядок' }, icon('ic_drag', 'sm')) : null,
-      c.image ? h('img', { src: c.image, referrerpolicy: 'no-referrer', alt: '' }) : null,
+      c.image ? h('img', { src: c.image, referrerpolicy: 'no-referrer', alt: '', onerror: (e) => { e.currentTarget.style.opacity = '0'; } }) : null,
       h('div', { class: 'grow' }, h('b', null, c.title), h('small', null, [c.epName, c.dub].filter(Boolean).join(' · ')),
         h('small', { class: 'by' }, mine ? 'предложили вы' : `предлагает ${it.byName}`)),
       canControl() ? h('button', { class: 'icon-btn', title: 'Включить для всех сейчас', onclick: () => queuePlay(it.id) }, icon('ic_play', 'sm')) : null,
