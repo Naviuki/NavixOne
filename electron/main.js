@@ -205,8 +205,11 @@ async function createWindow() {
   for (const ev of ['enter-full-screen', 'enter-html-full-screen']) win.on(ev, sendFull(true));
   for (const ev of ['leave-full-screen', 'leave-html-full-screen']) win.on(ev, sendFull(false));
   attachWebQuality(win.webContents);
+  const isAppOrigin = (rawUrl) => {
+    try { return new URL(rawUrl).origin === new URL(serverInfo.url).origin; } catch { return false; }
+  };
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (url.startsWith(serverInfo.url)) return { action: 'allow' };
+    if (isAppOrigin(url)) return { action: 'allow' };
     try {
       const parsed = new URL(url);
       if (parsed.protocol === 'http:' || parsed.protocol === 'https:') shell.openExternal(parsed.toString());
@@ -214,7 +217,7 @@ async function createWindow() {
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (e, url) => {
-    if (!url.startsWith(serverInfo.url)) e.preventDefault();
+    if (!isAppOrigin(url)) e.preventDefault();
   });
   // Закрывают окно (крестик, установка обновления): сначала место в открытой серии и история просмотра — на сервер
   // синхронизации (public/js/sync.js), чтобы на телефоне было продолжение. Не дольше 3 с: окно не «зависает»
@@ -371,10 +374,15 @@ ipcMain.handle('social-auth', (_e, req) => new Promise((resolve) => {
 if (!app.requestSingleInstanceLock()) app.quit();
 app.on('second-instance', (_e, argv) => { if (win && !win.isDestroyed()) { if (win.isMinimized()) win.restore(); win.focus(); } openLink(linkIn(argv)); });
 
-// Приглашение в совместный просмотр: ссылка anixdesktop://watch/<код>
-const PROTOCOL = 'anixdesktop';
-if (app.isPackaged) app.setAsDefaultProtocolClient(PROTOCOL);
-const linkIn = (argv) => (argv || []).find((a) => String(a).startsWith(`${PROTOCOL}://`)) || null;
+// Приглашения и ссылки приложения: anixdesktop://, navix://, anixart://
+const PROTOCOLS = ['anixdesktop', 'navix', 'anixart'];
+if (app.isPackaged) {
+  for (const proto of PROTOCOLS) app.setAsDefaultProtocolClient(proto);
+}
+const linkIn = (argv) => (argv || []).find((a) => {
+  const s = String(a);
+  return PROTOCOLS.some((p) => s.startsWith(`${p}://`));
+}) || null;
 let pendingLink = linkIn(process.argv);
 function openLink(url) {
   if (!url) return;

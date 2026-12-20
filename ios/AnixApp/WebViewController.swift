@@ -20,6 +20,7 @@ final class WebViewController: UIViewController,
   private var orientationLocked = false
   private var lockedMask: UIInterfaceOrientationMask = .allButUpsideDown
   private var authSession: ASWebAuthenticationSession?
+  private var socialModal: SocialAuthViewController?
   private var pendingDeepLink: String?
   private var webLoaded = false
   private var exportTempURL: URL?
@@ -356,7 +357,13 @@ final class WebViewController: UIViewController,
       decisionHandler(.allow)
       return
     }
-    if url.host == "127.0.0.1" || url.host == "localhost" || url.scheme == "about" || url.scheme == "blob" {
+    if url.scheme == "about" || url.scheme == "blob" {
+      decisionHandler(.allow)
+      return
+    }
+    if (url.host == "127.0.0.1" || url.host == "localhost"),
+       let serverPort = server?.port, serverPort > 0,
+       url.port == Int(serverPort) {
       decisionHandler(.allow)
       return
     }
@@ -412,6 +419,8 @@ final class WebViewController: UIViewController,
     case "cancelSocialAuth":
       authSession?.cancel()
       authSession = nil
+      socialModal?.cancel()
+      socialModal = nil
     case "setPlayer":
       let open = payload["open"] as? Bool ?? false
       let rotate = payload["rotate"] as? Bool ?? false
@@ -492,7 +501,8 @@ final class WebViewController: UIViewController,
   }
 
   private func saveFile(name: String, text: String) {
-    let safeName = name.replacingOccurrences(of: "/", with: "_")
+    let rawBase = (name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+    let safeName = (rawBase.isEmpty || rawBase == "." || rawBase == "..") ? "anix-export.json" : rawBase
     let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
     do {
       try text.write(to: tmp, atomically: true, encoding: .utf8)
@@ -529,30 +539,125 @@ final class WebViewController: UIViewController,
     }
   }
 
-  private func startSocialAuth(id: Int, req: [String: Any]) {
-    guard let urlStr = req["url"] as? String, let url = URL(string: urlStr) else {
-      evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), { error: 'Некорректный адрес авторизации' })")
+  private static let allowedOAuthHosts: Set<String> = [
+    "oauth.telegram.org",
+    "id.vk.ru",
+    "oauth.yandex.ru",
+  ]
+
+  private func finishSocialAuth(id: Int, payload: [String: Any]) {
+    guard let data = try? JSONSerialization.data(withJSONObject: payload),
+          let jsonStr = String(data: data, encoding: .utf8) else {
+      evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), { ok: false, error: 'Ошибка входа' })")
       return
     }
-    let callbackScheme = (req["redirectScheme"] as? String) ?? "anixdesktop"
-    authSession?.cancel()
-    let session = ASWebAuthenticationSession(url: url, callbackURLScheme: callbackScheme) { [weak self] callbackURL, error in
-      guard let self = self else { return }
-      self.authSession = nil
-      if let callbackURL = callbackURL {
-        let escaped = self.jsString(callbackURL.absoluteString)
-        self.evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), { ok: true, url: \(escaped) })")
-      } else {
-        let msg = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
-          ? "Вход отменён"
-          : (error?.localizedDescription ?? "Ошибка входа")
-        self.evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), { error: \(self.jsString(msg)) })")
+    evalJS("window.__anixSocialDone && window.__anixSocialDone(\(id), \(jsonStr))")
+  }
+
+  private func handleSocialCallback(id: Int, callbackURL: URL, tokenInFragment: Bool) {
+    var queryMap: [String: String] = [:]
+    if let items = URLComponents(url: callbackURL, resolvingAgainstBaseURL: false)?.queryItems {
+      for item in items {
+        if let value = item.value { queryMap[item.name] = value }
       }
     }
-    session.presentationContextProvider = self
-    session.prefersEphemeralWebBrowserSession = false
-    self.authSession = session
-    session.start()
+    var fragMap: [String: String] = [:]
+    if let frag = callbackURL.fragment, !frag.isEmpty,
+       let items = URLComponents(string: "x://x?\(frag)")?.queryItems {
+      for item in items {
+        if let value = item.value { fragMap[item.name] = value }
+      }
+    }
+    func param(_ key: String) -> String? {
+      queryMap[key] ?? fragMap[key]
+    }
+    if tokenInFragment, let accessToken = param("access_token"), !accessToken.isEmpty {
+      finishSocialAuth(id: id, payload: [
+        "ok": true,
+        "params": [
+          "access_token": accessToken,
+          "state": param("state") ?? "",
+        ],
+      ])
+      return
+    }
+    if let code = param("code"), !code.isEmpty {
+      finishSocialAuth(id: id, payload: [
+        "ok": true,
+        "params": [
+          "code": code,
+          "device_id": param("device_id") ?? "",
+          "state": param("state") ?? "",
+        ],
+      ])
+      return
+    }
+    if let err = param("error"), !err.isEmpty {
+      finishSocialAuth(id: id, payload: ["ok": false, "error": param("error_description") ?? err])
+      return
+    }
+    finishSocialAuth(id: id, payload: ["ok": false, "error": "Не удалось получить код авторизации"])
+  }
+
+  private func startSocialAuth(id: Int, req: [String: Any]) {
+    guard let urlStr = req["url"] as? String,
+          let url = URL(string: urlStr),
+          url.scheme?.lowercased() == "https",
+          let host = url.host?.lowercased(),
+          WebViewController.allowedOAuthHosts.contains(host) else {
+      finishSocialAuth(id: id, payload: ["ok": false, "error": "Некорректный адрес авторизации"])
+      return
+    }
+    let redirectScheme = (req["redirectScheme"] as? String) ?? ""
+    let redirectHost = (req["redirectHost"] as? String) ?? ""
+    let redirectPrefix = (req["redirectPrefix"] as? String) ?? ""
+    let tokenInFragment = (req["tokenInFragment"] as? Bool) ?? false
+    let provider = (req["provider"] as? String) ?? ""
+
+    authSession?.cancel()
+    authSession = nil
+    socialModal?.cancel()
+    socialModal = nil
+
+    if !redirectScheme.isEmpty {
+      let session = ASWebAuthenticationSession(url: url, callbackURLScheme: redirectScheme) { [weak self] callbackURL, error in
+        guard let self = self else { return }
+        self.authSession = nil
+        if let callbackURL = callbackURL {
+          self.handleSocialCallback(id: id, callbackURL: callbackURL, tokenInFragment: tokenInFragment)
+        } else {
+          let canceled = (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+          let msg = canceled ? "canceled" : (error?.localizedDescription ?? "Ошибка входа")
+          self.finishSocialAuth(id: id, payload: ["ok": false, "error": msg])
+        }
+      }
+      session.presentationContextProvider = self
+      session.prefersEphemeralWebBrowserSession = false
+      self.authSession = session
+      session.start()
+      return
+    }
+
+    let names: [String: String] = ["telegram": "Telegram", "vk": "ВКонтакте", "yandex": "Яндекс"]
+    let title = names[provider].map { "Вход через \($0)" } ?? "Вход"
+    let modal = SocialAuthViewController(
+      startURL: url,
+      redirectHost: redirectHost,
+      redirectScheme: redirectScheme,
+      redirectPrefix: redirectPrefix,
+      isDark: isDarkTheme,
+      title: title
+    ) { [weak self] callbackURL, err in
+      guard let self = self else { return }
+      self.socialModal = nil
+      if let callbackURL = callbackURL {
+        self.handleSocialCallback(id: id, callbackURL: callbackURL, tokenInFragment: tokenInFragment)
+      } else {
+        self.finishSocialAuth(id: id, payload: ["ok": false, "error": err ?? "canceled"])
+      }
+    }
+    self.socialModal = modal
+    present(modal, animated: true)
   }
 
   func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
@@ -609,5 +714,169 @@ final class WebViewController: UIViewController,
       return "\"\""
     }
     return String(arr.dropFirst().dropLast())
+  }
+}
+
+private final class SocialAuthViewController: UIViewController, WKNavigationDelegate {
+  private let startURL: URL
+  private let redirectHost: String
+  private let redirectScheme: String
+  private let redirectPrefix: String
+  private let isDark: Bool
+  private let headerTitle: String
+  private let onDone: (URL?, String?) -> Void
+  private var finished = false
+  private var webView: WKWebView!
+
+  init(
+    startURL: URL,
+    redirectHost: String,
+    redirectScheme: String,
+    redirectPrefix: String,
+    isDark: Bool,
+    title: String,
+    onDone: @escaping (URL?, String?) -> Void
+  ) {
+    self.startURL = startURL
+    self.redirectHost = redirectHost
+    self.redirectScheme = redirectScheme
+    self.redirectPrefix = redirectPrefix
+    self.isDark = isDark
+    self.headerTitle = title
+    self.onDone = onDone
+    super.init(nibName: nil, bundle: nil)
+    modalPresentationStyle = .pageSheet
+  }
+
+  required init?(coder: NSCoder) {
+    fatalError("init(coder:) has not been implemented")
+  }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    let bg = isDark ? UIColor(red: 0x12 / 255.0, green: 0x12 / 255.0, blue: 0x12 / 255.0, alpha: 1) : .white
+    let fg: UIColor = isDark ? .white : UIColor(red: 0x21 / 255.0, green: 0x21 / 255.0, blue: 0x21 / 255.0, alpha: 1)
+    view.backgroundColor = bg
+
+    let bar = UIView()
+    bar.backgroundColor = bg
+    bar.translatesAutoresizingMaskIntoConstraints = false
+
+    let closeBtn = UIButton(type: .system)
+    closeBtn.setTitle("Закрыть", for: .normal)
+    closeBtn.setTitleColor(fg, for: .normal)
+    closeBtn.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
+    closeBtn.translatesAutoresizingMaskIntoConstraints = false
+
+    let titleLabel = UILabel()
+    titleLabel.text = headerTitle
+    titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+    titleLabel.textColor = fg
+    titleLabel.textAlignment = .center
+    titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+    bar.addSubview(closeBtn)
+    bar.addSubview(titleLabel)
+
+    let cfg = WKWebViewConfiguration()
+    cfg.websiteDataStore = .nonPersistent()
+    webView = WKWebView(frame: .zero, configuration: cfg)
+    webView.navigationDelegate = self
+    webView.translatesAutoresizingMaskIntoConstraints = false
+
+    view.addSubview(bar)
+    view.addSubview(webView)
+
+    NSLayoutConstraint.activate([
+      bar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+      bar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      bar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      bar.heightAnchor.constraint(equalToConstant: 48),
+
+      closeBtn.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 16),
+      closeBtn.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+
+      titleLabel.centerXAnchor.constraint(equalTo: bar.centerXAnchor),
+      titleLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
+      titleLabel.leadingAnchor.constraint(greaterThanOrEqualTo: closeBtn.trailingAnchor, constant: 8),
+      titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: bar.trailingAnchor, constant: -16),
+
+      webView.topAnchor.constraint(equalTo: bar.bottomAnchor),
+      webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+      webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+      webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+    ])
+
+    webView.load(URLRequest(url: startURL))
+  }
+
+  override func viewDidDisappear(_ animated: Bool) {
+    super.viewDidDisappear(animated)
+    if !finished && isBeingDismissed {
+      finished = true
+      onDone(nil, "canceled")
+    }
+  }
+
+  func cancel() {
+    finish(url: nil, error: "canceled")
+  }
+
+  @objc private func closeTapped() {
+    finish(url: nil, error: "canceled")
+  }
+
+  private func matchesRedirect(_ url: URL) -> Bool {
+    let raw = url.absoluteString
+    let matchHost = !redirectHost.isEmpty && url.host?.lowercased() == redirectHost.lowercased()
+    let matchScheme = !redirectScheme.isEmpty && url.scheme?.lowercased() == redirectScheme.lowercased()
+    let matchPrefix = !redirectPrefix.isEmpty && raw.hasPrefix(redirectPrefix)
+    return matchHost || matchScheme || matchPrefix
+  }
+
+  private func finish(url: URL?, error: String?) {
+    guard !finished else { return }
+    finished = true
+    DispatchQueue.main.async { [weak self] in
+      guard let self = self else { return }
+      self.webView?.stopLoading()
+      if self.presentingViewController != nil {
+        self.dismiss(animated: true) {
+          self.onDone(url, error)
+        }
+      } else {
+        self.onDone(url, error)
+      }
+    }
+  }
+
+  func webView(
+    _ webView: WKWebView,
+    decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
+  ) {
+    guard let url = navigationAction.request.url else {
+      decisionHandler(.allow)
+      return
+    }
+    if matchesRedirect(url) {
+      finish(url: url, error: nil)
+      decisionHandler(.cancel)
+      return
+    }
+    if let scheme = url.scheme?.lowercased(), scheme != "http", scheme != "https" {
+      UIApplication.shared.open(url, options: [:], completionHandler: nil)
+      decisionHandler(.cancel)
+      return
+    }
+    decisionHandler(.allow)
+  }
+
+  func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+    if let nsErr = error as NSError?,
+       let failing = nsErr.userInfo[NSURLErrorFailingURLErrorKey] as? URL,
+       matchesRedirect(failing) {
+      finish(url: failing, error: nil)
+    }
   }
 }

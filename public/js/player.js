@@ -16,6 +16,8 @@ import { createFrameGen, FG_MODES, FG_MODE_LABEL, FG_SMOOTH, FG_SMOOTH_LABEL } f
 import { party, bindPlayer, playerEpisode, partyEnded, partyWhy, roomSkip, setRoomSkip, partySkipAuto, isHost as partyIsHost, canControl, fillersText } from './party/room.js';
 import { partyPlayerButton, queueAdd, partyInfo } from './party/ui.js';
 import { getPlayerUi, setPlayerUiPreset, PLAYER_PRESETS, playerUiPresetLabel, listPlayerTemplates, applyPlayerTemplate } from './player-ui.js';
+import { createLiveSkipProbe } from './skip-detect.js';
+import { getSwCacheStats } from './sw-register.js';
 
 const QUALITIES = ['Default', '360p', '480p', '720p', '1080p', '1440p', '2160p']; // utils/domain/release/Quality
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -256,7 +258,7 @@ export function openWebPlayer(ep, release, dub) {
       // во весь экран и обратно — как у встроенного (раньше кнопка только включала полноэкранный режим)
       h('button', { class: 'icon-btn', title: 'Во весь экран / выйти', onclick: () => { if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); else ov.requestFullscreen?.(); } }, webFsIcon)),
     h('div', { class: 'player-stage' },
-      h('iframe', { allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowfullscreen: true, referrerpolicy: 'no-referrer-when-downgrade' })));
+      h('iframe', { allow: 'autoplay; fullscreen; encrypted-media; picture-in-picture', allowfullscreen: true, referrerpolicy: 'no-referrer-when-downgrade', sandbox: 'allow-scripts allow-same-origin allow-forms allow-presentation' })));
   ov.addEventListener('fullscreenchange', () => webFsIcon.set(document.fullscreenElement === ov));
   document.addEventListener('keydown', onKey);
   const iframeEl = ov.querySelector('iframe');
@@ -295,7 +297,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   function paintSpeedBtn() {
     const r = pc ? (video.playbackRate || desiredRate) : desiredRate;
     speedBtn.textContent = `${String(Number(r.toFixed(2))).replace('.', ',')}x`;
-    speedBtn.classList.toggle('is-fast', Math.abs(r - 1) > 0.01);
+    speedBtn.classList.toggle('on', Math.abs(r - 1) > 0.01);
   }
   function applySpeed(rate, persistIdx = null) {
     const r = Number(rate);
@@ -555,9 +557,19 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const syncCtrlH = () => {
     syncCtrlFit();
     const hPx = Math.round(controls.offsetHeight || 0);
-    if (hPx > 0) ov.style.setProperty('--p-ctrl-h', `${hPx}px`);
+    if (hPx > 0) {
+      const nextH = `${hPx}px`;
+      if (ov.style.getPropertyValue('--p-ctrl-h') !== nextH) ov.style.setProperty('--p-ctrl-h', nextH);
+    }
   };
-  const ctrlRo = typeof ResizeObserver === 'function' ? new ResizeObserver(syncCtrlH) : null;
+  const onCtrlResize = () => {
+    if (fitRaf) return;
+    fitRaf = requestAnimationFrame(() => {
+      fitRaf = 0;
+      if (ov.isConnected) syncCtrlH();
+    });
+  };
+  const ctrlRo = typeof ResizeObserver === 'function' ? new ResizeObserver(onCtrlResize) : null;
   ctrlRo?.observe(controls);
   ctrlRo?.observe(ov);
 
@@ -673,7 +685,75 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const offParty = party.on((type) => { if (type === 'joined') partyBind(); else if (type === 'left') pc = null; paintPChips(); paintSpeedBtn(); });
   const partyBtn = partyPlayerButton(ov, { canWatch: !!typeId });
   const miniBtn = h('button', { class: 'icon-btn p-btn-mini', title: 'Свернуть — видео продолжит идти, а вы сможете листать каталог', onclick: () => setMini(true) }, icon('ic_player_mini'));
-  topRight.append(lockBtn, miniBtn, partyBtn);
+  // Лёгкий индикатор сети и качества кэша (обновляется на существующих событиях, без лишних таймеров)
+  const netDot = h('span', { class: 'dot', 'aria-hidden': 'true' });
+  const netLbl = h('span', { class: 'lbl' }, 'OK');
+  const netInd = h('div', { class: 'p-net-ind', 'data-state': 'good', role: 'status', 'aria-label': 'Сеть и кэш' }, netDot, netLbl);
+  let netOffline = navigator.onLine === false;
+  let netSwOffline = false;
+  let netFragErrs = 0;
+  let netLastMbps = 0;
+  let netLastPaintAt = 0;
+  let netLastStatsAt = 0;
+  let netSwStats = null;
+  let netStalled = false;
+  const paintNetInd = (force = false) => {
+    const now = Date.now();
+    if (!force && now - netLastPaintAt < 1100) return;
+    netLastPaintAt = now;
+    if (now - netLastStatsAt > 10000 && navigator.serviceWorker?.controller) {
+      netLastStatsAt = now;
+      getSwCacheStats(900).then((st) => {
+        if (st && ov.isConnected) { netSwStats = st; paintNetInd(true); }
+      }).catch(() => {});
+    }
+    const c = video.currentTime || 0;
+    let bufEnd = c;
+    try {
+      for (let i = 0; i < video.buffered.length; i++) {
+        if (video.buffered.start(i) <= c + 1.5) bufEnd = Math.max(bufEnd, video.buffered.end(i));
+      }
+    } catch { /* ignore */ }
+    const bufAhead = Math.max(0, Math.round(bufEnd - c));
+    const conn = navigator.connection;
+    const eff = conn?.effectiveType ? String(conn.effectiveType).toUpperCase() : '';
+    const offline = navigator.onLine === false || netOffline || netSwOffline;
+    const initialLoading = !netStalled && netFragErrs === 0 && video.readyState < 2 && bufAhead === 0;
+    let state = 'good';
+    let shortTxt = bufAhead > 0 ? `${bufAhead} с` : (eff || 'OK');
+    if (offline) {
+      state = 'offline';
+      shortTxt = 'Офлайн';
+    } else if (initialLoading) {
+      state = 'fair';
+      shortTxt = 'Буфер';
+    } else if (netStalled || netFragErrs >= 2 || (bufAhead < 3 && video.readyState < 3)) {
+      state = 'poor';
+      shortTxt = bufAhead > 0 ? `${bufAhead} с` : 'Слабо';
+    } else if (bufAhead < 10 || netFragErrs === 1 || eff === '3G' || eff === '2G' || eff === 'SLOW-2G') {
+      state = 'fair';
+    }
+    netInd.dataset.state = state;
+    netLbl.textContent = shortTxt;
+    const parts = [
+      offline ? 'Нет подключения к сети' : (initialLoading ? 'Загрузка потока…' : state === 'poor' ? 'Слабый сигнал / буферизация' : state === 'fair' ? 'Умеренная скорость сети' : 'Хорошее соединение'),
+      `Буфер: +${bufAhead} с`,
+    ];
+    if (eff) parts.push(`Сеть: ${eff}`);
+    if (netLastMbps > 0) parts.push(`Поток: ${netLastMbps.toFixed(1)} Мбит/с`);
+    const segsCached = netSwStats?.entries?.hlsSegments || 0;
+    const segsHits = netSwStats?.hlsHits || 0;
+    if (segsCached > 0 || segsHits > 0) parts.push(`Кэш HLS: ${segsCached} сегм. (${segsHits} из кэша)`);
+    netInd.title = parts.join(' · ');
+  };
+  const onNetOnline = () => { netOffline = false; netSwOffline = false; netFragErrs = 0; paintNetInd(true); };
+  const onNetOffline = () => { netOffline = true; paintNetInd(true); };
+  const onSwNetStatus = (ev) => { netSwOffline = !!ev?.detail?.offline; paintNetInd(true); };
+  window.addEventListener('online', onNetOnline);
+  window.addEventListener('offline', onNetOffline);
+  window.addEventListener('sw-net-status', onSwNetStatus);
+  paintNetInd(true);
+  topRight.append(netInd, lockBtn, miniBtn, partyBtn);
 
   // --- Мини-плеер: свернуть в угол и листать каталог, пока серия идёт (и комната синхронизируется) ---
   const miniPlayIcon = playPauseIcon(true);
@@ -910,7 +990,15 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     splitLblL.style.visibility = activeSplit < 0.12 ? 'hidden' : '';
     splitLblR.style.visibility = activeSplit > 0.88 ? 'hidden' : '';
   }
-  const splitRo = new ResizeObserver(placeSplit);
+  let splitRaf = 0;
+  const onSplitResize = () => {
+    if (splitRaf) return;
+    splitRaf = requestAnimationFrame(() => {
+      splitRaf = 0;
+      if (ov.isConnected) placeSplit();
+    });
+  };
+  const splitRo = new ResizeObserver(onSplitResize);
   splitRo.observe(stage);
   splitEl.addEventListener('pointerdown', (e) => {
     e.stopPropagation(); splitEl.setPointerCapture(e.pointerId); splitEl.classList.add('drag');
@@ -1002,14 +1090,33 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
         if (HlsCtor && HlsCtor.isSupported()) {
           if (hls) { hls.destroy(); hls = null; }
           hls = new HlsCtor({
-            maxBufferLength: 60,
+            maxBufferLength: MOBILE ? 35 : 60,
+            maxMaxBufferLength: MOBILE ? 60 : 120,
+            maxBufferSize: MOBILE ? 30 * 1024 * 1024 : 60 * 1024 * 1024,
+            backBufferLength: MOBILE ? 20 : 45,
+            startFragPrefetch: true,
             enableWorker: true,
             fragLoadingMaxRetry: 4,
             manifestLoadingMaxRetry: 4,
             levelLoadingMaxRetry: 4,
             fragLoadingRetryDelay: 800,
           });
-          hls.on(HlsCtor.Events.ERROR, (_e, data) => { if (data.fatal) onFatal(data); });
+          hls.on(HlsCtor.Events.FRAG_LOADED, (_e, data) => {
+            netFragErrs = Math.max(0, netFragErrs - 1);
+            netStalled = false;
+            const st = data?.frag?.stats;
+            const ms = st?.loading ? (st.loading.end - st.loading.start) : 0;
+            const bytes = st?.total || st?.loaded || 0;
+            if (ms > 8 && bytes > 4096) netLastMbps = (bytes * 8) / (ms * 1000);
+            paintNetInd(false);
+          });
+          hls.on(HlsCtor.Events.ERROR, (_e, data) => {
+            if (data?.type === HlsCtor.ErrorTypes.NETWORK_ERROR) {
+              netFragErrs = Math.min(5, netFragErrs + 1);
+              paintNetInd(true);
+            }
+            if (data.fatal) onFatal(data);
+          });
           hls.loadSource(src);
           hls.attachMedia(video);
           syncSpeed();
@@ -1278,6 +1385,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     ensureTypeIcon();
     paintPChips();
     segKey = '';
+    skipProbe.reset();
     skipState.kind = null; skipState.dismissed = null; skipState.countKind = null;
     skipState.elapsed = 0; skipState.last = 0; skipState.lastMediaTime = -1;
     hideSkipRow();
@@ -1351,8 +1459,33 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       q.set('ed_start', String(Math.round(nativeValid.ending.start * 10) / 10));
       q.set('ed_end', String(Math.round(nativeValid.ending.end * 10) / 10));
     }
+    const subHints = skipProbe.getLast();
+    if (subHints?.opening) {
+      q.set('sub_op_start', String(Math.round(subHints.opening.start * 10) / 10));
+      q.set('sub_op_end', String(Math.round(subHints.opening.end * 10) / 10));
+    }
+    if (subHints?.ending) {
+      q.set('sub_ed_start', String(Math.round(subHints.ending.start * 10) / 10));
+      q.set('sub_ed_end', String(Math.round(subHints.ending.end * 10) / 10));
+    }
     return q;
   }
+
+  const skipProbe = createLiveSkipProbe(video, {
+    onSubtitles: (subSkip) => {
+      if (!ov.isConnected || !cur?.res) return;
+      const dur = Number.isFinite(video.duration) && video.duration > 60 ? video.duration : 0;
+      const res = cur.res;
+      const nativeNow = clampMarks(res._nativeSkip, dur) || {};
+      if (!nativeNow.opening || !nativeNow.ending) {
+        res._skipCalibrated = false;
+        enrichSkipMarks(cur.ep, res, dur);
+      } else if (!res.skip?.opening && subSkip?.opening) {
+        res.skip = { ...res.skip, opening: subSkip.opening };
+        segKey = ''; paintTime(); updateSkip();
+      }
+    },
+  });
 
   // Лёгкий фоновый прогрев серверного кэша таймкодов (не блокирует видео и дедуплицируется на сервере)
   function prewarmSkipMarks(ep) {
@@ -1914,8 +2047,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   video.addEventListener('play', () => { playIcon.set(true); miniPlayIcon.set(true); cPlayIcon.set(true); resetStall(); poke(uiCfg.hideDelay === 0 ? 0 : Math.min(PLAY_HIDE_MS, uiCfg.hideDelay || PLAY_HIDE_MS)); paintCenter(); });
   video.addEventListener('pause', () => { playIcon.set(false); miniPlayIcon.set(false); cPlayIcon.set(false); resetStall(); savePosition(true); poke(); paintCenter(); });
   video.addEventListener('seeked', () => { resetStall(); savePosition(true); });
-  video.addEventListener('waiting', () => showMsg('', true));
-  video.addEventListener('playing', () => { revealEpFrame(); showMsg(''); resetStall(); fails = 0; mediaFixes = 0; });
+  video.addEventListener('waiting', () => { netStalled = true; paintNetInd(true); showMsg('', true); });
+  video.addEventListener('playing', () => { netStalled = false; revealEpFrame(); showMsg(''); resetStall(); fails = 0; mediaFixes = 0; paintNetInd(true); });
   for (const ev of ['loadeddata', 'ended', 'emptied', 'enterpictureinpicture', 'leavepictureinpicture']) video.addEventListener(ev, paintCenter);
   video.addEventListener('error', () => { if (!hls) onFatal(); });
   video.addEventListener('volumechange', paintVolume);
@@ -1975,6 +2108,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     miniProgFill.style.width = `${pct.toFixed(3)}%`;
     timeEl.textContent = `${fmt(c)} / ${fmt(d)}`;
     if (scrub == null) updateSkip(); // пока тянут — без «Пропустить»: палец над опенингом ещё не значит «перемотал сюда»
+    paintNetInd(false);
   }
 
   // Перемотка по полосе; подсказка — время под курсором и «Опенинг/Эндинг», если курсор в их секции. Пока тянут
@@ -2477,12 +2611,16 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     window.removeEventListener('app-leaving', onAppLeaving);
     window.removeEventListener('player-prefs-changed', onPrefsChanged);
     window.removeEventListener('player-ui-changed', onPlayerUiChanged);
+    window.removeEventListener('online', onNetOnline);
+    window.removeEventListener('offline', onNetOffline);
+    window.removeEventListener('sw-net-status', onSwNetStatus);
     document.removeEventListener('keydown', onKey);
     document.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', placeSplit);
     splitRo.disconnect();
     ctrlRo?.disconnect();
+    skipProbe.dispose();
     fg.destroy();
     up.destroy();
     sharpen?.dispose(); a4k?.dispose(); clearInterval(a4kWatch); clearInterval(stallWatch);
@@ -2504,6 +2642,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     clearTimeout(seekInd.right.timer);
     cancelAnimationFrame(skipState.raf);
     if (fitRaf) { cancelAnimationFrame(fitRaf); fitRaf = 0; }
+    if (splitRaf) { cancelAnimationFrame(splitRaf); splitRaf = 0; }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
     ov.remove();
     window.dispatchEvent(new CustomEvent('player-closed', { detail: { releaseId: release.id } }));
@@ -2565,7 +2704,7 @@ function trackExternal(id, rid, ep) {
   let last = null;
   const tick = async () => {
     let s = null;
-    try { s = await (await fetch(`/external/status?id=${id}`)).json(); } catch { /* сервер не ответил — больше не опрашиваем */ }
+    try { s = await (await fetch(`/external/status?id=${encodeURIComponent(id)}`)).json(); } catch { /* сервер не ответил — больше не опрашиваем */ }
     if (s?.pos > 5 && s.dur > 0 && s.pos !== last) {
       last = s.pos;
       const ms = Math.floor(s.pos * 1000); const dur = Math.floor(s.dur * 1000);

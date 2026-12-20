@@ -175,6 +175,7 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
             if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
         }
         val len = headers["content-length"]?.toIntOrNull() ?: 0
+        if (len < 0 || len > 16 * 1024 * 1024) return null
         val body = ByteArray(len)
         var off = 0
         while (off < len) {
@@ -184,14 +185,16 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
         }
         val target = parts[1]
         val q = target.indexOf('?')
-        val path = URLDecoder.decode(if (q >= 0) target.substring(0, q) else target, "UTF-8")
+        val rawPath = if (q >= 0) target.substring(0, q) else target
+        val path = try { URLDecoder.decode(rawPath, "UTF-8") } catch (_: IllegalArgumentException) { return null }
         val query = HashMap<String, String>()
         if (q >= 0) for (pair in target.substring(q + 1).split('&')) {
             if (pair.isEmpty()) continue
             val e = pair.indexOf('=')
             val k = if (e >= 0) pair.substring(0, e) else pair
             val v = if (e >= 0) pair.substring(e + 1) else ""
-            query[URLDecoder.decode(k, "UTF-8")] = URLDecoder.decode(v, "UTF-8")
+            try { query[URLDecoder.decode(k, "UTF-8")] = URLDecoder.decode(v, "UTF-8") }
+            catch (_: IllegalArgumentException) { /* ignore malformed query pair */ }
         }
         return Req(parts[0], path, proto, query, headers, body)
     }
@@ -220,7 +223,12 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
         meta.optJSONObject("headers")?.let { h -> for (k in h.keys()) hdrs.add(k, h.getString(k)) }
         val hasBody = method != "GET" && method != "HEAD"
         val type = hdrs["Content-Type"]?.toMediaTypeOrNull()
-        val rb = Request.Builder().url(meta.getString("url")).headers(hdrs.build())
+        val targetUrl = meta.optString("url", "")
+        val lowerUrl = targetUrl.lowercase()
+        if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) {
+            return send(out, 400, "invalid url".toByteArray(), "text/plain", keepAlive = keepAlive)
+        }
+        val rb = Request.Builder().url(targetUrl).headers(hdrs.build())
             .method(method, if (hasBody) req.body.toRequestBody(type) else null)
             .build()
         val client = if (meta.optBoolean("follow", true)) http else noRedirects
@@ -374,7 +382,7 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
     private fun static(req: Req, out: OutputStream, keepAlive: Boolean) {
         var p = req.path
         if (p == "/" || !p.substringAfterLast('/').contains('.')) p = "/index.html" // SPA history fallback
-        if (p.contains("..")) return send(out, 403, "forbidden".toByteArray(), "text/plain", keepAlive = keepAlive)
+        if (p.contains("..") || p.contains('\\') || p.contains('\u0000')) return send(out, 403, "forbidden".toByteArray(), "text/plain", keepAlive = keepAlive)
         val data = staticCache[p] ?: try {
             val bytes = assets.open("www$p").use { it.readBytes() }
             if (bytes.size <= 512 * 1024 && staticCache.size < 320) staticCache[p] = bytes

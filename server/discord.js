@@ -49,6 +49,7 @@ function createPresence(clientId) {
       buf = Buffer.concat([buf, chunk]);
       while (buf.length >= 8) {
         const op = buf.readInt32LE(0); const len = buf.readInt32LE(4);
+        if (len < 0 || len > 1024 * 1024) { buf = Buffer.alloc(0); sockRef.destroy(); return; }
         if (buf.length < 8 + len) break;
         let msg = null; try { msg = JSON.parse(buf.subarray(8, 8 + len).toString('utf8')); } catch { /* битый кадр */ }
         buf = buf.subarray(8 + len);

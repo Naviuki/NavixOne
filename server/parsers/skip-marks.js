@@ -388,6 +388,281 @@ function computeSkipChecksum(skip, duration = 0) {
   };
 }
 
+// ---------- Нечёткое сравнение строк, интервалов, профилей озвучек и субтитров ----------
+
+function normalizeFuzzy(s) {
+  return String(s || '')
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[’'`]/g, '')
+    .replace(/[^a-zа-я0-9]+/gi, ' ')
+    .trim();
+}
+
+function levenshtein(a, b) {
+  const m = a.length;
+  const n = b.length;
+  if (!m) return n;
+  if (!n) return m;
+  if (Math.abs(m - n) > Math.max(m, n) * 0.5) return Math.max(m, n);
+  let prev2 = new Array(n + 1);
+  let prev = new Array(n + 1);
+  let cur = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    cur[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    const caPrev = i > 1 ? a.charCodeAt(i - 2) : -1;
+    for (let j = 1; j <= n; j++) {
+      const cb = b.charCodeAt(j - 1);
+      const cost = ca === cb ? 0 : 1;
+      let val = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost);
+      if (i > 1 && j > 1 && ca === b.charCodeAt(j - 2) && caPrev === cb) {
+        val = Math.min(val, prev2[j - 2] + 1);
+      }
+      cur[j] = val;
+    }
+    const tmp = prev2; prev2 = prev; prev = cur; cur = tmp;
+  }
+  return prev[n];
+}
+
+// Гибридное нечёткое сходство строк [0..1]: комбинация bigram Dice и расстояния Левенштейна
+function fuzzySimilarity(a, b) {
+  const sa = normalizeFuzzy(a);
+  const sb = normalizeFuzzy(b);
+  if (!sa || !sb) return 0;
+  if (sa === sb) return 1;
+  if (sa.length < 3 || sb.length < 3) return sa === sb ? 1 : 0;
+
+  const bigrams = (s) => {
+    const out = new Map();
+    for (let i = 0; i < s.length - 1; i++) {
+      const g = s.slice(i, i + 2);
+      out.set(g, (out.get(g) || 0) + 1);
+    }
+    return out;
+  };
+  const ba = bigrams(sa);
+  const bb = bigrams(sb);
+  let inter = 0;
+  let totalA = sa.length - 1;
+  let totalB = sb.length - 1;
+  for (const [g, cnt] of ba) {
+    if (bb.has(g)) inter += Math.min(cnt, bb.get(g));
+  }
+  const dice = (2 * inter) / Math.max(1, totalA + totalB);
+
+  const maxLen = Math.max(sa.length, sb.length);
+  if (maxLen > 48) return dice;
+  const lev = 1 - levenshtein(sa, sb) / maxLen;
+  return Math.max(0, Math.min(1, dice * 0.52 + lev * 0.48));
+}
+
+// Временное пересечение/объединение (IoU) двух интервалов [0..1]
+function computeIoU(a, b) {
+  if (!a || !b) return 0;
+  const inter = Math.min(a.end, b.end) - Math.max(a.start, b.start);
+  if (inter <= 0) return 0;
+  const union = Math.max(a.end, b.end) - Math.min(a.start, b.start);
+  return union > 0 ? inter / union : 0;
+}
+
+// Гауссовское нечёткое согласие интервалов по началу и длительности [0..1]
+function fuzzyRangeScore(a, b, sigmaStart = 3.0, sigmaLen = 3.5) {
+  if (!a || !b) return 0;
+  const ds = (a.start - b.start) / Math.max(0.5, sigmaStart);
+  const dl = (rangeDuration(a) - rangeDuration(b)) / Math.max(0.5, sigmaLen);
+  const gauss = Math.exp(-0.5 * (ds * ds + dl * dl));
+  const iou = computeIoU(a, b);
+  return Math.max(0, Math.min(1, gauss * 0.72 + iou * 0.28));
+}
+
+// Нечёткая классификация озвучки/дорожки для точной калибровки бампера и приоритетов источников
+const DUB_PROFILES = [
+  { key: 'libria', kind: 'libria', expectedBumper: [0, 8], weight: 1.0, aliases: ['anilibria', 'aniliberty', 'анилибрия', 'анилиберти', 'libria', 'liberty'] },
+  { key: 'sub', kind: 'sub', expectedBumper: [0, 3], weight: 1.0, aliases: ['sub', 'subs', 'subtitles', 'субтитры', 'crunchyroll', 'сабы', 'orig', 'original', 'японская', 'japanese'] },
+  { key: 'animevost', kind: 'dub', expectedBumper: [0, 12], weight: 0.9, aliases: ['animevost', 'анимэвост', 'анимевост', 'vost'] },
+  { key: 'anidub', kind: 'dub', expectedBumper: [0, 22], weight: 0.9, aliases: ['anidub', 'анидаб'] },
+  { key: 'animaunt', kind: 'dub', expectedBumper: [0, 18], weight: 0.9, aliases: ['animaunt', 'анимаунт'] },
+  { key: 'nda', kind: 'dub', expectedBumper: [0, 14], weight: 0.92, aliases: ['nda studio', 'nda', 'нда студио', 'нда'] },
+  { key: 'studioband', kind: 'dub', expectedBumper: [0, 15], weight: 0.92, aliases: ['studio band', 'studioband', 'студийная банда', 'банда'] },
+  { key: 'dreamcast', kind: 'dub', expectedBumper: [0, 16], weight: 0.9, aliases: ['dream cast', 'dreamcast', 'дрим каст'] },
+  { key: 'shiza', kind: 'dub', expectedBumper: [0, 20], weight: 0.9, aliases: ['shiza project', 'shiza', 'шиза'] },
+  { key: 'sovetromantica', kind: 'dub', expectedBumper: [0, 10], weight: 0.92, aliases: ['sovetromantica', 'советромантика'] },
+  { key: 'anistar', kind: 'dub', expectedBumper: [0, 24], weight: 0.85, aliases: ['anistar', 'анистар'] },
+];
+
+function classifyDubProfile(dub = '', source = '') {
+  const combined = normalizeFuzzy(`${dub || ''} ${source || ''}`);
+  if (!combined) return { key: 'unknown', kind: 'dub', expectedBumper: [0, 20], weight: 0.85, label: '' };
+
+  if (/(?:^|\s)(?:sub|subs|subtitles|субтитры|сабы|cr|crunchyroll)(?=\s|$)/.test(combined)) {
+    return { key: 'sub', kind: 'sub', expectedBumper: [0, 3], weight: 1.0, label: String(dub || source).trim() };
+  }
+
+  let best = null;
+  let bestScore = 0;
+  for (const prof of DUB_PROFILES) {
+    for (const al of prof.aliases) {
+      const nal = normalizeFuzzy(al);
+      if (combined === nal || combined.includes(nal)) {
+        const sc = 0.95 + Math.min(0.05, nal.length / 100);
+        if (sc > bestScore) { bestScore = sc; best = prof; }
+      } else {
+        const sim = fuzzySimilarity(combined, nal);
+        if (sim > bestScore) { bestScore = sim; best = prof; }
+      }
+    }
+  }
+  if (best && bestScore >= 0.72) {
+    return { key: best.key, kind: best.kind, expectedBumper: best.expectedBumper, weight: best.weight, label: String(dub || source).trim() };
+  }
+  return { key: 'dub', kind: 'dub', expectedBumper: [0, 24], weight: 0.85, label: String(dub || source).trim() };
+}
+
+// Парсер субтитров (WebVTT / SRT / ASS/SSA) с нечётким распознаванием опенинга и эндинга
+// по стилям, ключевым словам, музыкальным кластерам (♪/♫/♬) и бездиалоговым паузам.
+function parseSubClock(raw) {
+  const s = String(raw || '').trim().replace(',', '.');
+  const m = s.match(/^(?:(\d{1,2}):)?(\d{1,2}):(\d{2}(?:\.\d+)?)$/);
+  if (!m) return null;
+  return (Number(m[1] || 0) * 3600) + (Number(m[2]) * 60) + Number(m[3]);
+}
+
+function parseSubtitleCues(text) {
+  const src = String(text || '');
+  if (!src || src.length < 16) return [];
+  const cues = [];
+
+  // ASS / SSA: Dialogue: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+  if (/^Dialogue\s*:/im.test(src)) {
+    const lines = src.split(/\r?\n/);
+    for (const line of lines) {
+      if (!/^Dialogue\s*:/i.test(line)) continue;
+      const body = line.slice(line.indexOf(':') + 1);
+      const parts = body.split(',');
+      if (parts.length < 10) continue;
+      const start = parseSubClock(parts[1]);
+      const end = parseSubClock(parts[2]);
+      if (start == null || end == null || end <= start) continue;
+      const style = parts[3].trim();
+      const rawTxt = parts.slice(9).join(',').replace(/\{[^}]*\}/g, ' ').replace(/\\[Nn]/g, ' ').trim();
+      cues.push({ start, end, style, text: rawTxt });
+    }
+    if (cues.length) return cues.sort((a, b) => a.start - b.start);
+  }
+
+  // WebVTT / SRT
+  const blocks = src.replace(/^\uFEFF/, '').split(/\r?\n\s*\r?\n+/);
+  for (const blk of blocks) {
+    const lines = blk.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    if (!lines.length) continue;
+    const tIdx = lines.findIndex((l) => l.includes('-->'));
+    if (tIdx < 0) continue;
+    const m = lines[tIdx].match(/(\d{1,2}:\d{2}(?::\d{2})?[.,]\d+)\s*-->\s*(\d{1,2}:\d{2}(?::\d{2})?[.,]\d+)/);
+    if (!m) continue;
+    const start = parseSubClock(m[1]);
+    const end = parseSubClock(m[2]);
+    if (start == null || end == null || end <= start) continue;
+    const rawTxt = lines.slice(tIdx + 1).join(' ').replace(/<[^>]+>/g, ' ').replace(/\{[^}]*\}/g, ' ').trim();
+    cues.push({ start, end, style: '', text: rawTxt });
+  }
+  return cues.sort((a, b) => a.start - b.start);
+}
+
+const OP_SUB_RE = /(?:^|[\s\[\(\-_:])(?:op|opening|op\s*\d|intro\s+song|theme\s+song|опенинг|заставк[а-я]*)(?:$|[\s\]\)\-_:0-9])/i;
+const ED_SUB_RE = /(?:^|[\s\[\(\-_:])(?:ed|ending|ed\s*\d|outro\s+song|credits?|end\s+theme|эндинг|титры|концовк[а-я]*)(?:$|[\s\]\)\-_:0-9])/i;
+const LYRIC_SUB_RE = /(?:[♪♫♬♩]|karaoke|romaji|lyrics?|song|песн|караоке)/i;
+
+function mergeClusterRanges(items, maxGap = 14) {
+  if (!items.length) return [];
+  const sorted = items.slice().sort((a, b) => a.start - b.start);
+  const out = [{ start: sorted[0].start, end: sorted[0].end, count: 1 }];
+  for (let i = 1; i < sorted.length; i++) {
+    const prev = out[out.length - 1];
+    const cur = sorted[i];
+    if (cur.start - prev.end <= maxGap) {
+      prev.end = Math.max(prev.end, cur.end);
+      prev.count++;
+    } else {
+      out.push({ start: cur.start, end: cur.end, count: 1 });
+    }
+  }
+  return out;
+}
+
+function parseSubtitlesSkipMarks(text, duration = 0) {
+  const cues = Array.isArray(text) ? text : parseSubtitleCues(text);
+  if (!cues.length) return null;
+  const maxEnd = cues[cues.length - 1].end;
+  const d = Number(duration) > 60 ? Number(duration) : (maxEnd > 180 ? maxEnd : 0);
+  const edFloor = d > 60 ? d * 0.48 : 600;
+  const opCeil = d > 60 ? d * 0.55 : 720;
+
+  const opTagged = [];
+  const edTagged = [];
+  const lyricCues = [];
+  for (const c of cues) {
+    const meta = `${c.style || ''} ${c.text || ''}`;
+    if (OP_SUB_RE.test(meta)) opTagged.push(c);
+    else if (ED_SUB_RE.test(meta)) edTagged.push(c);
+    if (LYRIC_SUB_RE.test(meta)) lyricCues.push(c);
+  }
+
+  const bestCluster = (clusters, minDur, maxDur, minCount = 1) => {
+    const valid = clusters.filter((cl) => {
+      const len = cl.end - cl.start;
+      return cl.count >= minCount && len >= minDur && len <= maxDur;
+    });
+    if (!valid.length) return null;
+    valid.sort((a, b) => {
+      const da = Math.abs((a.end - a.start) - 90);
+      const db = Math.abs((b.end - b.start) - 90);
+      return (da - b.count * 2) - (db - a.count * 2);
+    });
+    return usableRange(valid[0].start, valid[0].end);
+  };
+
+  let opening = bestCluster(mergeClusterRanges(opTagged.filter((c) => c.start < opCeil), 18), 45, 160, 1);
+  let ending = bestCluster(mergeClusterRanges(edTagged.filter((c) => c.start >= edFloor), 18), 40, 180, 1);
+
+  if (!opening || !ending) {
+    const lyricClusters = mergeClusterRanges(lyricCues, 15);
+    if (!opening) {
+      opening = bestCluster(lyricClusters.filter((cl) => cl.start < opCeil), 55, 130, 3);
+    }
+    if (!ending) {
+      ending = bestCluster(lyricClusters.filter((cl) => cl.start >= edFloor), 50, 145, 3);
+    }
+  }
+
+  // Также собираем устойчивые паузы без реплик (65–125 с) — используются для нечёткой сверки с внешними базами
+  const gaps = [];
+  if (cues.length >= 20) {
+    for (let i = 1; i < cues.length; i++) {
+      const gap = cues[i].start - cues[i - 1].end;
+      if (gap >= 65 && gap <= 125) {
+        gaps.push(usableRange(cues[i - 1].end, cues[i].start));
+      }
+    }
+    if (d > 300) {
+      const tailGap = d - cues[cues.length - 1].end;
+      if (tailGap >= 65 && tailGap <= 135) {
+        gaps.push(usableRange(cues[cues.length - 1].end, d));
+      }
+    }
+  }
+
+  const skip = sanitizeSkipMarks({ opening, ending }, d);
+  if (!skip && !gaps.length) return null;
+  return {
+    opening: skip?.opening || null,
+    ending: skip?.ending || null,
+    gaps: gaps.filter(Boolean),
+  };
+}
+
 module.exports = {
   parseKodikSkipButton,
   skipFromLibriaEpisode,
@@ -400,5 +675,11 @@ module.exports = {
   rangesAgree,
   verifySpanOffset,
   computeSkipChecksum,
+  fuzzySimilarity,
+  computeIoU,
+  fuzzyRangeScore,
+  classifyDubProfile,
+  parseSubtitleCues,
+  parseSubtitlesSkipMarks,
 };
 

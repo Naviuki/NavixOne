@@ -215,6 +215,7 @@ async function main() {
       import('./winter.js').then((m) => m.initWinter()).catch(() => {});
     }
     initPush(); // телефон: уведомления Anixart системными (push.js)
+    initOfflineBanner();
     try { initSync(); } catch { /* история с других устройств — дополнение: без неё приложение работает как раньше */ }
   });
   idle(() => {
@@ -223,12 +224,64 @@ async function main() {
       preloadLottie(); // анимации интерфейса — заранее, в простое
     }
     preloadIcons(); // иконки страницы аниме и шапок — заранее
-    if (!MOBILE && !window.anixartNative) {
-      import('./sw-register.js').then((m) => m.initServiceWorker()).catch(() => {}); // кэш только для веб-версии
+    if (!window.anixartNative) {
+      import('./sw-register.js').then((m) => m.initServiceWorker()).catch(() => {}); // кэш для браузерной веб-версии (ПК и телефоны)
     }
   });
   setTimeout(startupUpdateCheck, 2200); // вышла ли новая версия — когда первый экран загрузился (update.js)
   setInterval(refreshNotifBadge, 120000);
+}
+
+// Баннер оффлайн-режима: появляется при потере соединения (navigator.onLine или Service Worker)
+// и кратко сообщает о восстановлении сети.
+function initOfflineBanner() {
+  let banner = null;
+  let hideTimer = 0;
+  let isOffline = navigator.onLine === false;
+
+  const ensureBanner = () => {
+    if (banner && banner.isConnected) return banner;
+    const dot = h('span', { class: 'net-dot', 'aria-hidden': 'true' });
+    const text = h('span', { class: 'net-txt' });
+    banner = h('div', { class: 'net-banner', role: 'status', 'aria-live': 'polite' }, dot, text);
+    banner._txt = text;
+    document.body.append(banner);
+    return banner;
+  };
+
+  const showState = (offline, reason = '') => {
+    clearTimeout(hideTimer);
+    if (offline) {
+      isOffline = true;
+      const el = ensureBanner();
+      el._txt.textContent = reason === 'timeout'
+        ? 'Слабое соединение — работаем из кэша'
+        : 'Нет соединения — показаны кэшированные данные';
+      el.classList.remove('online');
+      el.classList.add('offline');
+      requestAnimationFrame(() => el.classList.add('show'));
+      return;
+    }
+    if (!isOffline) return;
+    isOffline = false;
+    const el = ensureBanner();
+    el._txt.textContent = 'Соединение восстановлено';
+    el.classList.remove('offline');
+    el.classList.add('online', 'show');
+    hideTimer = setTimeout(() => el.classList.remove('show'), 2600);
+  };
+
+  window.addEventListener('offline', () => showState(true, 'offline'));
+  window.addEventListener('online', () => showState(false, 'online'));
+  window.addEventListener('sw-net-status', (ev) => {
+    const d = ev?.detail || {};
+    if (d.offline) showState(true, d.reason || 'sw');
+    else if (navigator.onLine !== false) showState(false, 'sw-ok');
+  });
+
+  if (navigator.onLine === false) {
+    setTimeout(() => { if (navigator.onLine === false) showState(true, 'offline'); }, 350);
+  }
 }
 
 // Защита от необработанных промисов: сетевые сбои и отмены (AbortError) не превращаются в системные ошибки
@@ -297,7 +350,7 @@ window.addEventListener('pref-storage-changed', (e) => {
   if (all || k === 'NAV_SIZE' || k === 'NAV_SCALE') applyNavSize();
   if (all || k === 'CARD_SIZE' || k === 'CARD_SCALE') applyCardSize();
   if (all || k === 'UI_SCALE') applyUiScale();
-  if (all || k === 'NAV_HIDDEN_TABS' || k === 'NAV_ORDER' || k === 'NAV_CUSTOM_ORDER') rebuildAllNavs();
+  if (all || k === 'NAV_TABS' || k === 'NAV_TABS_CAPSULE') rebuildAllNavs();
   if (all || k === 'VIEW_TYPE') window.dispatchEvent(new CustomEvent('view-type-changed', { detail: { viewType: prefs.get('VIEW_TYPE') || 0 } }));
   if (all || k === 'TV_HINTS') {
     document.documentElement.classList.toggle('no-tv-hints', prefs.get('TV_HINTS') === false);

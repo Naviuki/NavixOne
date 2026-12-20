@@ -46,12 +46,18 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 .android:not([data-nav="top"]) #viewport {
   --stick-top: calc(var(--appbar-h, 48px) + max(var(--cut-t, 0px), var(--garland-safe, 0px)));
 }
-.android.has-garland[data-nav="top"] #topnav {
+.android[data-nav="top"] #topnav {
   height: auto;
-  min-height: calc(48px + max(var(--cut-t, 0px), var(--garland-safe, 0px)));
-  padding-top: max(var(--cut-t, 0px), var(--garland-safe, 0px));
+  min-height: calc(48px + var(--cut-t, 0px));
+  padding-top: var(--cut-t, 0px);
 }
-.android.bar-hidden #viewport { --stick-top: 0px; }
+.android.has-garland[data-nav="top"]:not(.tb-inline:not(.fs)) #topnav {
+  height: auto;
+  min-height: calc(48px + max(var(--cut-t, 0px), 14px));
+  padding-top: max(var(--cut-t, 0px), 14px);
+}
+.android:not([data-nav="top"]).bar-hidden #viewport { --stick-top: var(--cut-t, 0px); }
+.android[data-nav="top"].bar-hidden #viewport { --stick-top: 0px; }
 .android.bar-hidden #viewport .screen .appbar { transform: translateY(-100%); }
 
 /* Вложенные экраны без нижнего меню (как в Anixart): комментарии, ответы, «Смотрят», рекомендации, редактор
@@ -102,15 +108,17 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 .android #viewport .screen .appbar { will-change: transform; backface-visibility: hidden; }
 .android .tabbar,
 .android .settings-nav { will-change: transform; backface-visibility: hidden; }
-.android:not([data-glass]):not([data-glass="liquid"]):not([data-glass="soft"]):not([data-glass="custom"]) .settings-nav,
-.android[data-glass="off"] .settings-nav { box-shadow: 0 4px 12px rgba(0, 0, 0, .24); }
+@media (max-width: 640px) {
+  .android:not([data-glass]):not([data-glass="liquid"]):not([data-glass="soft"]):not([data-glass="custom"]) .settings-nav,
+  .android[data-glass="off"] .settings-nav { box-shadow: 0 4px 12px rgba(0, 0, 0, .24); }
+}
 .android .settings-in,
 .android .settings-body { contain: layout style; }
 .android .settings-body > .menu-list > .menu-item,
 .android .settings-body > .menu-list > .scale-control { contain: layout style; }
 .android .settings-body .scale-slider { touch-action: pan-x; }
 .android .release-row, .android .ep-row { contain: layout style; }
-/* Стеклянные плавающие панели на Android — отдельный GPU-слой, чтобы backdrop-filter не пересчитывался на весь viewport */
+/* Плавающие панели навигации на Android — отдельный GPU-слой для плавной композиции поверх скролла */
 .android[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="dock"] #bottomnav,
 .android[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-pill,
 .android[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-search-btn {

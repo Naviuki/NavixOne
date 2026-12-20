@@ -1244,12 +1244,20 @@ function chatView(onProviderSwitched) {
   scroller.addEventListener('scroll', () => { if (scroller.isConnected && scroller.clientHeight) saved = { top: scroller.scrollTop, bottom: atBottom() }; }, { passive: true });
   const restoreScrollPos = () => { if (saved.bottom) scrollDown(); else scroller.scrollTop = saved.top; };
   view.restoreScroll = () => { restoreScrollPos(); requestAnimationFrame(restoreScrollPos); };
-  const ro = new ResizeObserver(() => { if (scroller.isConnected && saved.bottom) scrollDown(); });
+  let roRaf = 0;
+  const ro = new ResizeObserver(() => {
+    if (roRaf || disposed) return;
+    roRaf = requestAnimationFrame(() => {
+      roRaf = 0;
+      if (!disposed && scroller.isConnected && saved.bottom) scrollDown();
+    });
+  });
   ro.observe(list);
   list.addEventListener('load', () => { if (scroller.isConnected && saved.bottom) scrollDown(); }, true);
   view.dispose = () => {
     disposed = true;
     cancelAnimationFrame(raf);
+    cancelAnimationFrame(roRaf);
     ro.disconnect();
     state.listeners.delete(onState);
   };

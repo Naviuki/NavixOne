@@ -881,6 +881,13 @@ export function createFrameGen({
   let texA = null;
   let texB = null;
   let texOrig = null;
+  let texABW = 0;
+  let texABH = 0;
+  let texOrigW = 0;
+  let texOrigH = 0;
+  let cachedStageW = 0;
+  let cachedStageH = 0;
+  let lastPlacedKey = '';
 
   let pyrA = [null, null, null];
   let pyrB = [null, null, null];
@@ -949,6 +956,20 @@ export function createFrameGen({
   let lastPresentedFrames = 0;
 
   let msSamples = [];
+  const sortScratch = new Float64Array(32);
+  const medianInPlace = (arr) => {
+    const n = arr.length;
+    if (!n) return 0;
+    for (let i = 0; i < n; i++) sortScratch[i] = arr[i];
+    // Insertion sort — zero allocations and fastest for N <= 32
+    for (let i = 1; i < n; i++) {
+      const v = sortScratch[i];
+      let j = i - 1;
+      while (j >= 0 && sortScratch[j] > v) { sortScratch[j + 1] = sortScratch[j]; j--; }
+      sortScratch[j + 1] = v;
+    }
+    return sortScratch[n >> 1];
+  };
   let lastMs = 0;
   let overloadSince = 0;
   let slowCapFps = 0;
@@ -988,6 +1009,8 @@ export function createFrameGen({
     progDown = progCoarse = progLevel = progMedian = progFinal = progGuard = progInterp = null;
     pyrW = [0, 0, 0];
     pyrH = [0, 0, 0];
+    texABW = texABH = texOrigW = texOrigH = 0;
+    lastPlacedKey = '';
     hasOrigTex = false;
   }
 
@@ -1068,6 +1091,15 @@ export function createFrameGen({
         smoothMode: gl.getUniformLocation(progInterp, 'uSmoothMode'),
         rigidMode: gl.getUniformLocation(progInterp, 'uRigidMode'),
       };
+
+      gl.useProgram(progDown); gl.uniform1i(uDown.tex, 0);
+      gl.useProgram(progCoarse); gl.uniform1i(uCoarse.src, 0); gl.uniform1i(uCoarse.dst, 1);
+      gl.useProgram(progLevel); gl.uniform1i(uLevel.src, 0); gl.uniform1i(uLevel.dst, 1); gl.uniform1i(uLevel.prevFlow, 2);
+      gl.useProgram(progMedian); gl.uniform1i(uMedian.flow, 0);
+      gl.useProgram(progFinal); gl.uniform1i(uFinal.flowFwd, 0); gl.uniform1i(uFinal.flowBwd, 1); gl.uniform1i(uFinal.prev, 2); gl.uniform1i(uFinal.curr, 3);
+      gl.useProgram(progGuard); gl.uniform1i(uGuard.flow, 0);
+      gl.useProgram(progInterp); gl.uniform1i(uInterp.prev, 0); gl.uniform1i(uInterp.curr, 1); gl.uniform1i(uInterp.flow, 2); gl.uniform1i(uInterp.orig, 3);
+      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
 
       texA = makeTex(gl);
       texB = makeTex(gl);
@@ -1167,9 +1199,13 @@ export function createFrameGen({
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  function updateStageSize() {
+    cachedStageW = stage.clientWidth;
+    cachedStageH = stage.clientHeight;
+  }
   function layout() {
-    const sw = stage.clientWidth;
-    const sh = stage.clientHeight;
+    const sw = cachedStageW || stage.clientWidth;
+    const sh = cachedStageH || stage.clientHeight;
     const vw = video.videoWidth;
     const vh = video.videoHeight;
     if (!sw || !sh || !vw || !vh) return null;
@@ -1192,18 +1228,39 @@ export function createFrameGen({
       top = (sh - hh) / 2;
     }
     const dpr = Math.min(window.devicePixelRatio || 1, MOBILE ? 2 : 2.5);
-    return { left, top, w, h: hh, pw: Math.max(2, Math.round(w * dpr)), ph: Math.max(2, Math.round(hh * dpr)) };
+    return { left, top, w, h: hh, pw: Math.max(2, Math.round(w * dpr)), ph: Math.max(2, Math.round(hh * dpr)), fitMode };
   }
 
   function placeCanvas() {
     const l = layout();
     if (!l) return false;
-    Object.assign(canvas.style, { left: `${l.left}px`, top: `${l.top}px`, width: `${l.w}px`, height: `${l.h}px` });
-    if (canvas.width !== l.pw || canvas.height !== l.ph) {
-      canvas.width = l.pw;
-      canvas.height = l.ph;
+    const pKey = `${Math.round(l.left)}:${Math.round(l.top)}:${Math.round(l.w)}:${Math.round(l.h)}:${l.pw}:${l.ph}:${l.fitMode}`;
+    if (pKey !== lastPlacedKey) {
+      lastPlacedKey = pKey;
+      canvas.style.left = `${l.left}px`;
+      canvas.style.top = `${l.top}px`;
+      canvas.style.width = `${l.w}px`;
+      canvas.style.height = `${l.h}px`;
+      if (canvas.width !== l.pw || canvas.height !== l.ph) {
+        canvas.width = l.pw;
+        canvas.height = l.ph;
+      }
     }
     return true;
+  }
+
+  function uploadOrigTex(el, fallbackW = 0, fallbackH = 0) {
+    const vw = el.videoWidth || el.width || fallbackW;
+    const vh = el.videoHeight || el.height || fallbackH;
+    if (!vw || !vh) return;
+    if (vw !== texOrigW || vh !== texOrigH) {
+      if (texOrigW) { gl.deleteTexture(texOrig); texOrig = makeTex(gl); }
+      gl.bindTexture(gl.TEXTURE_2D, texOrig);
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, vw, vh);
+      texOrigW = vw; texOrigH = vh;
+    }
+    gl.bindTexture(gl.TEXTURE_2D, texOrig);
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, el);
   }
 
   function targetFps() {
@@ -1664,8 +1721,7 @@ export function createFrameGen({
     msSamples.push(dt);
     if (msSamples.length > 30) msSamples.shift();
     if (msSamples.length < 8) return;
-    const sorted = msSamples.slice().sort((a, b) => a - b);
-    lastMs = sorted[sorted.length >> 1];
+    lastMs = medianInPlace(msSamples);
     const out = targetFps();
     if (!out) return;
     const budget = 1000 / out;
@@ -1724,8 +1780,7 @@ export function createFrameGen({
       }
       if (split > 0 && sourceEl !== video) {
         try {
-          gl.bindTexture(gl.TEXTURE_2D, texOrig);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+          uploadOrigTex(video);
           hasOrigTex = true;
         } catch { /* ignore */ }
       }
@@ -1744,8 +1799,7 @@ export function createFrameGen({
       if (realGap >= baseMs * 0.55 && realGap <= baseMs * 4.4) {
         recentSpans.push(realGap);
         if (recentSpans.length > 5) recentSpans.shift();
-        const sorted = recentSpans.slice().sort((a, b) => a - b);
-        const medGap = sorted[sorted.length >> 1];
+        const medGap = medianInPlace(recentSpans);
         // На чистых 24fps-панорамах (dupStreak === 0) быстро фиксируемся на 1× каденсе без задержки
         if (dupStreak === 0 && realGap < baseMs * 1.35) {
           cadenceMs = cadenceMs * 0.55 + realGap * 0.45;
@@ -1764,19 +1818,24 @@ export function createFrameGen({
 
     isSceneCut = analysis.cut;
     currSlot = 1 - currSlot;
-    const targetTex = currSlot === 0 ? texA : texB;
     const targetPyrTexs = currSlot === 0 ? pyrA : pyrB;
     const targetPyrFbos = currSlot === 0 ? fboPyrA : fboPyrB;
     try {
       ensureTargets(sw, sh);
+      if (sw !== texABW || sh !== texABH) {
+        if (texABW) { gl.deleteTexture(texA); gl.deleteTexture(texB); texA = makeTex(gl); texB = makeTex(gl); }
+        gl.bindTexture(gl.TEXTURE_2D, texA); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, sw, sh);
+        gl.bindTexture(gl.TEXTURE_2D, texB); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, sw, sh);
+        texABW = sw; texABH = sh;
+      }
+      const targetTex = currSlot === 0 ? texA : texB;
       gl.bindTexture(gl.TEXTURE_2D, targetTex);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, sourceEl);
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, sourceEl);
       // Всегда обновляем пирамиду (лёгкий проход), чтобы следующий гибридный кадр имел актуальный prevPyr
       buildPyramid(targetTex, targetPyrTexs, targetPyrFbos, sw, sh);
 
       if (split > 0 && sourceEl !== video) {
-        gl.bindTexture(gl.TEXTURE_2D, texOrig);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+        uploadOrigTex(video, sw, sh);
         hasOrigTex = true;
       } else {
         hasOrigTex = false;
@@ -1820,6 +1879,7 @@ export function createFrameGen({
   function onRaf(now) {
     rafId = 0;
     if (destroyed || mode === 'off') return;
+    if (video.paused || video.ended) return; // на паузе rAF полностью спит (0% нагрузки на мобильный GPU и батарею)
     rafId = requestAnimationFrame(onRaf);
 
     if (lastRafTs) {
@@ -1828,19 +1888,13 @@ export function createFrameGen({
         hzSamples.push(1000 / dt);
         if (hzSamples.length > 24) hzSamples.shift();
         if (hzSamples.length >= 6) {
-          const s = hzSamples.slice().sort((a, b) => a - b);
-          displayHz = Math.max(30, Math.min(240, s[s.length >> 1]));
+          displayHz = Math.max(30, Math.min(240, medianInPlace(hzSamples)));
         }
       }
     }
     lastRafTs = now;
 
-    if (video.paused || video.ended || video.readyState < 2 || holdOriginal || framesCount < 2) {
-      if (video.paused && !canvas.hidden && !holdOriginal) {
-        drawInterpolated(1.0);
-      }
-      return;
-    }
+    if (video.readyState < 2 || holdOriginal || framesCount < 2) return;
 
     const out = targetFps();
     if (!out) { hide(); return; }
@@ -1917,16 +1971,28 @@ export function createFrameGen({
     }
   }
 
+  let roRaf = 0;
   const ro = new ResizeObserver(() => {
-    if (mode !== 'off' && framesCount >= 2 && !holdOriginal) drawInterpolated(video.paused ? 1.0 : 0.5);
+    if (roRaf || destroyed) return;
+    roRaf = requestAnimationFrame(() => {
+      roRaf = 0;
+      if (destroyed) return;
+      updateStageSize();
+      lastPlacedKey = '';
+      if (mode !== 'off' && framesCount >= 2 && !holdOriginal) drawInterpolated(video.paused ? 1.0 : 0.5);
+    });
   });
   ro.observe(stage);
+  updateStageSize();
 
   const onResetEvent = () => resetBuffers();
   const RESET_EVENTS = ['seeking', 'seeked', 'emptied', 'loadedmetadata'];
   for (const ev of RESET_EVENTS) video.addEventListener(ev, onResetEvent);
   const onPause = () => { if (mode !== 'off' && framesCount >= 2 && !holdOriginal) drawInterpolated(1.0); };
+  const onPlay = () => { if (mode !== 'off' && !destroyed && !rafId) { lastRafTs = 0; rafId = requestAnimationFrame(onRaf); } };
   video.addEventListener('pause', onPause);
+  video.addEventListener('play', onPlay);
+  video.addEventListener('playing', onPlay);
 
   if (mode !== 'off') update();
 
@@ -1955,8 +2021,7 @@ export function createFrameGen({
       split = v;
       if (v > 0 && gl && isExternalDriven() && video.readyState >= 2) {
         try {
-          gl.bindTexture(gl.TEXTURE_2D, texOrig);
-          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+          uploadOrigTex(video);
           hasOrigTex = true;
         } catch { /* ignore */ }
       } else if (!v) {
@@ -1982,6 +2047,8 @@ export function createFrameGen({
       ro.disconnect();
       for (const ev of RESET_EVENTS) video.removeEventListener(ev, onResetEvent);
       video.removeEventListener('pause', onPause);
+      video.removeEventListener('play', onPlay);
+      video.removeEventListener('playing', onPlay);
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       releaseGlObjects();

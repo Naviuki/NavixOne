@@ -18,7 +18,6 @@ export function h(tag, attrs, ...children) {
       }
       else if (k === 'onclick' && typeof v === 'function') el.addEventListener('click', guardClick(el, v));
       else if (k.charCodeAt(0) === 111 && k.charCodeAt(1) === 110 && typeof v === 'function') el.addEventListener(k.slice(2).toLowerCase(), v);
-      else if (k === 'html') el.innerHTML = v;
       else if (k === 'dataset') Object.assign(el.dataset, v);
       else if (v === true) el.setAttribute(k, '');
       else el.setAttribute(k, v);
@@ -196,8 +195,19 @@ export function bump(el, dir = -1) {
 // класс .scrollable ставится по факту переполнения (размер меняется — ResizeObserver, содержимое — refresh())
 export function containScroll(el) {
   el.classList.add('scrollable-contain');
-  const refresh = () => el.classList.toggle('scrollable', el.scrollHeight > el.clientHeight + 1);
-  new ResizeObserver(refresh).observe(el);
+  let raf = 0;
+  const refresh = () => {
+    if (!el.isConnected) return;
+    el.classList.toggle('scrollable', el.scrollHeight > el.clientHeight + 1);
+  };
+  const schedule = () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      refresh();
+    });
+  };
+  new ResizeObserver(schedule).observe(el);
   el.refreshScroll = refresh;
   return el;
 }

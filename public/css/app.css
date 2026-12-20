@@ -991,7 +991,7 @@ img { display: block; }
 .appbar .title { flex: 1; min-width: 0; font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 22px; font-weight: 500;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; letter-spacing: -.01em; }
 .appbar .title.small { font-size: 18px; }
-.appbar .actions { display: flex; align-items: center; gap: 2px; }
+.appbar .actions { display: flex; align-items: center; gap: 2px; flex: none; }
 .icon-btn { width: 44px; height: 44px; border-radius: 50%; display: inline-grid; place-items: center; color: var(--text); flex: none; transition: background .14s ease, transform .14s ease; }
 .icon-btn:hover { background: var(--block); }
 .icon-btn.accent { color: var(--carmine); }
@@ -1074,6 +1074,7 @@ img { display: block; }
   letter-spacing: .005em;
   transition: color .18s ease, background .18s ease;
 }
+.tab:focus-visible { outline-offset: -2px; }
 .tab:hover:not(.active) {
   color: var(--text);
   background: color-mix(in srgb, var(--text) 6%, transparent);
@@ -1193,12 +1194,13 @@ img { display: block; }
   color: var(--text); font-size: 13px; white-space: nowrap; background: transparent; }
 
 /* Панель сортировки, фильтра и случайного тайтла в закладках */
-.bm-bar { padding: 8px var(--gutter) 10px; gap: 7px; align-items: center; }
+.bm-bar { flex-wrap: wrap; padding: 8px var(--gutter) 10px; gap: 7px; align-items: center; }
 .bm-total { white-space: nowrap; flex: none; font-size: 13px; }
 .bm-bar .chip {
   height: 33px; padding: 0 11px; gap: 5px; border-radius: 999px; font-size: 12.5px; font-weight: 500;
 }
-.bm-bar .bm-sort { min-width: 0; max-width: 100%; }
+.bm-bar .bm-sort { min-width: 0; max-width: 100%; overflow: hidden; }
+.bm-bar .bm-sort > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bm-bar .bm-filter { flex: none; }
 .bm-bar .bm-shuffle {
   flex: none; width: 33px; height: 33px; border-radius: 50%;
@@ -1230,11 +1232,11 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
 
 /* ---------- Секции ---------- */
 .section { padding: 8px 0 16px; }
-.section-head { display: flex; align-items: center; gap: 8px; padding: 14px var(--gutter) 10px; }
-.section-title { flex: 1; font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 20px; font-weight: 500; }
-.section-more { color: var(--text2); display: inline-flex; align-items: center; gap: 2px; font-size: 14px; }
+.section-head { display: flex; align-items: center; gap: 8px; padding: 14px var(--gutter) 10px; min-width: 0; }
+.section-title { flex: 1; min-width: 0; font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 20px; font-weight: 500; overflow-wrap: anywhere; }
+.section-more { flex: none; white-space: nowrap; color: var(--text2); display: inline-flex; align-items: center; gap: 2px; font-size: 14px; }
 .section-more:hover { color: var(--text); }
-.hscroll { display: flex; gap: 12px; overflow-x: auto; padding: 0 var(--gutter) 6px; scroll-snap-type: x proximity; scrollbar-width: thin; min-width: 0; max-width: 100%; }
+.hscroll { display: flex; gap: 12px; overflow-x: auto; padding: 6px var(--gutter) 14px; scroll-snap-type: x proximity; scrollbar-width: thin; min-width: 0; max-width: 100%; }
 .hscroll > * { scroll-snap-align: start; }
 /* точка прилипания — с учётом отступа, иначе первая карточка прижимается к краю экрана */
 .hscroll, .banners { scroll-padding-inline: 20px; }
@@ -1250,11 +1252,13 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
 /* ---------- Карточки релизов ---------- */
 .list { display: flex; flex-direction: column; min-width: 0; }
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 18px 14px; padding: 14px var(--gutter); }
+@media (max-width: 390px) { .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px 10px; } }
 /* строки списков: подсветка при наведении — скруглённая и с отступом от краёв экрана (margin + padding = прежние 20px) */
 .release-row { display: flex; align-items: flex-start; gap: 14px; margin: 0 calc(var(--gutter) - 12px); padding: 10px 12px; border-radius: 14px; cursor: pointer; transition: background .12s; position: relative; content-visibility: auto; contain-intrinsic-size: auto 176px; }
 .release-row:hover { background: var(--block); }
 .poster { position: relative; flex: none; align-self: flex-start; width: 104px; height: auto; aspect-ratio: 2 / 3; border-radius: 12px; overflow: hidden;
   background: linear-gradient(135deg, var(--ph1), var(--ph2));
+  background-clip: padding-box; isolation: isolate;
   box-shadow: 0 3px 12px rgba(0, 0, 0, .14), inset 0 0 0 1px rgba(255, 255, 255, .06); }
 :root[data-theme="dark"] .poster { box-shadow: 0 4px 16px rgba(0, 0, 0, .34), inset 0 0 0 1px rgba(255, 255, 255, .07); }
 .poster img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -1310,25 +1314,22 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
   font-size: 9.5px; padding: 0 5px;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .status-bubble {
-  background-color: color-mix(in srgb, var(--sb-color) 70%, rgba(16, 18, 26, .20));
-  background-image: linear-gradient(160deg, rgba(255, 255, 255, .28) 0%, rgba(255, 255, 255, .04) 55%, rgba(0, 0, 0, .06) 100%);
-  backdrop-filter: blur(8px) saturate(145%);
-  -webkit-backdrop-filter: blur(8px) saturate(145%);
+  background-color: color-mix(in srgb, var(--sb-color) 76%, rgba(16, 18, 26, .20));
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, .28) 0%, rgba(255, 255, 255, .04) 55%, rgba(0, 0, 0, .08) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid color-mix(in srgb, var(--sb-color) 42%, rgba(255, 255, 255, .36));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .44), 0 3px 10px rgba(0, 0, 0, .24);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .44), 0 2px 6px rgba(0, 0, 0, .20);
   line-height: 18px;
+  background-clip: padding-box;
 }
 @media (max-width: 720px) {
   :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .status-bubble {
     line-height: 14px;
-    backdrop-filter: blur(6px) saturate(135%);
-    -webkit-backdrop-filter: blur(6px) saturate(135%);
   }
 }
 :root[data-narrow="1"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .status-bubble {
   line-height: 14px;
-  backdrop-filter: blur(6px) saturate(135%);
-  -webkit-backdrop-filter: blur(6px) saturate(135%);
 }
 /* Плашка связанных релизов: в тёмной теме #1a1a1a сливается с фоном #121212 — берём заметную плашку */
 .chip-ann { display: inline-block; align-self: flex-start; padding: 3px 10px; border-radius: 8px; background: var(--pill); color: var(--text); font-size: 13px; margin-top: 2px; }
@@ -1337,8 +1338,8 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
 .hist-line { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text2); }
 .hist-line .ic { width: 16px; height: 16px; }
 .vote-pos { color: var(--green); } .vote-neg { color: var(--red); }
-.poster .corner { position: absolute; left: 6px; top: 6px; display: flex; flex-direction: column; gap: 4px; }
-.poster .corner .badge { background: rgba(14, 14, 18, .76); color: #fff; height: 20px; font-size: 11px; }
+.poster .corner { position: absolute; left: 6px; top: 6px; right: 34px; max-width: calc(100% - 40px); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.poster .corner .badge { background: rgba(14, 14, 18, .76); color: #fff; height: 20px; font-size: 11px; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 .poster .fav { position: absolute; right: 6px; top: 6px; width: 24px; height: 24px; border-radius: 50%; background: rgba(0,0,0,.55); color: #ff6b81; display: grid; place-items: center; }
 .poster .fav .ic { width: 15px; height: 15px; }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .poster .corner .badge,
@@ -1349,8 +1350,8 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
 }
 .release-card { cursor: pointer; display: flex; flex-direction: column; gap: 7px; min-width: 0; transform: translate3d(0, 0, 0); transition: transform .2s cubic-bezier(.22, 1, .36, 1); }
 .release-card:active { transform: translate3d(0, 0, 0) scale3d(.968, .968, 1); transition-duration: .1s; }
-.grid .release-card { content-visibility: auto; contain-intrinsic-size: 164px 292px; contain: layout style paint; }
-.release-card .poster { width: 100%; contain: layout style paint; transform: translate3d(0, 0, 0); backface-visibility: hidden; transition: transform .24s cubic-bezier(.22, 1, .36, 1); }
+.grid .release-card { content-visibility: auto; contain-intrinsic-size: 164px 292px; contain: layout style; }
+.release-card .poster { width: 100%; contain: layout style; transform: translate3d(0, 0, 0); backface-visibility: hidden; transition: transform .24s cubic-bezier(.22, 1, .36, 1); }
 .release-card .poster::after { content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; z-index: 2; opacity: 0; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .24), inset 0 1px 0 rgba(255, 255, 255, .18); transition: opacity .22s cubic-bezier(.22, 1, .36, 1); }
 .release-card .poster img { transform: translate3d(0, 0, 0) scale3d(1, 1, 1); backface-visibility: hidden; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .22s var(--ease-out); }
 .release-card .t { font-size: 14px; font-weight: 500; line-height: 1.28; transition: color .14s ease; }
@@ -1364,8 +1365,8 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
   background: linear-gradient(180deg, transparent 0%, rgba(0, 0, 0, .18) 38%, rgba(0, 0, 0, .54) 72%, rgba(0, 0, 0, .80) 100%); }
 
 /* ---------- Баннеры «Интересное» ---------- */
-.banners { display: flex; gap: 14px; overflow-x: auto; padding: 4px var(--gutter) 10px; scroll-snap-type: x mandatory; min-width: 0; max-width: 100%; }
-.banner { flex: none; width: min(520px, 82vw); aspect-ratio: 16 / 8; border-radius: 18px; overflow: hidden; position: relative; cursor: pointer; scroll-snap-align: start; background: var(--ph1); contain: layout style paint; box-shadow: 0 6px 22px rgba(0,0,0,.18); }
+.banners { display: flex; gap: 14px; overflow-x: auto; padding: 8px var(--gutter) 20px; scroll-snap-type: x mandatory; min-width: 0; max-width: 100%; }
+.banner { flex: none; width: min(520px, 82vw); aspect-ratio: 16 / 8; border-radius: 18px; overflow: hidden; position: relative; cursor: pointer; scroll-snap-align: start; background: var(--ph1); contain: layout style; box-shadow: 0 6px 22px rgba(0,0,0,.18); }
 .banner img { width: 100%; height: 100%; object-fit: cover; transition: transform .28s cubic-bezier(.22, 1, .36, 1); }
 .banner:hover img { transform: scale(1.025); }
 .banner .cap { position: absolute; inset: auto 0 0 0; padding: 46px 18px 15px; color: #fff;
@@ -1375,7 +1376,8 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
 
 /* ---------- Плитки «Обзор» ---------- */
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(160px, 1fr)); gap: 12px; padding: 4px var(--gutter) 12px; }
-.tile { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--bg2); border: 1px solid var(--sep); box-shadow: var(--shadow); cursor: pointer; font-family: 'Google Sans','Roboto',sans-serif; font-size: 15px; contain: layout style paint; transition: transform .16s ease, border-color .16s ease, background .16s ease; }
+@media (max-width: 380px) { .tiles { grid-template-columns: repeat(auto-fill, minmax(136px, 1fr)); gap: 10px; } }
+.tile { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--bg2); border: 1px solid var(--sep); box-shadow: var(--shadow); cursor: pointer; font-family: 'Google Sans','Roboto',sans-serif; font-size: 15px; contain: layout style; min-width: 0; transition: transform .16s ease, border-color .16s ease, background .16s ease; }
 :root[data-theme="dark"] .tile { box-shadow: 0 3px 12px rgba(0, 0, 0, .20); }
 .tile:hover { border-color: color-mix(in srgb, var(--text) 18%, var(--sep)); transform: translateY(-1px); }
 .tile .ic { color: var(--carmine); }
@@ -1495,11 +1497,12 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
   .rel-hero .poster { width: 170px; align-self: center; }
   .rel-badges { justify-content: center; }
   .rel-actions { justify-content: center; }
+  .rel-actions .btn, .rel-actions .list-btn { max-width: 100%; min-width: 0; }
 }
 .card { background: var(--bg2); border-radius: 16px; padding: var(--card-pad); box-shadow: var(--shadow); min-width: 0; }
 :root[data-theme="dark"] .card { box-shadow: none; }
 .card + .card { margin-top: 16px; }
-.card-title { font-family: 'Google Sans','Roboto',sans-serif; font-size: 18px; font-weight: 500; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; }
+.card-title { font-family: 'Google Sans','Roboto',sans-serif; font-size: 18px; font-weight: 500; margin-bottom: 10px; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-width: 0; }
 /* строки аниме в карточке («Просмотрено недавно» в профиле) — во всю ширину карточки, постер и текст на одной линии с
    заголовком карточки: свои поля строки поверх полей карточки съедали ширину с обеих сторон */
 .card > .list > .release-row { margin-inline: calc(-1 * var(--card-pad)); padding-inline: var(--card-pad); }
@@ -1651,13 +1654,16 @@ select.input { appearance: none; padding-right: 34px; text-overflow: ellipsis;
   position: absolute; top: 12px; right: 12px; z-index: 2;
   display: inline-flex; align-items: center; gap: 6px;
   height: 32px; padding: 0 12px; border-radius: 16px;
-  background: rgba(18, 18, 22, .62); color: #fff;
-  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  background: rgba(18, 18, 24, .74);
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, .10) 0%, transparent 60%);
+  color: #fff;
   border: 1px solid rgba(255, 255, 255, .18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .14), 0 4px 12px rgba(0, 0, 0, .24);
+  background-clip: padding-box;
   font-size: 12.5px; font-weight: 500;
-  transition: background .18s ease, transform .18s ease;
+  transition: transform .18s ease, border-color .18s ease, background-color .18s ease;
 }
-.profile-cover-edit:hover { background: rgba(18, 18, 22, .82); }
+.profile-cover-edit:hover { background-color: rgba(28, 28, 36, .88); border-color: rgba(255, 255, 255, .28); }
 .profile-cover-edit:active { transform: scale(.96); }
 .profile-cover-edit .ic { color: #fff; }
 .profile-avatar-wrap {
@@ -1825,6 +1831,7 @@ html.android .settings, html.ios .settings { container-type: normal; }
 .settings-tab:hover { background: var(--block); color: var(--text); }
 .settings-tab.active, .settings-tab.active:hover { background: var(--nav-ind); color: var(--text); font-weight: 500; }
 .settings-tab.active .ic { color: var(--nav-icon-on); }
+.settings-tab:focus-visible { outline-offset: -2px; }
 .settings-title { margin: 8px var(--page-pad) 4px; font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 22px; font-weight: 500; }
 @container (max-width: 640px) {
   .settings-in { grid-template-columns: minmax(0, 1fr); padding: 0 0 32px; }
@@ -2054,7 +2061,11 @@ html.android .settings, html.ios .settings { container-type: normal; }
 /* ---------- Диалоги / bottom sheet / toast ---------- */
 .backdrop { position: fixed; inset: 0; z-index: 130; background: rgba(0,0,0,.45); display: grid; place-items: center; padding: 20px; animation: fade .18s var(--ease-out); }
 @keyframes fade { from { opacity: 0; } }
-.dialog { width: min(440px, 100%); max-height: 86vh; overflow-y: auto; overflow-x: hidden; background: var(--bg2); border-radius: 26px; padding: 24px; box-shadow: 0 12px 40px rgba(0,0,0,.3); animation: modal-in .24s cubic-bezier(.22,1,.36,1); transform-origin: 50% 50%; }
+.dialog { width: min(440px, 100%); max-height: 86vh; max-height: 86dvh; overflow-y: auto; overflow-x: hidden; background: var(--bg2); border-radius: 26px; padding: 24px; box-shadow: 0 12px 40px rgba(0,0,0,.3); animation: modal-in .24s cubic-bezier(.22,1,.36,1); transform-origin: 50% 50%; }
+@media (max-width: 480px) {
+  .backdrop { padding: 12px max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px)); }
+  .dialog { padding: 18px; border-radius: 22px; max-height: 88dvh; }
+}
 :root[data-theme="dark"] .dialog { background: #2b2b2b; }
 @keyframes pop { from { transform: scale(.96); opacity: 0; } }
 @keyframes modal-in { from { opacity: 0; transform: translate3d(0, 14px, 0) scale(.955); } to { opacity: 1; transform: none; } }
@@ -2243,8 +2254,8 @@ html.android .settings, html.ios .settings { container-type: normal; }
 .speed-ic { width: 20px; height: 20px; color: #fff; }
 /* Меню-шестерёнка: строки «Качество / Скорость» со значением и переключатели автопропуска;
    выбор качества и скорости — список внутри меню с «назад» */
-.player-menu { position: absolute; right: 16px; bottom: 76px; z-index: 6; width: min(300px, calc(100vw - 32px)); max-height: calc(100% - 140px); overflow-y: auto; overflow-x: hidden; padding: 6px 0;
-  border-radius: 14px; background: rgba(26,26,26,.93); backdrop-filter: blur(14px); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.45);
+.player-menu { position: absolute; right: max(16px, env(safe-area-inset-right, 0px), var(--cut-r, 0px)); bottom: 76px; z-index: 6; width: min(300px, calc(var(--vw, 100vw) - 32px)); max-height: calc(100% - 140px); overflow-y: auto; overflow-x: hidden; padding: 6px 0;
+  border-radius: 14px; background: rgba(26,26,26,.95); color: #fff; box-shadow: 0 10px 30px rgba(0,0,0,.45);
   transform-origin: 100% 100%; animation: pm-in .16s var(--ease-out); }
 @media (max-height: 480px) { .player-menu { bottom: 64px; max-height: calc(100% - 92px); } }
 @keyframes pm-in { from { opacity: 0; transform: translateY(6px) scale(.97); } }
@@ -2357,10 +2368,11 @@ html.android .settings, html.ios .settings { container-type: normal; }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .auth-qr-pane,
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .auth-restrict-box {
   background: var(--g-surf, var(--bg2));
-  backdrop-filter: blur(var(--g-blur-eff, 18px)) saturate(var(--g-sat, 175%));
-  -webkit-backdrop-filter: blur(var(--g-blur-eff, 18px)) saturate(var(--g-sat, 175%));
   border-color: var(--g-border, var(--sep));
   box-shadow: var(--g-shadow);
+  background-clip: padding-box;
+  isolation: isolate;
+  overflow: hidden;
 }
 
 .tile .tile-ic .ic { color: inherit !important; }
@@ -2524,6 +2536,9 @@ html.economy[data-nav="capsule"] #bottomnav .dock-indicator { box-shadow: none; 
   transition: background .16s ease;
 }
 .scale-head.fold-toggle:focus-visible { outline: none; }
+html.kbd-nav .scale-head.fold-toggle:focus-visible { box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--carmine) 68%, transparent); border-radius: 12px; }
+:root[data-theme="dark"] html.kbd-nav .scale-head.fold-toggle:focus-visible,
+html.kbd-nav[data-theme="dark"] .scale-head.fold-toggle:focus-visible { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, .42); }
 .fold-chev {
   display: inline-flex; align-items: center; justify-content: center;
   width: 22px; height: 22px; color: var(--text3); flex: none;
@@ -2605,10 +2620,10 @@ html.economy[data-nav="capsule"] #bottomnav .dock-indicator { box-shadow: none; 
 .license-gate {
   display: flex; flex-direction: column; gap: 10px;
   padding: 12px 14px; border-radius: 14px;
-  background: color-mix(in srgb, var(--bg2) 82%, transparent);
+  background: color-mix(in srgb, var(--bg2) 94%, transparent);
   border: 1px solid var(--sep);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background-clip: padding-box;
+  overflow: hidden;
   transition: border-color .2s ease, background .2s ease;
 }
 .license-gate.unlocked {
@@ -2813,7 +2828,7 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 /* Панель в плеере постоянного размера: верх как есть, чат забирает остаток и листается сам, низ с «Выйти» закреплён —
    сколько бы ни было сообщений, панель не растёт и кнопка не уезжает */
 .party-panel { position: absolute; right: 16px; top: 64px; z-index: 7; width: 320px; max-width: calc(100% - 32px); height: min(720px, calc(100% - 160px));
-  display: flex; flex-direction: column; overflow: hidden; padding: 6px 0 0; border-radius: 16px; background: rgba(26,26,26,.95); color: #fff; box-shadow: 0 8px 30px rgba(0,0,0,.45); backdrop-filter: blur(14px);
+  display: flex; flex-direction: column; overflow: hidden; padding: 6px 0 0; border-radius: 16px; background: rgba(24,24,28,.96); color: #fff; box-shadow: 0 8px 30px rgba(0,0,0,.45);
   transform-origin: 100% 0; animation: pm-in .16s var(--ease-out); overscroll-behavior: contain;
   --text: #fff; --text2: rgba(255,255,255,.62); --text3: rgba(255,255,255,.45); --block: rgba(255,255,255,.07); --btn2: rgba(255,255,255,.12); --btn2-text: #fff; --input-bg: rgba(255,255,255,.06); --input-border: rgba(255,255,255,.16); }
 .party-panel .party-head { display: flex; align-items: center; gap: 8px; margin: 0 0 4px; padding: 0 8px 0 16px; font-size: 15px; }
@@ -2885,7 +2900,7 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 /* Всплывающие сообщения чата комнаты (party/ui.js, chatBubble) */
 .party-bubbles { position: fixed; left: 20px; bottom: calc(var(--bottomnav-h, 0px) + 120px); z-index: 130; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
 .party-bubble { display: flex; align-items: flex-start; gap: 10px; width: min(340px, calc(var(--vw, 100vw) - 32px)); padding: 10px 14px 10px 10px; border-radius: 16px;
-  background: rgba(26,26,26,.95); color: #fff; text-align: left; box-shadow: 0 8px 28px rgba(0,0,0,.45); backdrop-filter: blur(14px);
+  background: rgba(24,24,28,.96); color: #fff; text-align: left; box-shadow: 0 8px 28px rgba(0,0,0,.45);
   pointer-events: auto; cursor: pointer; animation: bubble-in .22s var(--ease-out); }
 .party-bubble.out { animation: bubble-out .18s var(--ease-out) forwards; }
 .party-bubble img, .party-bubble .ava { width: 32px; height: 32px; border-radius: 50%; object-fit: cover; flex: none; }
@@ -2925,13 +2940,13 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
   position: sticky; top: var(--stick-top, var(--appbar-h)); z-index: 14; background: var(--bg); }
 /* узкое окно: одна строка с прокруткой вбок, а не три (полоса прилипает — списку нужна высота) */
 @media (max-width: 720px) {
-  .wchips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .wchips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: var(--gutter); padding-top: 8px; padding-bottom: 14px; }
   .wchips::-webkit-scrollbar { display: none; }
   .wchips > * { flex: none; }
 }
 .wchips[hidden] { display: none; }
-.wchip { display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 12px; border-radius: 20px; max-width: 100%;
-  border: 1px solid var(--sep); background: var(--btn2); color: var(--text); font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 14px; white-space: nowrap; }
+.wchip { position: relative; display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 8px 0 12px; border-radius: 20px; max-width: 100%;
+  border: 1px solid var(--sep); background: var(--btn2); color: var(--text); font-family: 'Google Sans', 'Roboto', sans-serif; font-size: 14px; white-space: nowrap; background-clip: padding-box; isolation: isolate; }
 .wchip:hover { filter: brightness(.97); }
 :root[data-theme="dark"] .wchip:hover { filter: brightness(1.15); }
 .wchip.open { background: color-mix(in srgb, var(--text) 16%, transparent); }
@@ -2995,34 +3010,38 @@ html:not(.in-party) .party-btn.only-in-room { display: none; }
 /* Плеер: верхняя панель — три колонки, переключатели озвучки, серии и плеера ровно по центру (плеер всегда тёмный).
    Правая колонка не сжимается меньше max-content — кнопки справа (замок, PiP, «Смотреть вместе») никогда не наезжают на чипы */
 .player-top.p-top3 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto) minmax(max-content, 1fr); align-items: center; gap: 8px; } /* только встроенный (у веб-плеера своя) */
-.p-left { display: flex; align-items: center; gap: 8px; min-width: 0; overflow: hidden; }
+.p-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .p-left .icon-btn { flex: none; }
-.p-left .ttl { flex: 1; min-width: 0; }
+.p-left .ttl { flex: 1; min-width: 0; overflow: hidden; }
 .p-right { display: flex; align-items: center; justify-content: flex-end; gap: 2px; flex: none; min-width: max-content; }
-.p-chips { display: flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+.p-chips { display: flex; align-items: center; justify-content: center; justify-content: safe center; gap: 6px; min-width: 0; max-width: 100%; overflow-x: auto; scrollbar-width: none; padding: 2px 4px; margin: 0; }
 .p-chips::-webkit-scrollbar { display: none; }
-.p-chip { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 6px 0 11px; border-radius: 18px; min-width: 0; flex: 0 0 auto;
-  background: rgba(255,255,255,.14); color: #fff; font-size: 13px; font-weight: 500; white-space: nowrap; backdrop-filter: blur(8px); background-clip: padding-box; isolation: isolate; }
-.p-chip:hover:not(:disabled), .p-chip.open { background: rgba(255,255,255,.26); }
+.p-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 6px 0 11px; border-radius: 18px; min-width: 0; flex: 0 0 auto;
+  background: rgba(18, 20, 26, .66); border: 1px solid rgba(255, 255, 255, .14); color: #fff; font-size: 13px; font-weight: 500; white-space: nowrap; background-clip: padding-box; isolation: isolate; }
+.p-chips .p-chip:first-child { flex: 0 1 auto; min-width: 0; }
+.p-chip:hover:not(:disabled), .p-chip.open { background: rgba(36, 38, 46, .78); }
 .p-chip:disabled { opacity: .5; cursor: default; }
 .p-chip .ic { color: rgba(255,255,255,.85); flex: none; }
-.p-chip .lbl { overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
+.p-chip .lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; max-width: 180px; }
 .p-logo { width: 20px; height: 20px; border-radius: 50%; object-fit: cover; flex: none; }
 @media (max-width: 960px) {
   .player-top.p-top3 { grid-template-columns: minmax(44px, 1fr) minmax(0, auto) max-content; gap: 6px; }
   .p-chips { justify-content: flex-start; overflow-x: auto; scrollbar-width: none; }
   .p-chips::-webkit-scrollbar { display: none; }
   .p-chip { flex: none; }
+  .p-chips .p-chip:first-child { flex: none; }
   .p-chip .lbl { max-width: 104px; }
 }
 @media (max-width: 640px) {
-  .player-top.p-top3 { grid-template-columns: minmax(36px, 1fr) minmax(0, auto) max-content; gap: 4px; }
-  .p-chip { height: 30px; padding: 0 4px 0 8px; font-size: 12px; }
-  .p-chip .lbl { max-width: 72px; }
+  .player-top.p-top3 { grid-template-columns: minmax(0, 1fr) auto; row-gap: 6px; }
+  .player-top.p-top3 .p-chips { grid-column: 1 / -1; grid-row: 2; justify-content: safe center; max-width: 100%; padding: 2px 4px; }
+  .player-top.p-top3 .p-right { grid-column: 2; grid-row: 1; }
+  .p-chip { height: 30px; padding: 0 5px 0 8px; font-size: 12px; }
+  .p-chip .lbl { max-width: 112px; }
 }
 .player-overlay .popover { background: #262626; color: #fff; box-shadow: 0 14px 40px rgba(0,0,0,.5), 0 0 0 1px rgba(255,255,255,.08);
   --text: #fff; --text2: rgba(255,255,255,.62); --block: rgba(255,255,255,.08); --badge: rgba(255,255,255,.14); --bg: #262626; --icon: rgba(255,255,255,.7); --sep: rgba(255,255,255,.1); }
-.pop-eps { width: min(380px, calc(100vw - 24px)); padding: 12px; }
+.pop-eps { width: min(380px, calc(var(--vw, 100vw) - 24px)); padding: 12px; }
 .p-eps-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 2px 10px; }
 .p-eps-head span { font-size: 12px; color: var(--text2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .p-eps-grid { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; max-height: 300px; overflow: auto; }
@@ -3539,9 +3558,7 @@ html.tv-mode .qc-close.tv-focus { border-radius: 14px; }
   gap: 16px;
   padding: 8px 18px;
   border-radius: 14px;
-  background: color-mix(in srgb, var(--bg2) 86%, transparent);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
+  background: color-mix(in srgb, var(--bg2) 94%, transparent);
   border: 1px solid var(--sep);
   box-shadow: 0 10px 30px rgba(0, 0, 0, .28);
   color: var(--text2);
@@ -3550,6 +3567,8 @@ html.tv-mode .qc-close.tv-focus { border-radius: 14px; }
   white-space: nowrap;
   pointer-events: none;
   user-select: none;
+  background-clip: padding-box;
+  isolation: isolate;
 }
 html.tv-mode:not(.no-tv-hints) #tv-hints:not([hidden]) { display: flex; }
 :root[data-theme="dark"] #tv-hints {
@@ -3768,15 +3787,28 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 }
 
 /* СЛОЙ 1A: Плавающие и верхние стеклянные оболочки навигации (с деликатным бликом и гранями) */
-:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy):not([data-nav="capsule"]) #bottomnav,
-:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) #topnav,
-:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-pill,
-:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-search-btn {
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="bottom"] #bottomnav,
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) #topnav {
   background-color: var(--g-nav) !important;
   background-image: var(--g-sheen) !important;
   backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
   -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
   border-color: var(--g-border) !important;
+  background-clip: padding-box;
+  isolation: isolate;
+  contain: layout style;
+}
+/* Плавающие скруглённые доки (dock / capsule): без backdrop-filter, чтобы Chromium/WebView не рисовал прямоугольный слой под углами и зазором */
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="dock"] #bottomnav,
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-pill,
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-nav="capsule"] #bottomnav .dock-search-btn {
+  background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 42%)), transparent) !important;
+  background-image: var(--g-sheen) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border-color: var(--g-border) !important;
+  background-clip: padding-box;
+  isolation: isolate;
   contain: layout style;
 }
 
@@ -3796,14 +3828,16 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   border-color: var(--g-border) !important;
   contain: layout style;
 }
-/* Плавающая капсула вкладок (.tabbar) — полноценное «Жидкое стекло» со скользящей стеклянной линзой */
+/* Плавающая капсула вкладок (.tabbar) — без backdrop-filter, чтобы исключить прямоугольные артефакты под скруглёнными углами */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .tabbar {
-  background-color: var(--g-nav) !important;
+  background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 38%)), transparent) !important;
   background-image: var(--g-sheen) !important;
-  backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border-color: var(--g-border) !important;
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot) !important;
+  background-clip: padding-box;
+  isolation: isolate;
   contain: layout style;
 }
 /* Поле ввода комментариев и ответов — стеклянная капсула на всех экранах */
@@ -3815,8 +3849,8 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .comment-input.inline .composer-box,
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .comment-input.top:not(.sticky) .composer-box {
-  backdrop-filter: blur(min(var(--g-blur-eff), 12px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 12px)) saturate(var(--g-sat));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .composer-box:focus-within {
   border-color: var(--g-lens-border);
@@ -3825,22 +3859,24 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 /* Полоса разделов настроек на широком экране остаётся прозрачной и бесшовной; на узком экране — плавающая стеклянная капсула */
 @container (max-width: 640px) {
   :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .settings-nav {
-    background-color: var(--g-nav) !important;
+    background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 38%)), transparent) !important;
     background-image: var(--g-sheen) !important;
-    backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
-    -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     border-color: var(--g-border) !important;
     box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot) !important;
+    background-clip: padding-box;
   }
 }
 @media (max-width: 640px) {
   :is(html.android, html.ios)[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .settings-nav {
-    background-color: var(--g-nav) !important;
+    background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 38%)), transparent) !important;
     background-image: var(--g-sheen) !important;
-    backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
-    -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
     border-color: var(--g-border) !important;
     box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot) !important;
+    background-clip: padding-box;
   }
 }
 /* Поле ввода AI-чата не накладывает непрозрачную полосу поверх фона */
@@ -3928,16 +3964,32 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   .dialog,
   .popover,
   .party-popover,
-  .party-pick-banner,
-  #tv-hints:not(.in-player),
-  #toast
+  .party-pick-banner
 ) {
-  background-color: var(--g-nav);
+  background-color: color-mix(in srgb, var(--g-base) min(95%, calc(var(--g-alpha) + 42%)), transparent);
   background-image: var(--g-sheen);
-  backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--g-border);
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot);
+  background-clip: padding-box;
+  isolation: isolate;
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(#tv-hints:not(.in-player), #toast) {
+  background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 46%)), transparent);
+  background-image: var(--g-sheen);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid var(--g-border);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot);
+  background-clip: padding-box;
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .player-overlay .popover {
+  background-color: rgba(24, 26, 32, 0.94);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 14px 40px rgba(0, 0, 0, .52), inset 0 1px 0 rgba(255, 255, 255, .10);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) #toast {
   color: var(--text);
@@ -3960,24 +4012,25 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   border-bottom: 1px solid color-mix(in srgb, var(--g-border) 75%, transparent);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .wchip {
-  background-color: var(--g-nav) !important;
+  background-color: color-mix(in srgb, var(--g-base) min(90%, calc(var(--g-alpha) + 34%)), transparent) !important;
   background-image: var(--g-sheen) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid var(--g-border) !important;
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 6px 18px rgba(0, 0, 0, 0.14);
-  transition: background .16s ease, border-color .16s ease, transform .16s ease, box-shadow .16s ease;
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 2px 6px rgba(0, 0, 0, 0.12);
+  background-clip: padding-box;
+  transition: border-color .16s ease, transform .16s ease, background-color .16s ease, box-shadow .16s ease;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .wchip:hover {
   filter: none;
-  background-color: color-mix(in srgb, var(--g-base) min(76%, calc(var(--g-alpha) + 14%)), rgba(255, 255, 255, 0.08)) !important;
+  background-color: color-mix(in srgb, var(--g-base) min(92%, calc(var(--g-alpha) + 40%)), rgba(255, 255, 255, 0.08)) !important;
   border-color: var(--g-lens-border) !important;
-  box-shadow: inset 0 1px 0 var(--g-edge), 0 8px 22px rgba(0, 0, 0, 0.20);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 3px 8px rgba(0, 0, 0, 0.16);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .wchip.open {
   background: var(--g-lens) !important;
   border-color: var(--g-lens-border) !important;
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 8px 22px rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 3px 8px rgba(0, 0, 0, 0.18);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .wchip .q-badge {
   background: color-mix(in srgb, var(--text) 12%, transparent);
@@ -4053,9 +4106,9 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   color: var(--text);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.party-popover, .party-dialog) .party-foot {
-  background: color-mix(in srgb, var(--g-base) min(74%, calc(var(--g-alpha) + 18%)), transparent);
-  backdrop-filter: blur(min(var(--g-blur-eff), 12px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 12px)) saturate(var(--g-sat));
+  background: color-mix(in srgb, var(--g-base) min(92%, calc(var(--g-alpha) + 32%)), transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-top-color: var(--g-border);
 }
 
@@ -4068,75 +4121,79 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   .rel-note,
   .license-gate:not(.unlocked)
 ) {
-  background-color: var(--g-nav);
+  background-color: color-mix(in srgb, var(--g-base) min(90%, calc(var(--g-alpha) + 34%)), transparent);
   background-image: var(--g-sheen);
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-edge), 0 6px 18px rgba(0, 0, 0, 0.16);
+  box-shadow: inset 0 1px 0 var(--g-edge), 0 4px 14px rgba(0, 0, 0, 0.14);
+  background-clip: padding-box;
 }
 
 /* Мягкое цветное стекло для кнопок статусов («Смотрю», «В планах», «Просмотрено», «Отложено», «Брошено», «Избранное») */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag {
-  background-color: color-mix(in srgb, var(--tag) 18%, rgba(255, 255, 255, 0.56)) !important;
+  background-color: color-mix(in srgb, var(--tag) 22%, rgba(255, 255, 255, 0.78)) !important;
   background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.44) 0%, transparent 56%) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid color-mix(in srgb, var(--tag) 52%, rgba(255, 255, 255, 0.42)) !important;
   color: color-mix(in srgb, var(--tag) 84%, #111) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 6px 18px color-mix(in srgb, var(--tag) 16%, rgba(0, 0, 0, 0.08));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 4px 14px color-mix(in srgb, var(--tag) 16%, rgba(0, 0, 0, 0.08));
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag .ic {
   color: inherit;
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag {
-  background-color: color-mix(in srgb, var(--tag) 22%, rgba(16, 16, 20, 0.34)) !important;
+  background-color: color-mix(in srgb, var(--tag) 24%, rgba(16, 17, 22, 0.74)) !important;
   background-image: linear-gradient(155deg, color-mix(in srgb, var(--tag) 18%, rgba(255, 255, 255, 0.16)) 0%, transparent 58%) !important;
   border: 1px solid color-mix(in srgb, var(--tag) 54%, rgba(255, 255, 255, 0.18)) !important;
   color: color-mix(in srgb, var(--tag) 88%, #fff) !important;
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--tag) 28%, rgba(255, 255, 255, 0.24)), 0 6px 18px color-mix(in srgb, var(--tag) 14%, rgba(0, 0, 0, 0.26));
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--tag) 28%, rgba(255, 255, 255, 0.24)), 0 4px 14px color-mix(in srgb, var(--tag) 14%, rgba(0, 0, 0, 0.26));
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .list-btn.tag:hover {
   filter: brightness(1.06);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .fav-btn.on {
-  background-color: color-mix(in srgb, #ff4d6d 20%, rgba(255, 255, 255, 0.56)) !important;
+  background-color: color-mix(in srgb, #ff4d6d 22%, rgba(255, 255, 255, 0.78)) !important;
   background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.42) 0%, transparent 56%) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid color-mix(in srgb, #ff4d6d 50%, rgba(255, 255, 255, 0.4)) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 6px 18px rgba(255, 77, 109, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.55), 0 4px 14px rgba(255, 77, 109, 0.18);
+  background-clip: padding-box;
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .fav-btn.on {
-  background-color: color-mix(in srgb, #ff4d6d 24%, rgba(16, 16, 20, 0.36)) !important;
+  background-color: color-mix(in srgb, #ff4d6d 26%, rgba(16, 17, 22, 0.74)) !important;
   border-color: color-mix(in srgb, #ff4d6d 52%, rgba(255, 255, 255, 0.18)) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 6px 18px rgba(0, 0, 0, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 4px 14px rgba(0, 0, 0, 0.28);
 }
 
 /* Мягкое цветное стекло для главных CTA-кнопок («Смотреть», «Продолжить», основные кнопки диалогов) */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .btn-primary:not(.resume) {
-  background-color: color-mix(in srgb, var(--carmine) 76%, rgba(255, 255, 255, 0.24)) !important;
-  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.04) 52%, transparent 100%) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
+  background-color: color-mix(in srgb, var(--carmine) 88%, rgba(255, 255, 255, 0.16)) !important;
+  background-image: linear-gradient(160deg, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0.04) 52%, transparent 100%) !important;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid color-mix(in srgb, var(--carmine) 54%, rgba(255, 255, 255, 0.56)) !important;
   color: #fff !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52), 0 8px 24px color-mix(in srgb, var(--carmine) 24%, rgba(0, 0, 0, 0.14));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.52), 0 6px 18px color-mix(in srgb, var(--carmine) 24%, rgba(0, 0, 0, 0.14));
+  background-clip: padding-box;
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .btn-primary:not(.resume) {
-  background-color: rgba(255, 255, 255, calc(0.085 + var(--g-refract) * 0.04)) !important;
+  background-color: rgba(34, 37, 46, 0.86) !important;
   background-image: linear-gradient(160deg,
     rgba(255, 255, 255, calc(0.09 + var(--g-refract) * 0.05)) 0%,
     rgba(255, 255, 255, 0.015) 56%,
     rgba(255, 255, 255, 0.03) 100%) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid rgba(255, 255, 255, calc(0.14 + var(--g-refract) * 0.08)) !important;
   color: #fff !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 8px 24px rgba(0, 0, 0, 0.30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 -1px 0 rgba(0, 0, 0, 0.28), 0 6px 18px rgba(0, 0, 0, 0.30);
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-glass-tint="1"] .btn-primary:not(.resume) {
-  background-color: color-mix(in srgb, var(--glass-tint) 32%, rgba(16, 17, 22, 0.44)) !important;
+  background-color: color-mix(in srgb, var(--glass-tint) 38%, rgba(16, 17, 22, 0.78)) !important;
   border-color: color-mix(in srgb, var(--glass-tint) 52%, rgba(255, 255, 255, 0.22)) !important;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .btn-primary:not(.resume):hover {
@@ -4146,21 +4203,22 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 /* Прогресс-кнопка «Продолжить · N серия» в режиме стекла (светлая и тёмная темы) */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero .btn-watch.resume {
   background: linear-gradient(90deg,
-    color-mix(in srgb, var(--carmine) 62%, rgba(255, 255, 255, 0.28)) 0 var(--p),
-    rgba(255, 255, 255, 0.56) var(--p) 100%) !important;
+    color-mix(in srgb, var(--carmine) 68%, rgba(255, 255, 255, 0.30)) 0 var(--p),
+    rgba(255, 255, 255, 0.80) var(--p) 100%) !important;
   color: #141418 !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(var(--g-sat));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid color-mix(in srgb, var(--carmine) 34%, rgba(255, 255, 255, 0.65)) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 8px 24px rgba(0, 0, 0, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 0 6px 18px rgba(0, 0, 0, 0.14);
+  background-clip: padding-box;
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero .btn-watch.resume {
   background: linear-gradient(90deg,
-    color-mix(in srgb, var(--carmine) 52%, rgba(14, 15, 20, 0.42)) 0 var(--p),
-    rgba(18, 20, 26, 0.46) var(--p) 100%) !important;
+    color-mix(in srgb, var(--carmine) 58%, rgba(16, 17, 22, 0.74)) 0 var(--p),
+    rgba(22, 24, 30, 0.82) var(--p) 100%) !important;
   color: #fff !important;
   border: 1px solid rgba(255, 255, 255, calc(0.14 + var(--g-refract) * 0.10)) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 10px 28px rgba(0, 0, 0, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 6px 20px rgba(0, 0, 0, 0.34);
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .rel-hero .btn-watch.resume .ic {
   color: #fff;
@@ -4168,20 +4226,21 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 
 /* Хрустальное Жидкое стекло на панели закладок (.bm-bar), чипах сортировки/фильтра, кнопках масштаба и контурных кнопках */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.chip, .scale-chip, .btn-outline, .bm-bar .icon-btn) {
-  background-color: var(--g-nav);
+  background-color: color-mix(in srgb, var(--g-base) min(92%, calc(var(--g-alpha) + 38%)), transparent);
   background-image: var(--g-sheen);
-  backdrop-filter: blur(min(var(--g-blur-eff), 13px)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 13px)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--g-border);
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 4px 14px rgba(0, 0, 0, 0.12);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 2px 8px rgba(0, 0, 0, 0.12);
+  background-clip: padding-box;
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.chip, .scale-chip, .btn-outline, .bm-bar .icon-btn) {
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 6px 18px rgba(0, 0, 0, 0.26);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 3px 10px rgba(0, 0, 0, 0.24);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.chip, .scale-chip, .btn-outline, .bm-bar .icon-btn):hover {
-  background-color: color-mix(in srgb, var(--g-base) min(78%, calc(var(--g-alpha) + 12%)), rgba(255, 255, 255, 0.08));
+  background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 44%)), rgba(255, 255, 255, 0.08));
   border-color: var(--g-lens-border);
-  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 6px 20px rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 4px 12px rgba(0, 0, 0, 0.16);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.chip.on, .scale-chip.on) {
   background-color: color-mix(in srgb, var(--carmine) 22%, var(--g-nav)) !important;
@@ -4199,27 +4258,35 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
-/* Видеоплеер: настоящее бесцветное прозрачное стекло (без белёсой дымки) — чистые капсулы поверх видео */
+/* Видеоплеер: чистое тёмное дымчатое стекло без backdrop-filter и без широкой внешней тени —
+   исключает прямоугольные артефакты композитора и жёсткую обрезку теней в прокручиваемых контейнерах на всех платформах */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) {
-  --pg-bg: rgba(10, 11, 16, calc(0.32 + var(--g-refract) * 0.08));
-  --pg-bg-hover: rgba(24, 26, 34, calc(0.46 + var(--g-refract) * 0.08));
+  --pg-bg: rgba(12, 14, 20, calc(0.68 + var(--g-refract) * 0.12));
+  --pg-bg-hover: rgba(28, 31, 40, calc(0.78 + var(--g-refract) * 0.10));
   --pg-sheen: linear-gradient(155deg,
-    rgba(255, 255, 255, calc(0.038 + var(--g-refract) * 0.038)) 0%,
-    rgba(255, 255, 255, 0.006) 46%,
-    rgba(255, 255, 255, 0.015) 100%);
-  --pg-border: rgba(255, 255, 255, calc(0.085 + var(--g-refract) * 0.055));
-  --pg-shadow: inset 0 1px 0 rgba(255, 255, 255, calc(0.09 + var(--g-refract) * 0.06)), inset 0 -1px 0 rgba(0, 0, 0, 0.32), 0 8px 24px rgba(0, 0, 0, 0.34);
+    rgba(255, 255, 255, calc(0.065 + var(--g-refract) * 0.045)) 0%,
+    rgba(255, 255, 255, 0.01) 46%,
+    rgba(255, 255, 255, 0.02) 100%);
+  --pg-border: rgba(255, 255, 255, calc(0.11 + var(--g-refract) * 0.06));
+  --pg-shadow: inset 0 1px 0 rgba(255, 255, 255, calc(0.12 + var(--g-refract) * 0.06)), inset 0 -1px 0 rgba(0, 0, 0, 0.34);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-glass-tint="1"] {
-  --pg-bg: color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.65), rgba(10, 11, 16, 0.38));
-  --pg-bg-hover: color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.72), rgba(24, 26, 34, 0.52));
-  --pg-border: color-mix(in srgb, var(--glass-tint) 34%, rgba(255, 255, 255, 0.14));
+  --pg-bg: color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.65), rgba(12, 14, 20, 0.72));
+  --pg-bg-hover: color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.72), rgba(28, 31, 40, 0.82));
+  --pg-border: color-mix(in srgb, var(--glass-tint) 34%, rgba(255, 255, 255, 0.16));
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .player-top {
   background: linear-gradient(rgba(0, 0, 0, 0.34), transparent);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .player-top .ttl {
   text-shadow: 0 1px 4px rgba(0, 0, 0, 0.65);
+}
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
+  .player-top .p-left .icon-btn,
+  .player-top .p-right .icon-btn,
+  .p-chip
+) {
+  position: relative;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
   .player-top .p-left .icon-btn,
@@ -4232,11 +4299,12 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
 ) {
   background-color: var(--pg-bg) !important;
   background-image: var(--pg-sheen) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid var(--pg-border);
   box-shadow: var(--pg-shadow);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.52);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .player-top .p-right {
   gap: 6px;
@@ -4245,23 +4313,25 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   .player-top .p-left .icon-btn:hover,
   .player-top .p-right .icon-btn:hover,
   .p-chip:hover,
+  .p-chip.open,
   .p-unlock:hover
 ) {
   background-color: var(--pg-bg-hover) !important;
-  border-color: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.20);
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-center {
-  background-color: rgba(10, 11, 16, 0.42) !important;
-  background-image: radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.10), transparent 64%) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 12px 32px rgba(0, 0, 0, 0.36);
+  background-color: rgba(12, 14, 20, 0.72) !important;
+  background-image: radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.12), transparent 64%) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20), 0 8px 24px rgba(0, 0, 0, 0.34);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-center.show:hover {
-  background-color: rgba(24, 26, 34, 0.56) !important;
+  background-color: rgba(28, 31, 40, 0.82) !important;
 }
-/* Вместо одного тяжёлого прямоугольника — прозрачный контейнер и отдельные хрустальные капсулы */
+/* Вместо одного тяжёлого прямоугольника — прозрачный контейнер и отдельные капсулы */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .player-controls {
   background: linear-gradient(transparent, rgba(0, 0, 0, 0.24));
   border: 0;
@@ -4273,14 +4343,16 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   gap: 8px;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-seek-bar {
+  position: relative;
   padding: 4px 14px;
   border-radius: 999px;
   background-color: var(--pg-bg);
   background-image: var(--pg-sheen);
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--pg-border);
   box-shadow: var(--pg-shadow);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-ctrl-row {
   gap: 8px;
@@ -4295,15 +4367,17 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   flex-wrap: wrap;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-ctrl-group {
+  position: relative;
   padding: 3px 6px;
   border-radius: 999px;
   background-color: var(--pg-bg);
   background-image: var(--pg-sheen);
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid var(--pg-border);
   box-shadow: var(--pg-shadow);
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.50);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-ctrl-group.p-meta {
   padding: 4px 12px;
@@ -4336,47 +4410,50 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-ctrl-group.p-meta { padding: 3px 9px; min-height: 40px; }
   :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-seek-bar { padding: 4px 12px; }
 }
-/* Кнопки «Смотреть опенинг/эндинг» и «Пропустить» — бесцветное хрустальное стекло */
+/* Кнопки «Смотреть опенинг/эндинг» и «Пропустить» — бесцветное дымчатое стекло */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .skip-row .skip-watch {
   background-color: var(--pg-bg) !important;
   background-image: var(--pg-sheen) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid var(--pg-border);
-  box-shadow: var(--pg-shadow);
+  box-shadow: var(--pg-shadow), 0 4px 14px rgba(0, 0, 0, 0.28);
   color: #fff;
   text-shadow: 0 1px 3px rgba(0, 0, 0, 0.50);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .skip-row .skip-watch:hover {
   background-color: var(--pg-bg-hover) !important;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .skip-row .skip-go {
-  background-color: rgba(242, 244, 249, 0.88) !important;
+  background-color: rgba(242, 244, 249, 0.94) !important;
   background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.32) 0%, rgba(255, 255, 255, 0.04) 60%) !important;
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.4);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.4);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid rgba(255, 255, 255, 0.45);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 8px 24px rgba(0, 0, 0, 0.30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.65), 0 4px 14px rgba(0, 0, 0, 0.26);
   color: #111318;
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .skip-row .skip-go .fill {
   background: color-mix(in srgb, var(--mark) 52%, rgba(255, 255, 255, 0.80));
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(.player-menu, .party-panel:not(.party-popover), .party-bubble, #tv-hints.in-player) {
-  background-color: rgba(14, 15, 21, 0.64);
+  background-color: rgba(16, 18, 24, 0.90);
   background-image: linear-gradient(155deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.01) 54%);
-  backdrop-filter: blur(min(var(--g-blur-eff), 16px)) saturate(1.45);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 16px)) saturate(1.45);
-  border: 1px solid rgba(255, 255, 255, calc(0.09 + var(--g-refract) * 0.07));
-  box-shadow: 0 14px 38px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border: 1px solid rgba(255, 255, 255, calc(0.11 + var(--g-refract) * 0.06));
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy)[data-glass-tint="1"] :is(.player-menu, .party-panel:not(.party-popover), .party-bubble, #tv-hints.in-player) {
-  background-color: color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.60), rgba(14, 15, 21, 0.64));
+  background-color: color-mix(in srgb, var(--glass-tint) calc(var(--glass-tint-strength, 28%) * 0.60), rgba(16, 18, 24, 0.90));
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .party-panel:not(.party-popover) .party-foot {
-  background: rgba(255, 255, 255, 0.05);
-  backdrop-filter: blur(min(var(--g-blur-eff), 12px)) saturate(1.4);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 12px)) saturate(1.4);
+  background: rgba(255, 255, 255, 0.04);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-top-color: rgba(255, 255, 255, 0.10);
 }
 
@@ -4391,6 +4468,8 @@ html.reduced-fx #tv-hints { backdrop-filter: none !important; -webkit-backdrop-f
   background-image: var(--g-sheen);
   border: 1px solid var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-edge), 0 6px 20px rgba(0, 0, 0, 0.12);
+  background-clip: padding-box;
+  isolation: isolate;
 }
 :root[data-theme="dark"][data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) :is(
   .card,
@@ -5361,22 +5440,25 @@ html[data-season="autumn"][data-glass]:not([data-glass="off"]):not(.reduced-fx):
 
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qc-card,
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qc-handle {
-  background-color: var(--g-nav) !important;
+  background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 42%)), transparent) !important;
   background-image: var(--g-sheen) !important;
-  backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border-color: var(--g-border) !important;
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot);
+  background-clip: padding-box;
+  isolation: isolate;
   contain: layout style;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qc-play {
-  background-color: rgba(255, 255, 255, .78);
-  background-image: linear-gradient(155deg, rgba(255, 255, 255, .92) 0%, rgba(235, 238, 246, .66) 100%);
-  backdrop-filter: blur(10px) saturate(155%);
-  -webkit-backdrop-filter: blur(10px) saturate(155%);
+  background-color: rgba(255, 255, 255, .86);
+  background-image: linear-gradient(155deg, rgba(255, 255, 255, .96) 0%, rgba(235, 238, 246, .74) 100%);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   color: #141418;
   border: 1px solid rgba(255, 255, 255, .76);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, .96), inset 0 -1px 0 rgba(0, 0, 0, .08), 0 6px 18px rgba(0, 0, 0, .24);
+  background-clip: padding-box;
 }
 :root:not([data-theme="dark"])[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qc-play {
   background-color: rgba(255, 255, 255, .82);
@@ -5854,7 +5936,7 @@ html[data-season="autumn"][data-glass]:not([data-glass="off"]):not(.reduced-fx):
   overflow: hidden;
   background: var(--block);
   border: 1px solid color-mix(in srgb, var(--sep) 85%, transparent);
-  contain: layout style paint;
+  contain: layout style;
   touch-action: manipulation;
   transition: transform .18s cubic-bezier(.22, 1, .36, 1), border-color .16s ease, box-shadow .18s ease;
 }
@@ -6026,12 +6108,14 @@ html[data-season="autumn"][data-glass]:not([data-glass="off"]):not(.reduced-fx):
 /* Жидкое стекло для всех вариантов быстрой ленты закладок и карточки-превью */
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .quick-strip.qs-float .qs-handle,
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .quick-strip.qs-float .qs-tray {
-  background-color: var(--g-nav) !important;
+  background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 42%)), transparent) !important;
   background-image: var(--g-sheen) !important;
-  backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-color: var(--g-border) !important;
   box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot);
+  background-clip: padding-box;
+  isolation: isolate;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .quick-strip.qs-rail .qs-tray,
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .quick-strip.qs-topnav .qs-tray {
@@ -6039,6 +6123,8 @@ html[data-season="autumn"][data-glass]:not([data-glass="off"]):not(.reduced-fx):
   background-image: var(--g-sheen) !important;
   border-color: var(--g-border) !important;
   box-shadow: inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot), 0 4px 14px rgba(0, 0, 0, 0.12);
+  background-clip: padding-box;
+  isolation: isolate;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qs-divider {
   background: var(--g-border);
@@ -6048,6 +6134,7 @@ html[data-season="autumn"][data-glass]:not([data-glass="off"]):not(.reduced-fx):
   background-image: var(--g-sheen);
   border-color: var(--g-border);
   box-shadow: inset 0 1px 0 var(--g-edge), 0 2px 8px rgba(0, 0, 0, 0.12);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qs-switch:hover {
   background: var(--g-lens);
@@ -6056,14 +6143,17 @@ html[data-season="autumn"][data-glass]:not([data-glass="off"]):not(.reduced-fx):
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qs-item {
   border-color: var(--g-border);
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+  background-clip: padding-box;
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .qs-pop {
-  background-color: var(--g-nav);
+  background-color: color-mix(in srgb, var(--g-base) min(94%, calc(var(--g-alpha) + 46%)), transparent);
   background-image: var(--g-sheen);
-  backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
-  -webkit-backdrop-filter: blur(var(--g-blur-eff)) saturate(var(--g-sat)) brightness(var(--g-bright));
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-color: var(--g-border);
-  box-shadow: var(--g-shadow), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28), inset 0 1px 0 var(--g-edge), inset 0 -1px 0 var(--g-edge-bot);
+  background-clip: padding-box;
+  overflow: hidden;
 }
 
 /* Стартовая анимация сворачивания для незакреплённых панелей (мягкий показ → плавное сворачивание в язычок у края) */
@@ -6219,24 +6309,24 @@ html[data-season="autumn"][data-glass]:not([data-glass="off"]):not(.reduced-fx):
   .player-overlay:not(.mini) .p-chip::after { content: ''; position: absolute; inset: -6px 0; }
   .player-overlay:not(.mini) .p-chip .ic { width: 13px; height: 13px; }
   .player-overlay:not(.mini) .p-chip .p-logo { width: 14px; height: 14px; }
-  .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
+  .player-overlay:not(.mini) .p-chip .lbl { max-width: 112px; }
 }
 @media (max-width: 480px) {
   .player-overlay:not(.mini) .p-chip {
-    height: max(24px, calc(28px * var(--p-scale, 1)));
-    padding: 0 3px 0 6px;
+    height: max(26px, calc(29px * var(--p-scale, 1)));
+    padding: 0 5px 0 7px;
     gap: 3px;
-    font-size: max(10px, calc(11.5px * var(--p-scale, 1)));
+    font-size: max(10.5px, calc(11.5px * var(--p-scale, 1)));
   }
   .player-overlay:not(.mini) .p-chip .ic { width: 12px; height: 12px; }
   .player-overlay:not(.mini) .p-chip .p-logo { width: 13px; height: 13px; }
-  .player-overlay:not(.mini) .p-chip .lbl { max-width: 62px; }
+  .player-overlay:not(.mini) .p-chip .lbl { max-width: 96px; }
 }
 html.mobile .player-overlay:not(.mini) .p-chips { gap: 4px; }
 html.mobile .player-overlay:not(.mini) .p-chip {
   position: relative;
   height: max(26px, calc(31px * var(--p-scale, 1)));
-  padding: 0 4px 0 7px;
+  padding: 0 5px 0 8px;
   gap: 3px;
   font-size: max(10.5px, calc(12px * var(--p-scale, 1)));
   border-radius: 999px;
@@ -6244,7 +6334,10 @@ html.mobile .player-overlay:not(.mini) .p-chip {
 html.mobile .player-overlay:not(.mini) .p-chip::after { content: ''; position: absolute; inset: -6px 0; }
 html.mobile .player-overlay:not(.mini) .p-chip .ic { width: 13px; height: 13px; }
 html.mobile .player-overlay:not(.mini) .p-chip .p-logo { width: 14px; height: 14px; }
-html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
+html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 112px; }
+@media (max-width: 480px) {
+  html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 96px; }
+}
 .player-overlay:not(.mini) .p-center {
   width: calc(76px * var(--p-scale, 1));
   height: calc(76px * var(--p-scale, 1));
@@ -6354,12 +6447,13 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
   height: calc(22px * var(--p-scale, 1));
 }
 :root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-ch-btn {
-  background-color: var(--pg-bg);
-  background-image: var(--pg-sheen);
-  backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
-  -webkit-backdrop-filter: blur(min(var(--g-blur-eff), 14px)) saturate(1.42);
+  background-color: var(--pg-bg) !important;
+  background-image: var(--pg-sheen) !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   border: 1px solid var(--pg-border);
-  box-shadow: var(--pg-shadow);
+  box-shadow: var(--pg-shadow), 0 6px 18px rgba(0, 0, 0, 0.28);
+  background-clip: padding-box;
 }
 @media (max-width: 520px) {
   .p-center-hud { gap: calc(10px * var(--p-scale, 1)); }
@@ -6399,7 +6493,8 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
   display: flex;
   align-items: center;
   gap: 6px;
-  margin-bottom: 6px;
+  padding: 2px 4px;
+  margin: 0;
   max-width: 100%;
   overflow-x: auto;
   scrollbar-width: none;
@@ -6451,11 +6546,14 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
 .player-overlay[data-p-bottom="mobile"] .p-ctrl-group.p-playback,
 .player-overlay[data-p-bottom="mobile"] .p-ctrl-right,
 .player-overlay[data-p-bottom="mobile"] .p-seek-bar {
-  background-color: rgba(14, 16, 22, .62);
-  backdrop-filter: blur(12px) saturate(1.25);
-  -webkit-backdrop-filter: blur(12px) saturate(1.25);
+  position: relative;
+  background-color: rgba(14, 16, 22, .74);
+  background-image: none;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border: 1px solid rgba(255, 255, 255, .14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), 0 6px 20px rgba(0, 0, 0, .34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .10), inset 0 -1px 0 rgba(0, 0, 0, .30);
+  background-clip: padding-box;
 }
 .player-overlay[data-p-bottom="mobile"] .p-ctrl-group.p-playback {
   padding: 3px 6px;
@@ -6468,7 +6566,15 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
   gap: 2px;
   padding: 3px 10px;
   border-radius: 999px;
+  min-width: 0;
   max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.player-overlay[data-p-bottom="mobile"] .p-ctrl-right::-webkit-scrollbar { display: none; }
+@media (max-width: 480px) {
+  .player-overlay[data-p-bottom="mobile"] .p-ctrl-right { padding: 2px 6px; gap: 1px; }
+  .player-overlay[data-p-bottom="mobile"] .p-ctrl-group.p-playback { padding: 2px 4px; }
 }
 .player-overlay[data-p-bottom="mobile"] .p-ctrl-right .p-ctrl-group {
   background: none !important;
@@ -6481,6 +6587,9 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
   min-height: 0 !important;
   border-radius: 0 !important;
 }
+.player-overlay[data-p-bottom="mobile"] .p-ctrl-right .p-ctrl-group::before {
+  content: none !important;
+}
 .player-overlay[data-p-bottom="mobile"] .p-seek-bar {
   padding: 3px 14px;
   border-radius: 999px;
@@ -6491,7 +6600,7 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
 .player-overlay[data-p-bottom="mobile"] .player-top .p-left .icon-btn,
 .player-overlay[data-p-bottom="mobile"] .player-top .p-right .icon-btn {
   border-radius: 50%;
-  background: rgba(14, 16, 22, .52);
+  background: rgba(14, 16, 22, .68);
   border: 1px solid rgba(255, 255, 255, .14);
 }
 .player-overlay[data-p-bottom="mobile"] .player-top .p-right {
@@ -6882,14 +6991,19 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
+}
+.pui-tpl-title {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .pui-tpl-badge {
+  flex: none;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--carmine);
@@ -6948,4 +7062,130 @@ html.mobile .player-overlay:not(.mini) .p-chip .lbl { max-width: 80px; }
   .pui-tpl-actions { width: 100%; justify-content: flex-end; }
 }
 
+/* Баннер оффлайн-режима / восстановления соединения (Service Worker + navigator.onLine) */
+.net-banner {
+  position: fixed;
+  top: calc(max(env(safe-area-inset-top, 0px), var(--cut-t, 0px), var(--tb-h, 0px)) + 12px);
+  left: 50%;
+  transform: translate3d(-50%, -18px, 0) scale(.96);
+  z-index: 260;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: min(92vw, 420px);
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: rgba(24, 24, 30, .92);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, .38);
+  color: #f4f5f7;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .22s var(--ease-std), transform .26s var(--ease-out);
+  isolation: isolate;
+}
+.net-banner .net-txt {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:root[data-theme="light"] .net-banner {
+  background: rgba(255, 255, 255, .96);
+  border-color: rgba(0, 0, 0, .10);
+  color: #16181d;
+  box-shadow: 0 10px 26px rgba(0, 0, 0, .14);
+}
+.net-banner.show {
+  opacity: 1;
+  transform: translate3d(-50%, 0, 0) scale(1);
+}
+.net-banner .net-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  flex: none;
+  background: #f59e0b;
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, .22);
+}
+.net-banner.offline .net-dot {
+  background: #ef4444;
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, .22);
+}
+.net-banner.online .net-dot {
+  background: #22c55e;
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, .22);
+}
+@media (max-width: 520px) {
+  .net-banner { font-size: 12px; padding: 7px 12px; top: calc(max(env(safe-area-inset-top, 0px), var(--cut-t, 0px), var(--tb-h, 0px)) + 8px); }
+}
 
+/* Лёгкий индикатор сети и кэша в верхней панели плеера */
+.p-net-ind {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, .14);
+  background: rgba(18, 20, 26, .62);
+  color: rgba(255, 255, 255, .88);
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex: none;
+  user-select: none;
+  cursor: default;
+  font-variant-numeric: tabular-nums;
+  isolation: isolate;
+}
+.p-net-ind .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex: none;
+  background: #22c55e;
+  transition: background-color .22s ease, box-shadow .22s ease;
+}
+.p-net-ind[data-state="good"] .dot {
+  background: #22c55e;
+  box-shadow: 0 0 0 2px rgba(34, 197, 94, .24);
+}
+.p-net-ind[data-state="fair"] .dot {
+  background: #f59e0b;
+  box-shadow: 0 0 0 2px rgba(245, 158, 11, .24);
+}
+.p-net-ind[data-state="poor"] .dot,
+.p-net-ind[data-state="offline"] .dot {
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, .26);
+}
+.p-net-ind .lbl {
+  max-width: 68px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.player-overlay.mini .p-net-ind,
+.player-overlay.locked .p-net-ind { display: none; }
+:root[data-glass]:not([data-glass="off"]):not(.reduced-fx):not(.economy) .p-net-ind {
+  background-color: var(--pg-bg);
+  background-image: var(--pg-sheen);
+  border-color: var(--pg-border);
+  box-shadow: var(--pg-shadow);
+  background-clip: padding-box;
+}
+@media (max-width: 720px), (orientation: landscape) and (max-height: 560px) and (max-width: 920px) {
+  .p-net-ind {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+  .p-net-ind .lbl { display: none; }
+}

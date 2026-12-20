@@ -593,7 +593,8 @@ export function measureBars() {
   let dockExtra = 0;
   if ((nav === 'dock' || nav === 'capsule') && bnH > 0) {
     const cs = getComputedStyle(bn);
-    const bot = parseFloat(cs.bottom) || 14;
+    const parsedBot = parseFloat(cs.bottom);
+    const bot = Number.isFinite(parsedBot) ? parsedBot : 14;
     dockExtra = Math.ceil(bot + 10);
   }
   const totalBn = bnH + dockExtra;

@@ -293,6 +293,8 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       self.listener = nil
       self.flushWaiters(port: 0)
     }
+    defaultSession.invalidateAndCancel()
+    noRedirectSession.invalidateAndCancel()
     streamSession.invalidateAndCancel()
   }
 
@@ -352,6 +354,10 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
           }
         }
         let contentLength = Int(headers["content-length"] ?? "0") ?? 0
+        if contentLength < 0 || contentLength > 16 * 1024 * 1024 {
+          self.sendSimple(conn: conn, status: contentLength < 0 ? 400 : 413, body: contentLength < 0 ? "Bad Request" : "Payload Too Large")
+          return
+        }
         let haveBody = buf.count - bodyStart
         if haveBody < contentLength && !isComplete {
           self.readRequest(conn: conn, buffer: buf)
@@ -622,9 +628,12 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
     if ctx.sniffing {
       ctx.buffer.append(data)
-      if ctx.buffer.count < 7 { return }
+      let hasBom = ctx.buffer.count >= 3 && ctx.buffer.starts(with: [0xEF, 0xBB, 0xBF])
+      let minBytes = hasBom ? 10 : 7
+      if ctx.buffer.count < minBytes { return }
       ctx.sniffing = false
-      if let prefix = String(data: ctx.buffer.prefix(7), encoding: .utf8), prefix == "#EXTM3U" {
+      let slice = hasBom ? ctx.buffer.dropFirst(3).prefix(7) : ctx.buffer.prefix(7)
+      if let prefix = String(data: slice, encoding: .utf8), prefix == "#EXTM3U" {
         ctx.bufferingM3U8 = true
         return
       }
@@ -764,7 +773,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
     let candidate = wwwRoot.appendingPathComponent(rel).standardizedFileURL
     let rootPath = wwwRoot.standardizedFileURL.path
-    guard candidate.path.hasPrefix(rootPath) else {
+    guard candidate.path == rootPath || candidate.path.hasPrefix(rootPath + "/") else {
       sendSimple(conn: conn, status: 403, body: "Forbidden")
       return
     }
@@ -884,9 +893,11 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     case 200: return "OK"
     case 204: return "No Content"
     case 206: return "Partial Content"
+    case 304: return "Not Modified"
     case 400: return "Bad Request"
     case 403: return "Forbidden"
     case 404: return "Not Found"
+    case 413: return "Payload Too Large"
     case 416: return "Range Not Satisfiable"
     case 502: return "Bad Gateway"
     case 599: return "Relay Error"

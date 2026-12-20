@@ -197,21 +197,29 @@ function markDirty(r, keys = null) {
 }
 
 function timeoutSignal(ms) {
-  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') return AbortSignal.timeout(ms);
-  if (typeof AbortController === 'undefined') return undefined;
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    return { signal: AbortSignal.timeout(ms), cancel: () => {} };
+  }
+  if (typeof AbortController === 'undefined') return { signal: undefined, cancel: () => {} };
   const ctrl = new AbortController();
-  setTimeout(() => ctrl.abort(new Error('Timeout')), ms);
-  return ctrl.signal;
+  const id = setTimeout(() => ctrl.abort(new Error('Timeout')), ms);
+  return { signal: ctrl.signal, cancel: () => clearTimeout(id) };
 }
 
 async function request(method, path, body, keepalive = false) {
   const t0 = Date.now();
-  const r = await fetch(base() + path, {
-    method, keepalive,
-    headers: { 'X-Anix-Token': auth.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
-    body: body ? JSON.stringify(body) : undefined,
-    signal: timeoutSignal(T('timeout')), // ничего не висит: соединение замерло — обрыв и повтор позже
-  });
+  const ts = timeoutSignal(T('timeout'));
+  let r;
+  try {
+    r = await fetch(base() + path, {
+      method, keepalive,
+      headers: { 'X-Anix-Token': auth.token, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+      signal: ts.signal, // ничего не висит: соединение замерло — обрыв и повтор позже
+    });
+  } finally {
+    ts.cancel();
+  }
   if (r.status === 403) { blocked = auth.token; stopWakeChannel(); throw new Error('sync: токен не принят'); }
   if (!r.ok) throw new Error(`sync: ${r.status}`);
   const j = await r.json();

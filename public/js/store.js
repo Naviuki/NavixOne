@@ -23,8 +23,9 @@ export async function loadStrings() {
     }
   } catch { /* sessionStorage unavailable */ }
   const r = await fetch('/strings.json');
+  if (!r.ok) throw new Error(`strings HTTP ${r.status}`);
   const txt = await r.text();
-  R = JSON.parse(txt);
+  try { R = JSON.parse(txt); } catch (e) { throw new Error(`strings parse failed: ${e.message}`); }
   try { sessionStorage.setItem(STR_CACHE_KEY, txt); } catch { /* quota */ }
 }
 

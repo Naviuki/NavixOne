@@ -191,27 +191,36 @@ async function sovetRomantica(r, ctx) {
   const fm = /"file":"(.*?)"/.exec(html);
   if (!fm) return;
   const f = fm[1];
-  const bm = /(.*\/).*.m3u8/.exec(f);
-  const base = bm ? bm[1] : '';
   const m3u = await getText(f, { ua: ctx.sibnetUserAgent });
-  const re = /RESOLUTION=.*x(.*)\n(.*)/g;
+  const re = /RESOLUTION=.*x(\d+)[^\n]*\r?\n([^\r\n]+)/g;
   let m;
   while ((m = re.exec(m3u))) {
-    if (['360', '480', '720', '1080'].includes(m[1])) r.put(`${m[1]}p`, base + m[2]);
+    if (!['360', '480', '720', '1080'].includes(m[1])) continue;
+    try {
+      const resolved = new URL(m[2].trim(), f);
+      if (resolved.protocol === 'http:' || resolved.protocol === 'https:') {
+        r.put(`${m[1]}p`, resolved.href);
+      }
+    } catch { /* некорректная строка плейлиста */ }
   }
 }
 
 // ---------------- Mail.ru ----------------
 async function mailru(r) {
-  const id = /embed\/([0-9]*)/.exec(r.input)[1];
-  const resp = await request(`https://my.mail.ru/+/video/meta/${id}`);
+  const idM = /embed\/(\d+)/.exec(r.input);
+  if (!idM) return;
+  const resp = await request(`https://my.mail.ru/+/video/meta/${idM[1]}`);
   const cookies = typeof resp.headers.getSetCookie === 'function' ? resp.headers.getSetCookie() : [];
   r.cookie = cookies.length ? cookies[cookies.length - 1] : (resp.headers.get('set-cookie') || '');
   const j = await resp.json();
   for (const v of j.videos || []) {
+    const rawUrl = String(v && v.url || '').trim();
+    if (!rawUrl) continue;
+    const normalized = rawUrl.startsWith('//') ? `https:${rawUrl}` : rawUrl;
+    if (!/^https?:\/\//i.test(normalized)) continue;
     const key = String(v.key || '');
     const q = key.includes('1080') ? '1080p' : key.includes('720') ? '720p' : key.includes('480') ? '480p' : '360p';
-    r.put(q, `https:${v.url}`);
+    r.put(q, normalized);
   }
 }
 
@@ -224,10 +233,11 @@ async function myvi(r, ctx) {
 
 // ---------------- Allvideo ----------------
 function splitQualities(r, f, unescape = false) {
-  const items = [...f.matchAll(/\[([0-9]*p)](.*?)(,|$)/g)];
+  const items = [...f.matchAll(/\[([0-9]+p)]([^,]+)(,|$)/g)];
   if (!items.length) return false;
   for (const it of items) {
-    if (['360p', '480p', '720p', '1080p'].includes(it[1])) r.put(it[1], unescape ? replaceAll(it[2], '\\/', '/') : it[2]);
+    const val = (unescape ? replaceAll(it[2], '\\/', '/') : it[2]).trim();
+    if (val && ['360p', '480p', '720p', '1080p'].includes(it[1])) r.put(it[1], val);
   }
   return true;
 }
@@ -241,6 +251,7 @@ async function allvideo(r, ctx) {
 // ---------------- AniLibria ----------------
 const libriaByIdCache = new Map(); // id -> { at, data }
 const LIBRIA_ID_TTL = 5 * 60 * 1000;
+const LIBRIA_ID_MAX = 120;
 
 async function anilibria(r, ctx) {
   const m = /id=(\d+)&ep=(\d+)/.exec(r.input);
@@ -251,7 +262,11 @@ async function anilibria(r, ctx) {
     let j = cached && Date.now() - cached.at < LIBRIA_ID_TTL ? cached.data : null;
     if (!j) {
       j = JSON.parse(await getText(`https://anilibria.top/api/v1/anime/releases/${id}`));
-      if (j && Array.isArray(j.episodes)) libriaByIdCache.set(id, { at: Date.now(), data: j });
+      if (j && Array.isArray(j.episodes)) {
+        libriaByIdCache.delete(id);
+        libriaByIdCache.set(id, { at: Date.now(), data: j });
+        while (libriaByIdCache.size > LIBRIA_ID_MAX) libriaByIdCache.delete(libriaByIdCache.keys().next().value);
+      }
     }
     const eps = j.episodes || [];
     const e = eps.find((o) => String(o.ordinal) === String(ep));
@@ -284,8 +299,11 @@ async function anilibria(r, ctx) {
 async function studiomir(r, ctx) {
   const apiKey = needKey('StudioMir', config.get('studiomir.apiKey'));
   try {
-    const ani = /[?&]ani=(\d+)/.exec(r.input)[1];
-    const ep = /[&?]ep=(\d+)/.exec(r.input)[1];
+    const aniM = /[?&]ani=(\d+)/.exec(r.input);
+    const epM = /[&?]ep=(\d+)/.exec(r.input);
+    if (!aniM || !epM) return;
+    const ani = aniM[1];
+    const ep = epM[1];
     const arr = JSON.parse(await getText(`https://api.studiomir.club/api?ani=${ani}&apikey=${apiKey}`, { ua: ctx.sibnetUserAgent }));
     const list = ((arr[0] && arr[0].players && arr[0].players.tsm) || []).filter((t) => String(t.episode) === String(ep));
     const t = list.find((x) => x.type === 'TV') || list.find((x) => x.type !== 'TR') || list[0];

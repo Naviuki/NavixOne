@@ -46,8 +46,13 @@ html {
 }
 
 .ios[data-nav="top"] #topnav {
-  padding-top: max(var(--safe-t), var(--garland-safe, 0px));
-  min-height: calc(48px + max(var(--safe-t), var(--garland-safe, 0px)));
+  padding-top: var(--safe-t);
+  min-height: calc(48px + var(--safe-t));
+  height: auto;
+}
+.ios.has-garland[data-nav="top"]:not(.tb-inline:not(.fs)) #topnav {
+  padding-top: max(var(--safe-t), 14px);
+  min-height: calc(48px + max(var(--safe-t), 14px));
   height: auto;
 }
 .ios[data-nav="top"] #viewport .screen .appbar {

@@ -234,10 +234,10 @@ class MainActivity : Activity() {
         } catch (_: Exception) { true }
     }
 
-    // Приглашение в совместный просмотр: anixdesktop://watch/<код> (docs/watch открывает эту ссылку); ссылки на Anixart
+    // Приглашение в совместный просмотр: anixdesktop://watch/<код> и navix://watch/<код>; ссылки на Anixart
     // (https://anixart.tv/release/…, anixart://…) — страница открывает их сама (links.js)
     private fun linkOf(i: Intent?): String? =
-        i?.takeIf { it.action == Intent.ACTION_VIEW }?.data?.takeIf { it.scheme in setOf("anixdesktop", "anixart", "https", "http") }?.toString()
+        i?.takeIf { it.action == Intent.ACTION_VIEW }?.data?.takeIf { it.scheme in setOf("anixdesktop", "navix", "anixart", "https", "http") }?.toString()
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -371,9 +371,17 @@ class MainActivity : Activity() {
         updateSession()
     }
 
+    private val iconHttp by lazy {
+        okhttp3.OkHttpClient.Builder()
+            .connectTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .build()
+    }
+
     // Значок ярлыка из постера: квадрат по центру (постер 2:3), без сети — значок приложения
     private fun shortcutIcon(url: String): Icon? = try {
-        val bytes = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) it.body.bytes() else null }
+        val bytes = iconHttp.newCall(okhttp3.Request.Builder().url(url).build()).execute().use { if (it.isSuccessful) it.body.bytes() else null }
         bytes?.let { android.graphics.BitmapFactory.decodeByteArray(it, 0, it.size) }?.let { b ->
             val side = minOf(b.width, b.height)
             val sq = android.graphics.Bitmap.createBitmap(b, (b.width - side) / 2, (b.height - side) / 4, side, side)

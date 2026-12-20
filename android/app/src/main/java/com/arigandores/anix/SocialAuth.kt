@@ -32,8 +32,15 @@ class SocialAuth(private val activity: Activity, req: JSONObject, private val do
 
     private val provider = req.optString("provider")
 
+    private val allowedHosts = setOf("oauth.telegram.org", "id.vk.ru", "oauth.yandex.ru")
+
     @SuppressLint("SetJavaScriptEnabled")
     fun show() {
+        val parsed = try { Uri.parse(url) } catch (_: Exception) { null }
+        if (parsed == null || parsed.scheme?.lowercase() != "https" || parsed.host?.lowercase() !in allowedHosts) {
+            done(JSONObject().put("ok", false).put("error", "invalid auth url"))
+            return
+        }
         // Шапка — как в приложении: крестик «Закрыть» слева и «Вход через …», цвета темы приложения. Раньше кнопка
         // «Отмена» справа терялась (светлая тема окна поверх тёмной системы), и выйти можно было только «Назад»
         val dark = activity.getSharedPreferences("anix", Activity.MODE_PRIVATE).getBoolean("darkTheme", true)
@@ -108,7 +115,9 @@ class SocialAuth(private val activity: Activity, req: JSONObject, private val do
         val frag = Uri.parse("x://x?" + (u.encodedFragment ?: ""))
         fun get(k: String) = (if (u.isHierarchical) u.getQueryParameter(k) else null) ?: frag.getQueryParameter(k)
         if (tokenInFragment) get("access_token")?.let { at ->
-            finish(JSONObject().put("ok", true).put("params", JSONObject().put("access_token", at))); return true
+            finish(JSONObject().put("ok", true).put("params", JSONObject()
+                .put("access_token", at)
+                .put("state", get("state") ?: ""))); return true
         }
         get("code")?.let { code ->
             finish(JSONObject().put("ok", true).put("params", JSONObject().put("code", code)

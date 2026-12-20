@@ -118,23 +118,33 @@ export function createPresenter(device, canvas) {
   const samp = device.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
   const ubuf = device.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
   const dummy = device.createTexture({ size: [1, 1], format: 'rgba16float', usage: GPUTextureUsage.TEXTURE_BINDING });
+  const dummyView = dummy.createView();
+  const bgl = pipe.getBindGroupLayout(0);
   const uv = new ArrayBuffer(16); const uf = new Float32Array(uv); const uu = new Uint32Array(uv);
+  let lastSplit = -1; let lastFlags = -1;
+  let lastColorTex = null; let lastColorView = dummyView;
+  let lastLumaTex = null; let lastLumaView = dummyView;
 
   // color/luma: GPUTexture или null; colorFrame: VideoFrame (результат TensorRT) или null; cas: быстрый шейдер; split: 0..1
   function draw(encoder, video, { color = null, colorFrame = null, luma = null, cas = false, split = 0 }) {
     const W = canvas.width;
     const down = (t) => !!t && t.width > W * 1.6;
-    uf[0] = split;
-    uu[1] = (color ? 1 : 0) | (luma ? 2 : 0) | (down(color) ? 4 : 0) | (down(luma) ? 8 : 0) | (colorFrame ? 16 : 0) | (cas ? 32 : 0);
-    device.queue.writeBuffer(ubuf, 0, uv);
+    const flags = (color ? 1 : 0) | (luma ? 2 : 0) | (down(color) ? 4 : 0) | (down(luma) ? 8 : 0) | (colorFrame ? 16 : 0) | (cas ? 32 : 0);
+    if (split !== lastSplit || flags !== lastFlags) {
+      lastSplit = split; lastFlags = flags;
+      uf[0] = split; uu[1] = flags;
+      device.queue.writeBuffer(ubuf, 0, uv);
+    }
+    if (color !== lastColorTex) { lastColorTex = color; lastColorView = color ? color.createView() : dummyView; }
+    if (luma !== lastLumaTex) { lastLumaTex = luma; lastLumaView = luma ? luma.createView() : dummyView; }
     // Импортируем внешнюю текстуру видео один раз за кадр (двойной importExternalTexture на одном video избыточен и нестабилен на части драйверов)
     const videoExt = device.importExternalTexture({ source: video });
     const colorExt = colorFrame ? device.importExternalTexture({ source: colorFrame }) : videoExt;
-    const bind = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: [
+    const bind = device.createBindGroup({ layout: bgl, entries: [
       { binding: 0, resource: samp },
       { binding: 1, resource: videoExt },
-      { binding: 2, resource: (color || dummy).createView() },
-      { binding: 3, resource: (luma || dummy).createView() },
+      { binding: 2, resource: lastColorView },
+      { binding: 3, resource: lastLumaView },
       { binding: 4, resource: { buffer: ubuf } },
       { binding: 5, resource: colorExt },
     ] });

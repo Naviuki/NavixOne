@@ -144,8 +144,10 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
   });
 
   // --- Геометрия: прямоугольник картинки внутри stage (object-fit: contain) ---
+  let stageW = 0; let stageH = 0; let lastPlacedKey = '';
+  const syncStageSize = () => { stageW = stage.clientWidth; stageH = stage.clientHeight; lastPlacedKey = ''; };
   function layout() {
-    const sw = stage.clientWidth; const sh = stage.clientHeight;
+    const sw = stageW || stage.clientWidth; const sh = stageH || stage.clientHeight;
     const vw = video.videoWidth; const vh = video.videoHeight;
     if (!sw || !sh || !vw || !vh) return null;
     const k = Math.min(sw / vw, sh / vh);
@@ -154,7 +156,13 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     return { left: (sw - w) / 2, top: (sh - hh) / 2, w, h: hh, pw: Math.round(w * dpr), ph: Math.round(hh * dpr) };
   }
   function placeCanvas(l) {
-    Object.assign(canvas.style, { left: `${l.left}px`, top: `${l.top}px`, width: `${l.w}px`, height: `${l.h}px` });
+    const pk = `${Math.round(l.left)}:${Math.round(l.top)}:${Math.round(l.w)}:${Math.round(l.h)}:${l.pw}:${l.ph}`;
+    if (pk === lastPlacedKey) return;
+    lastPlacedKey = pk;
+    canvas.style.left = `${l.left}px`;
+    canvas.style.top = `${l.top}px`;
+    canvas.style.width = `${l.w}px`;
+    canvas.style.height = `${l.h}px`;
     if (canvas.width !== l.pw || canvas.height !== l.ph) { canvas.width = l.pw; canvas.height = l.ph; }
   }
 
@@ -588,8 +596,18 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     update();
   }
 
-  const ro = new ResizeObserver(() => { if (mode !== 'off') { if (!rvfc) startLoop(); renderNow(); } });
+  let roRaf = 0;
+  const ro = new ResizeObserver(() => {
+    if (roRaf || destroyed) return;
+    roRaf = requestAnimationFrame(() => {
+      roRaf = 0;
+      if (destroyed) return;
+      syncStageSize();
+      if (mode !== 'off') { if (!rvfc) startLoop(); renderNow(); }
+    });
+  });
   ro.observe(stage);
+  syncStageSize();
   video.addEventListener('loadedmetadata', onSource);
   function resetCap() { autoCap = 0; capAt = 0; upAt = 0; checkAt = 0; backoff = UP_WAIT; clearTimeout(retryTimer); retryTimer = 0; }
   function onSource() { samples = []; lastMedia = 0; resetCap(); if (mode !== 'off') update(); }

@@ -476,6 +476,14 @@ async function handleSkipMarks(req, res, url) {
       opEnd: url.searchParams.get('op_end'),
       edStart: url.searchParams.get('ed_start'),
       edEnd: url.searchParams.get('ed_end'),
+      subOpStart: url.searchParams.get('sub_op_start'),
+      subOpEnd: url.searchParams.get('sub_op_end'),
+      subEdStart: url.searchParams.get('sub_ed_start'),
+      subEdEnd: url.searchParams.get('sub_ed_end'),
+      audioOpStart: url.searchParams.get('audio_op_start'),
+      audioOpEnd: url.searchParams.get('audio_op_end'),
+      audioEdStart: url.searchParams.get('audio_ed_start'),
+      audioEdEnd: url.searchParams.get('audio_ed_end'),
     });
     sendJson(res, 200, data);
   } catch (e) {
@@ -585,7 +593,7 @@ async function handleStream(req, res, url) {
   } catch (e) {
     // Обрыв посреди сегмента: обычный конец ответа выглядел бы как целый (укороченный) сегмент — hls.js
     // принимал его, в буфере появлялась дыра, и видео вставало. Рвём соединение — клиент видит ошибку и повторяет
-    if (!res.destroyed) logError({ path: '/stream', host: new URL(target).host, error: String(e && e.message || e), midStream: true });
+    if (!res.destroyed) logError({ path: '/stream', host: valid.host, error: String(e && e.message || e), midStream: true });
     clearTimeout(timer);
     return res.destroy();
   }
@@ -735,12 +743,16 @@ async function handleSocial(req, res, url) {
     if (url.pathname === '/social/google/start') {
       const n = social.startBrowserLogin();
       // localhost, а не 127.0.0.1: в разрешённых доменах Firebase-проекта есть только localhost
-      const port = String(req.headers.host || '').split(':').pop();
-      return sendJson(res, 200, { n, url: `http://localhost:${port}/google-auth.html?n=${n}` });
+      let port = '';
+      try { port = new URL(`http://${String(req.headers.host || 'localhost')}`).port; } catch { port = ''; }
+      const origin = port ? `http://localhost:${port}` : 'http://localhost';
+      return sendJson(res, 200, { n, url: `${origin}/google-auth.html?n=${encodeURIComponent(n)}` });
     }
     if (url.pathname === '/social/google/config') return sendJson(res, 200, social.googleWebConfig());
     if (url.pathname === '/social/google/result' && req.method === 'POST') {
-      const { n, idToken, email } = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      let body;
+      try { body = JSON.parse((await readBody(req)).toString('utf8') || '{}') || {}; } catch { return sendJson(res, 400, { ok: false, error: 'Invalid JSON' }); }
+      const { n, idToken, email } = body;
       return sendJson(res, 200, { ok: social.finishBrowserLogin(n, { idToken, email }) });
     }
     if (url.pathname === '/social/google/wait') {
@@ -751,7 +763,8 @@ async function handleSocial(req, res, url) {
       return sendJson(res, 200, social.authRequest(provider));
     }
     if (url.pathname === '/social/exchange' && req.method === 'POST') {
-      const params = JSON.parse((await readBody(req)).toString('utf8') || '{}');
+      let params;
+      try { params = JSON.parse((await readBody(req)).toString('utf8') || '{}') || {}; } catch { return sendJson(res, 400, { error: 'Invalid JSON' }); }
       const result = await social.exchange(provider, params);
       return sendJson(res, 200, result);
     }

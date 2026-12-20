@@ -194,9 +194,18 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
   const canvas = document.createElement('canvas');
   canvas.className = 'sharpen-canvas anime4k-canvas';
   canvas.hidden = true;
-  let gl = null; let passes = null; let casProg = null; let mainTex = null; let ready = null;
-  let on = false; let failed = false; let frameReq = 0; let rafReq = 0; let shown = false; let sw = 0; let shh = 0;
+  let gl = null; let passes = null; let casProg = null; let casLoc = null; let mainTex = null; let mainBuf = null; let ready = null;
+  let on = false; let failed = false; let frameReq = 0; let rafReq = 0; let shown = false;
+  let sw = 0; let shh = 0; let mainW = 0; let mainH = 0; let lastMediaTime = -1; let lastPresented = -1;
+  let cachedRectW = 0; let cachedRectH = 0; let cachedFit = '';
   const outs = []; // по проходу: { tex, fb, w, h }
+
+  const updateRect = () => {
+    const r = video.getBoundingClientRect();
+    cachedRectW = r.width; cachedRectH = r.height;
+  };
+  const rectRo = typeof ResizeObserver === 'function' ? new ResizeObserver(updateRect) : null;
+  if (rectRo) rectRo.observe(video);
 
   const fail = (why) => {
     if (failed) return;
@@ -204,7 +213,8 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     window.__anixLog?.(`anime4k: выключено — ${why}`);
     if (onFail) onFail(why);
   };
-  canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); fail('контекст WebGL потерян'); });
+  const onCtxLost = (e) => { e.preventDefault(); fail('контекст WebGL потерян'); };
+  canvas.addEventListener('webglcontextlost', onCtxLost);
 
   function compile(fs) {
     const sh = (type, src) => {
@@ -229,10 +239,19 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     const all = (await Promise.all(chain.map(loadText))).flatMap(parsePasses).sort((a, b) => a.stage - b.stage);
     passes = all.map((ps) => ({ ...ps })); // программы — в size(), когда известны размеры текстур
     casProg = compile(FINAL[sharpen] || CAS);
-    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    casLoc = {
+      U: gl.getUniformLocation(casProg, 'U'),
+      outH: gl.getUniformLocation(casProg, 'outH'),
+      amt: gl.getUniformLocation(casProg, 'amt'),
+    };
+    gl.useProgram(casProg);
+    gl.uniform1i(casLoc.U, 0);
+    mainBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, mainBuf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
     mainTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, mainTex); params(true);
+    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
   }
   // текстуры проходов — под размер кадра источника (их размеры — по //!WIDTH / //!HEIGHT)
   function size(w, h) {
@@ -257,6 +276,8 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
         if (!ps.progs.has(key)) ps.progs.set(key, compile(passShader(ps, same, full)));
         ps.key = key; ps.prog = ps.progs.get(key);
         ps.loc = { OUT: gl.getUniformLocation(ps.prog, 'OUT'), T: ps.binds.map((_, i) => gl.getUniformLocation(ps.prog, `T${i}`)), S: ps.binds.map((_, i) => gl.getUniformLocation(ps.prog, `S${i}`)) };
+        gl.useProgram(ps.prog);
+        ps.binds.forEach((_, i) => gl.uniform1i(ps.loc.T[i], i));
       }
       reg[ps.save] = { w: ow, h: oh };
     }
@@ -267,35 +288,44 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
   function wanted() {
     if (!on || failed || !video.videoWidth) return false;
     if (!upscales) return true;
-    const r = video.getBoundingClientRect();
-    return Math.min(r.width / video.videoWidth, r.height / video.videoHeight) * (window.devicePixelRatio || 1) >= 1.2;
+    if (!cachedRectW || !cachedRectH) updateRect();
+    return Math.min(cachedRectW / video.videoWidth, cachedRectH / video.videoHeight) * (window.devicePixelRatio || 1) >= 1.2;
+  }
+  function uploadMain(source, w, h) {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, mainTex);
+    if (w !== mainW || h !== mainH) {
+      if (mainW) { gl.deleteTexture(mainTex); mainTex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, mainTex); params(true); }
+      gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, h);
+      mainW = w; mainH = h;
+    }
+    gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source);
   }
   // все проходы на текущем кадре; source — видео или (для замера и проверок) холст
   function renderFrom(source, w, h) {
     size(w, h);
-    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, mainTex);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source);
+    uploadMain(source, w, h);
     const reg = { MAIN: { tex: mainTex, w, h } };
-    passes.forEach((ps, k) => {
+    for (let k = 0; k < passes.length; k++) {
+      const ps = passes[k];
       const o = outs[k];
       gl.bindFramebuffer(gl.FRAMEBUFFER, o.fb); gl.viewport(0, 0, o.w, o.h);
       gl.useProgram(ps.prog);
       gl.uniform2f(ps.loc.OUT, o.w, o.h);
-      ps.binds.forEach((b, i) => {
-        const t = reg[regKey(b)];
+      for (let i = 0; i < ps.binds.length; i++) {
+        const t = reg[regKey(ps.binds[i])];
         gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t.tex);
-        gl.uniform1i(ps.loc.T[i], i); gl.uniform2f(ps.loc.S[i], t.w, t.h);
-      });
+        gl.uniform2f(ps.loc.S[i], t.w, t.h);
+      }
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       reg[ps.save] = o;
-    });
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.viewport(0, 0, reg.MAIN.w, reg.MAIN.h);
     gl.useProgram(casProg);
     gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, reg.MAIN.tex);
-    gl.uniform1i(gl.getUniformLocation(casProg, 'U'), 0);
-    gl.uniform1f(gl.getUniformLocation(casProg, 'outH'), reg.MAIN.h);
-    gl.uniform1f(gl.getUniformLocation(casProg, 'amt'), sharp);
+    gl.uniform1f(casLoc.outH, reg.MAIN.h);
+    gl.uniform1f(casLoc.amt, sharp);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   function draw() {
@@ -304,8 +334,8 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
       const t0 = performance.now();
       renderFrom(video, video.videoWidth, video.videoHeight);
       const fit = video.style.objectFit || 'contain';
-      if (canvas.style.objectFit !== fit) canvas.style.objectFit = fit;
-      canvas.hidden = false;
+      if (cachedFit !== fit) { cachedFit = fit; canvas.style.objectFit = fit; }
+      if (canvas.hidden) canvas.hidden = false;
       if (!shown) { shown = true; window.__anixLog?.(`anime4k: работает, ${video.videoWidth}x${video.videoHeight} → ${canvas.width}x${canvas.height}`); }
       if (onFrame) onFrame(performance.now() - t0);
     } catch (e) { fail(String(e && e.message || e)); }
@@ -313,9 +343,26 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
   // успевает ли: кадры видео, показанные мимо нас (requestVideoFrameCallback: presentedFrames с пропусками) — телефон
   // не справляется (например, нагрелся); player.js по ним облегчает цепочку
   const stat = { frames: 0, missed: 0, last: 0 };
-  function loop(now, meta) {
-    if (meta && meta.presentedFrames) { if (stat.last) { stat.frames += 1; stat.missed += Math.max(0, meta.presentedFrames - stat.last - 1); } stat.last = meta.presentedFrames; }
-    draw();
+  function loop(_now, meta) {
+    if (!on || failed) return;
+    if (meta && meta.presentedFrames) {
+      if (stat.last) { stat.frames += 1; stat.missed += Math.max(0, meta.presentedFrames - stat.last - 1); }
+      stat.last = meta.presentedFrames;
+      if (meta.presentedFrames === lastPresented && meta.mediaTime === lastMediaTime) {
+        if (video.requestVideoFrameCallback) frameReq = video.requestVideoFrameCallback(loop);
+        return;
+      }
+      lastPresented = meta.presentedFrames;
+      lastMediaTime = meta.mediaTime;
+      draw();
+    } else {
+      const ct = video.currentTime;
+      if (ct !== lastMediaTime) {
+        lastMediaTime = ct;
+        draw();
+      }
+      if (video.paused || video.ended) { rafReq = 0; return; }
+    }
     if (!on || failed) return;
     if (video.requestVideoFrameCallback) frameReq = video.requestVideoFrameCallback(loop);
     else rafReq = requestAnimationFrame(loop);
@@ -325,18 +372,25 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     if (rafReq) cancelAnimationFrame(rafReq);
     frameReq = 0; rafReq = 0;
   }
-  for (const ev of ['seeked', 'loadeddata', 'resize']) video.addEventListener(ev, () => { if (on && !failed && passes) draw(); });
+  const onStaticDraw = () => { if (on && !failed && passes) { updateRect(); draw(); } };
+  const onPlayResume = () => { if (on && !failed && !frameReq && !rafReq) loop(); };
+  video.addEventListener('seeked', onStaticDraw);
+  video.addEventListener('loadeddata', onStaticDraw);
+  video.addEventListener('resize', onStaticDraw);
+  video.addEventListener('play', onPlayResume);
+  video.addEventListener('playing', onPlayResume);
 
   return {
     canvas,
     stats: () => ({ frames: stat.frames, missed: stat.missed }),
     async setOn(v) {
-      on = !!v; stop(); stat.last = 0;
+      on = !!v; stop(); stat.last = 0; lastMediaTime = -1; lastPresented = -1;
       if (!on || failed) { canvas.hidden = true; return; }
       try { await (ready ??= init()); } catch (e) { fail(String(e && e.message || e)); return; }
-      if (on) loop();
+      updateRect();
+      if (on) { draw(); loop(); }
     },
-    redraw: () => { if (on && !failed && passes) draw(); },
+    redraw: () => { if (on && !failed && passes) { updateRect(); draw(); } },
     active: () => !canvas.hidden,
     // для проверок: произвольный кадр (холст) -> холст
     async render(source, w, h) { await (ready ??= init()); renderFrom(source, w, h); },
@@ -356,6 +410,28 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
       // телефона; если на деле не успеет (нагрев), player.js облегчит цепочку во время просмотра
       return Math.min(...ts);
     },
-    dispose() { stop(); on = false; failed = true; const lose = gl && gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); canvas.remove(); },
+    dispose() {
+      stop(); on = false; failed = true;
+      rectRo?.disconnect();
+      video.removeEventListener('seeked', onStaticDraw);
+      video.removeEventListener('loadeddata', onStaticDraw);
+      video.removeEventListener('resize', onStaticDraw);
+      video.removeEventListener('play', onPlayResume);
+      video.removeEventListener('playing', onPlayResume);
+      canvas.removeEventListener('webglcontextlost', onCtxLost);
+      if (gl) {
+        try {
+          for (const o of outs) { gl.deleteTexture(o.tex); gl.deleteFramebuffer(o.fb); }
+          outs.length = 0;
+          if (mainTex) gl.deleteTexture(mainTex);
+          if (mainBuf) gl.deleteBuffer(mainBuf);
+          if (casProg) gl.deleteProgram(casProg);
+          if (passes) for (const ps of passes) if (ps.progs) for (const p of ps.progs.values()) gl.deleteProgram(p);
+        } catch { /* ignore */ }
+      }
+      const lose = gl && gl.getExtension('WEBGL_lose_context');
+      if (lose) lose.loseContext();
+      canvas.remove();
+    },
   };
 }

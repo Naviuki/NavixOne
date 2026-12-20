@@ -42,7 +42,7 @@ export function initRouter(el, tabChangeCb) {
   onTabChange = tabChangeCb || onTabChange;
   window.addEventListener('popstate', () => {
     const st = state.stacks[state.current];
-    if (st.length > 1) popInternal();
+    if (st && st.length > 1) popInternal();
     else history.pushState({ anix: true }, '');
   });
   history.replaceState({ anix: true }, '');
@@ -94,14 +94,20 @@ function makeEntry(name, params) {
     const instant = await skeletonSettled(wrap);
     put(errorView(e, () => {
       const fresh = makeEntry(name, params);
-      Object.assign(entry, {
-        node: fresh.node,
-        ready: fresh.ready,
-        dispose: fresh.dispose,
-        onShow: fresh.onShow,
-        refreshPlaceholder: fresh.refreshPlaceholder,
-        failed: false,
-      });
+      const st = state.stacks[state.current];
+      const idx = st ? st.indexOf(entry) : -1;
+      if (idx >= 0) {
+        st[idx] = fresh;
+      } else {
+        Object.assign(entry, {
+          node: fresh.node,
+          ready: fresh.ready,
+          dispose: fresh.dispose,
+          onShow: fresh.onShow,
+          refreshPlaceholder: fresh.refreshPlaceholder,
+          failed: false,
+        });
+      }
       render();
     }), instant);
   });

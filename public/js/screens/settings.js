@@ -1423,7 +1423,7 @@ function playerUiCard(onCleanup) {
       const layoutLabel = PLAYER_BOTTOM_LAYOUTS.find(([k]) => k === tpl.cfg.bottomLayout)?.[1] || tpl.cfg.bottomLayout;
       return h('div', { class: `pui-tpl-row ${active ? 'on' : ''}` },
         h('div', { class: 'grow pui-tpl-meta' },
-          h('div', { class: 'pui-tpl-name' }, tpl.name, active ? h('span', { class: 'pui-tpl-badge' }, 'Активен') : null),
+          h('div', { class: 'pui-tpl-name' }, h('span', { class: 'pui-tpl-title' }, tpl.name), active ? h('span', { class: 'pui-tpl-badge' }, 'Активен') : null),
           h('div', { class: 'sub' }, `${layoutLabel} · ${tpl.cfg.scale}%`)),
         h('div', { class: 'pui-tpl-actions' },
           h('button', {

@@ -224,6 +224,7 @@ function register(ipcMain) {
   }).then(() => ({ ok: true }), (err) => ({ ok: false, error: String(err.message || err) })));
   ipcMain.handle('trt-open', (e, o) => serial(() => open(e.senderFrame, o)).catch((err) => ({ ok: false, error: String(err.message || err) })));
   ipcMain.handle('trt-frame', async (_e, o) => {
+    if (!o || !o.data || !o.data.buffer) return { ok: false, error: 'bad frame' };
     const s = sessions.get(o.session);
     if (!s || s.dead) return { ok: false, error: 'сеанс закрыт' };
     const data = Buffer.from(o.data.buffer, o.data.byteOffset, o.data.byteLength);

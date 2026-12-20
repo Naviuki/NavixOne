@@ -168,19 +168,29 @@ async function exchange(provider, params = {}) {
 const browserLogins = new Map(); // ключ → { created, result, waiters }
 const BROWSER_LOGIN_TTL = 10 * 60 * 1000;
 
+const BROWSER_LOGIN_MAX = 32;
+
 function startBrowserLogin() {
   if (!config.features().social.google) throw new Error('Вход через Google недоступен в этой сборке');
   const now = Date.now();
   for (const [k, v] of browserLogins) if (now - v.created > BROWSER_LOGIN_TTL) browserLogins.delete(k);
+  while (browserLogins.size >= BROWSER_LOGIN_MAX) {
+    const first = browserLogins.keys().next().value;
+    if (first === undefined) break;
+    browserLogins.delete(first);
+  }
   const n = b64url(crypto.randomBytes(18));
   browserLogins.set(n, { created: now, result: null, waiters: [] });
   return n;
 }
 
-function finishBrowserLogin(n, { idToken, email }) {
+function finishBrowserLogin(n, { idToken, email } = {}) {
+  if (typeof n !== 'string' || n.length < 16 || n.length > 64) return false;
+  if (typeof idToken !== 'string' || !idToken || idToken.length > 16384) return false;
   const s = browserLogins.get(n);
-  if (!s || !idToken) return false;
-  s.result = { field: 'googleIdToken', token: idToken, email: email || '' };
+  if (!s) return false;
+  const safeEmail = typeof email === 'string' ? email.slice(0, 256) : '';
+  s.result = { field: 'googleIdToken', token: idToken, email: safeEmail };
   s.waiters.splice(0).forEach((fn) => fn(s.result));
   return true;
 }

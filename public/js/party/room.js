@@ -79,10 +79,11 @@ async function enter(code, creator) {
   const hello = () => ({ name: myName(), avatar: auth.profile?.avatar || '', joinedAt: r.joinedAt });
   // брокерам нужно время на подключение: присутствие и первые пинги — по готовности
   const greet = () => { if (room !== r) return; r.net.setPresence(hello()); r.net.send('hb', hello()); pingBurst(true); };
-  r.timers.push(setTimeout(greet, 700), setTimeout(greet, 2800));
-  if (!creator) r.timers.push(setTimeout(() => { if (room === r && !r.synced) { r.synced = true; flushPending(); } }, T('synced')));
+  addTimeout(r, greet, 700);
+  addTimeout(r, greet, 2800);
+  if (!creator) addTimeout(r, () => { if (room === r && !r.synced) { r.synced = true; flushPending(); } }, T('synced'));
   // вошли, а никого нет: неверный код или друг ещё не зашёл — комната при этом остаётся, можно ждать
-  if (!creator) r.timers.push(setTimeout(() => { if (room === r && !r.members.size) info(r.state && r.state.content ? 'В комнате сейчас никого — серия на паузе, пока кто-нибудь не зайдёт' : 'В комнате пока никого — проверьте код или подождите друга'); }, T('empty')));
+  if (!creator) addTimeout(r, () => { if (room === r && !r.members.size) info(r.state && r.state.content ? 'В комнате сейчас никого — серия на паузе, пока кто-нибудь не зайдёт' : 'В комнате пока никого — проверьте код или подождите друга'); }, T('empty'));
   r.timers.push(setInterval(() => { r.net.send('hb', hello()); pruneMembers(); }, T('hb')));
   r.timers.push(setInterval(() => sendPing(), T('ping')));
   r.timers.push(setInterval(leaderDuties, 350));
@@ -119,6 +120,17 @@ async function leave() {
   setTimeout(() => r.net && r.net.close(), 200);
   emit('left');
 }
+function addTimeout(r, fn, ms) {
+  if (!r) return 0;
+  let id = 0;
+  id = setTimeout(() => {
+    const idx = r.timers.indexOf(id);
+    if (idx >= 0) r.timers.splice(idx, 1);
+    fn();
+  }, ms);
+  r.timers.push(id);
+  return id;
+}
 
 // --- участники и часы ---
 function seenMember(id, d, retained = false) {
@@ -152,7 +164,7 @@ function brokerGone(id, url) {
   m.goneVia.urls.add(url);
   if (m.goneVia.urls.size >= 2) { dropMember(id); return; }
   room.net.send('who', { to: id });
-  room.timers.push(setTimeout(() => { const x = room && room.members.get(id); if (x && x.lastSeen < at) dropMember(id); }, T('confirmGone')));
+  addTimeout(room, () => { const x = room && room.members.get(id); if (x && x.lastSeen < at) dropMember(id); }, T('confirmGone'));
 }
 function pruneMembers() { for (const [id, m] of room.members) if (Date.now() - m.lastSeen > T('gone')) dropMember(id); }
 function sendPing() {
@@ -165,7 +177,7 @@ function pingBurst(force = false) {
   if (!force && now - room.lastBurstAt < 1800) return;
   room.lastBurstAt = now;
   const delays = [0, 180, 420, 780, 1250];
-  for (const ms of delays) room.timers.push(setTimeout(() => sendPing(), ms));
+  for (const ms of delays) addTimeout(room, () => sendPing(), ms);
 }
 // Часы участника → мои: медиана 3 замеров с наименьшим RTT из последних 12 (отсекает всплески Wi-Fi/LTE)
 function offsetOf(id) {
@@ -182,33 +194,36 @@ const nameOf = (id) => (id === room.peerId ? 'Вы' : room.members.get(id)?.name
 
 // --- сообщения ---
 function onMessage(msg, { retained }) {
-  if (!room) return;
+  if (!room || !msg || typeof msg !== 'object') return;
   const { from, k, d } = msg;
-  if (k === 'hello' || k === 'hb') { seenMember(from, d, retained); return; }
+  const data = d && typeof d === 'object' ? d : null;
+  if (k === 'hello' || k === 'hb') { seenMember(from, data, retained); return; }
   if (k !== 'st' || !retained) { const m = room.members.get(from); if (m) m.lastSeen = Date.now(); else if (k !== 'bye') seenMember(from, null); }
   if (k === 'bye') { dropMember(from); return; }
   if (k === 'ping') {
+    if (!data) return;
     const t1 = Date.now();
-    room.net.send('pong', { to: from, t0: d.t0, m0: d.m0, t1, t2: Date.now() });
+    room.net.send('pong', { to: from, t0: data.t0, m0: data.m0, t1, t2: Date.now() });
     return;
   }
-  if (k === 'who') { if (d.to === room.peerId && Date.now() - lastWho > 1500) { lastWho = Date.now(); room.net.send('hb', helloData()); } return; }
-  if (k === 'pong' && d.to === room.peerId) {
+  if (k === 'who') { if (data && data.to === room.peerId && Date.now() - lastWho > 1500) { lastWho = Date.now(); room.net.send('hb', helloData()); } return; }
+  if (k === 'pong' && data && data.to === room.peerId) {
     const t3 = Date.now();
-    const t2 = d.t2 || d.t1;
-    const proc = Math.max(0, t2 - d.t1);
-    const rtt = typeof d.m0 === 'number' ? Math.max(0, performance.now() - d.m0 - proc) : Math.max(0, (t3 - d.t0) - proc);
-    if (rtt > 5000) return; // отбросить аномально зависший пакет
-    const off = ((d.t1 - d.t0) + (t2 - t3)) / 2;
+    const t2 = data.t2 || data.t1;
+    const proc = Math.max(0, t2 - data.t1);
+    const rtt = typeof data.m0 === 'number' ? Math.max(0, performance.now() - data.m0 - proc) : Math.max(0, (t3 - data.t0) - proc);
+    if (!Number.isFinite(rtt) || rtt > 5000) return; // отбросить аномально зависший пакет
+    const off = ((data.t1 - data.t0) + (t2 - t3)) / 2;
+    if (!Number.isFinite(off)) return;
     const s = room.clocks.get(from) || [];
     s.push({ off, rtt });
     if (s.length > 12) s.shift();
     room.clocks.set(from, s);
     return;
   }
-  if (k === 'st') { receiveState(d); return; }
-  if (k === 'ready') { const set = room.readies.get(d.wait) || new Set(); set.add(from); room.readies.set(d.wait, set); return; }
-  if (k === 'chat') { pushChat({ from, name: nameOf(from), text: String(d.text || '').slice(0, 500), t: Date.now() }); }
+  if (k === 'st') { if (data) receiveState(data); return; }
+  if (k === 'ready') { if (!data) return; const set = room.readies.get(data.wait) || new Set(); set.add(from); room.readies.set(data.wait, set); return; }
+  if (k === 'chat') { if (!data) return; pushChat({ from, name: nameOf(from), text: String(data.text || '').slice(0, 500), t: Date.now() }); }
 }
 function pushChat(m) {
   room.chat.push(m); if (room.chat.length > 5000) room.chat.shift();
@@ -223,7 +238,7 @@ export function sendChat(text) {
 // --- общее состояние ---
 function compare(a, b) { if (!b) return 1; if (a.seq !== b.seq) return a.seq - b.seq; return a.cmd === b.cmd ? 0 : a.cmd > b.cmd ? 1 : -1; }
 function receiveState(next) {
-  if (!room.synced) { room.synced = true; room.timers.push(setTimeout(flushPending, 0)); }
+  if (!room.synced) { room.synced = true; addTimeout(room, flushPending, 0); }
   const cur = room.state; const c = compare(next, cur);
   if (c < 0) return;
   room.state = next;
@@ -301,7 +316,7 @@ function readdMine() {
   for (const [id, it] of room.myAdds) {
     if ((s.gone || []).includes(id)) room.myAdds.delete(id);
     else if (queue().some((x) => x.id === id)) { if (s.from !== room.peerId) room.myAdds.delete(id); }
-    else room.timers.push(setTimeout(() => { if (room && room.myAdds.has(id) && !queue().some((x) => x.id === id)) commit({ queue: [...queue(), it] }); }, 300));
+    else addTimeout(room, () => { if (room && room.myAdds.has(id) && !queue().some((x) => x.id === id)) commit({ queue: [...queue(), it] }); }, 300);
   }
 }
 

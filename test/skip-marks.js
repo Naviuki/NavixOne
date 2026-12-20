@@ -14,6 +14,11 @@ const {
   rangesAgree,
   verifySpanOffset,
   computeSkipChecksum,
+  fuzzySimilarity,
+  computeIoU,
+  fuzzyRangeScore,
+  classifyDubProfile,
+  parseSubtitlesSkipMarks,
 } = require('../server/parsers/skip-marks');
 const {
   parseTitleMeta,
@@ -433,6 +438,149 @@ test('inferConsistentOpening(minSamples=3): требует >= 3 согласов
   assert.ok(infOp);
   assert.ok(Math.abs(infOp.start - 174.2) <= 0.5);
   assert.ok(Math.abs(infOp.len - 90.7) <= 0.5);
+});
+
+// --- 8. Нечёткое сравнение, профили озвучек, парсер субтитров и многоисточниковая сверка ---
+test('fuzzySimilarity: опечатки, ё/е и непохожие строки', () => {
+  assert.strictEqual(fuzzySimilarity('Анимэвост', 'анимэвост'), 1);
+  assert.strictEqual(fuzzySimilarity('Тяжёлый рыцарь', 'Тяжелый рыцарь'), 1);
+  assert.ok(fuzzySimilarity('aniliberty', 'anilberty') >= 0.80);
+  assert.ok(fuzzySimilarity('aniliberty', 'anilibria') >= 0.55);
+  assert.ok(fuzzySimilarity('animevost', 'anmevost') >= 0.80);
+  assert.ok(fuzzySimilarity('Frieren', 'Freiren') >= 0.65);
+  assert.ok(fuzzySimilarity('Naruto', 'Bleach') < 0.35);
+  assert.strictEqual(fuzzySimilarity('', 'test'), 0);
+});
+
+test('computeIoU и fuzzyRangeScore: плавная оценка пересечения и близости', () => {
+  assert.strictEqual(computeIoU({ start: 85, end: 175 }, { start: 85, end: 175 }), 1);
+  assert.strictEqual(computeIoU({ start: 0, end: 50 }, { start: 100, end: 150 }), 0);
+  const iouPartial = computeIoU({ start: 85, end: 175 }, { start: 90, end: 180 });
+  assert.ok(iouPartial > 0.85 && iouPartial < 0.95);
+
+  const exact = fuzzyRangeScore({ start: 85, end: 175 }, { start: 85, end: 175 });
+  const close = fuzzyRangeScore({ start: 85, end: 175 }, { start: 87.2, end: 177.5 });
+  const far = fuzzyRangeScore({ start: 85, end: 175 }, { start: 110, end: 200 });
+  assert.strictEqual(exact, 1);
+  assert.ok(close > 0.72);
+  assert.ok(far < 0.25);
+});
+
+test('classifyDubProfile: нечёткое определение типа озвучки и ожидаемого бампера', () => {
+  assert.strictEqual(classifyDubProfile('NDA Studio', 'Kodik').key, 'nda');
+  assert.strictEqual(classifyDubProfile('AniLiberty', 'Libria').kind, 'libria');
+  assert.strictEqual(classifyDubProfile('Субтитры | CR', 'Kodik').kind, 'sub');
+  assert.strictEqual(classifyDubProfile('анимэвост', '').key, 'animevost');
+  assert.strictEqual(classifyDubProfile('Неизвестная Студия', '').kind, 'dub');
+  assert.strictEqual(classifyDubProfile('', '').key, 'unknown');
+});
+
+test('parseSubtitlesSkipMarks: WebVTT с ♪, SRT с тегами, ASS со стилями OP/ED и паузы без реплик', () => {
+  const vtt = [
+    'WEBVTT',
+    '',
+    '00:00:10.000 --> 00:00:14.000',
+    'Начинаем серию.',
+    '',
+    '00:01:25.000 --> 00:01:40.000',
+    '♪ Opening lyric 1 ♪',
+    '',
+    '00:01:45.000 --> 00:02:10.000',
+    '♪ Opening lyric 2 ♪',
+    '',
+    '00:02:15.000 --> 00:02:55.000',
+    '♪ Opening lyric 3 ♪',
+    '',
+    '00:21:40.000 --> 00:22:00.000',
+    '♪ Ending lyric 1 ♪',
+    '',
+    '00:22:05.000 --> 00:22:35.000',
+    '♪ Ending lyric 2 ♪',
+    '',
+    '00:22:40.000 --> 00:23:10.000',
+    '♪ Ending lyric 3 ♪',
+  ].join('\n');
+  const rVtt = parseSubtitlesSkipMarks(vtt, 1420);
+  assert.ok(rVtt?.opening && rVtt?.ending);
+  assert.deepStrictEqual(rVtt.opening, { start: 85, end: 175 });
+  assert.deepStrictEqual(rVtt.ending, { start: 1300, end: 1390 });
+
+  const srt = [
+    '1',
+    '00:01:30,000 --> 00:03:00,000',
+    '[Opening Theme]',
+    '',
+    '2',
+    '00:21:45,000 --> 00:23:15,000',
+    'Ending Credits',
+  ].join('\n');
+  const rSrt = parseSubtitlesSkipMarks(srt, 1420);
+  assert.deepStrictEqual(rSrt.opening, { start: 90, end: 180 });
+  assert.deepStrictEqual(rSrt.ending, { start: 1305, end: 1395 });
+
+  const ass = [
+    '[Events]',
+    'Dialogue: 0,0:01:25.00,0:02:55.00,OP_Romaji,,0,0,0,,{\\fad(200,200)}Kimi no na wa',
+    'Dialogue: 0,0:05:00.00,0:05:03.00,Default,,0,0,0,,Dialogue line',
+    'Dialogue: 0,0:21:42.00,0:23:12.00,ED,,0,0,0,,Good night',
+  ].join('\n');
+  const rAss = parseSubtitlesSkipMarks(ass, 1420);
+  assert.deepStrictEqual(rAss.opening, { start: 85, end: 175 });
+  assert.deepStrictEqual(rAss.ending, { start: 1302, end: 1392 });
+
+  // Пауза без реплик >= 65 с и <= 125 с при >= 20 репликах
+  const gapLines = ['WEBVTT', ''];
+  for (let i = 0; i < 10; i++) {
+    const s = 10 + i * 5;
+    gapLines.push(`00:00:${String(s).padStart(2, '0')}.000 --> 00:00:${String(s + 3).padStart(2, '0')}.000`, `Line ${i}`, '');
+  }
+  // Зазор с 58с до 148с (90с)
+  for (let i = 0; i < 10; i++) {
+    const s = 148 + i * 5;
+    const mm = String(Math.floor(s / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    const mm2 = String(Math.floor((s + 3) / 60)).padStart(2, '0');
+    const ss2 = String((s + 3) % 60).padStart(2, '0');
+    gapLines.push(`00:${mm}:${ss}.000 --> 00:${mm2}:${ss2}.000`, `After ${i}`, '');
+  }
+  const rGap = parseSubtitlesSkipMarks(gapLines.join('\n'), 1420);
+  assert.ok(rGap?.gaps?.length >= 1);
+  assert.deepStrictEqual(rGap.gaps[0], { start: 58, end: 148 });
+});
+
+test('compareTitles: нечёткое совпадение опечатки при строгом отклонении чужого сезона/формата', () => {
+  const typo = compareTitles(parseTitleMeta('Sousou no Frieren'), parseTitleMeta('Sousou no Freiren'));
+  assert.ok(typo >= 0.75, `expected typo match >= 0.75, got ${typo}`);
+  assert.strictEqual(compareTitles(parseTitleMeta('Sousou no Frieren Season 1'), parseTitleMeta('Sousou no Frieren Season 2')), 0);
+  assert.strictEqual(compareTitles(parseTitleMeta('Sousou no Frieren'), parseTitleMeta('Sousou no Frieren OVA')), 0);
+});
+
+test('crossVerifySkipMarks: субтитры/аудио якорь, сдвиг бампера, fuzzyScore и dubKind', () => {
+  const res = crossVerifySkipMarks({
+    aniCandidate: { opening: { start: 174, end: 265 }, ending: { start: 1302, end: 1422 }, duration: 1422 },
+    subtitleCandidate: { opening: { start: 184, end: 275 }, ending: { start: 1312, end: 1432 } },
+    audioCandidate: { opening: { start: 184.4, end: 275.3 }, ending: { start: 1312.2, end: 1432.2 } },
+    dub: 'NDA Studio',
+    source: 'Kodik',
+    duration: 1432,
+  });
+  assert.strictEqual(res.verified, true);
+  assert.strictEqual(res.confidence, 'verified');
+  assert.strictEqual(res.agreement.shiftedBy, 10);
+  assert.strictEqual(res.agreement.dubKind, 'dub');
+  assert.ok(res.agreement.fuzzyScore >= 0.85, `fuzzyScore=${res.agreement.fuzzyScore}`);
+  assert.ok(Math.abs(res.skip.opening.start - 184) < 1.5);
+  assert.ok(Math.abs(res.skip.ending.start - 1312) < 1.5);
+
+  const subRes = crossVerifySkipMarks({
+    subtitleCandidate: { opening: { start: 85, end: 175 }, ending: { start: 1300, end: 1390 } },
+    aniCandidate: { opening: { start: 85.2, end: 175.1 }, ending: { start: 1300.1, end: 1390 } },
+    dub: 'Субтитры | CR',
+    duration: 1420,
+  });
+  assert.strictEqual(subRes.verified, true);
+  assert.strictEqual(subRes.agreement.dubKind, 'sub');
+  assert.ok(subRes.agreement.fuzzyScore >= 0.9);
 });
 
 console.log(`ALL ${passed} SKIP-MARKS UNIT TESTS PASSED`);

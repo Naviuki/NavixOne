@@ -798,6 +798,8 @@ async function loadSession(body) {
     if (!initResult?.agentCapabilities?.loadSession) throw new Error('load not supported');
     const { params, mcpKey } = sessionParams(body);
     await conn.loadSession({ ...params, sessionId: body.sessionId });
+    const prev = sessions.get(body.sessionId);
+    if (prev && prev.mcpKey && prev.mcpKey !== mcpKey) mcpKeys.delete(prev.mcpKey);
     sessions.set(body.sessionId, { kind: 'claude', mcpKey, provider });
     await setManualMode(body.sessionId);
     await applyConfig(body.sessionId, body);
@@ -1091,6 +1093,9 @@ async function handleMcp(req, res, url) {
   const msg = await readJson(req).catch(() => null);
   if (!msg) return json(res, 400, { jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Parse error' } });
   const handle = async (m) => {
+    if (!m || typeof m !== 'object') {
+      return { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'Invalid Request' } };
+    }
     const reply = (result) => ({ jsonrpc: '2.0', id: m.id, result });
     switch (m.method) {
       case 'initialize':

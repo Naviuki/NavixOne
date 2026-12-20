@@ -20,7 +20,11 @@ const BY_TITLE = Object.fromEntries(Object.entries(SECTIONS).map(([k, v]) => [v.
 
 let baseDir = '';
 function init(dir) { baseDir = path.join(dir, 'memories'); }
-const fileOf = (profileId) => path.join(baseDir, `${Number(profileId) || 0}.md`);
+const fileOf = (profileId) => {
+  const n = Number(profileId);
+  const safeId = Number.isSafeInteger(n) && n >= 0 ? n : 0;
+  return path.join(baseDir, `${safeId}.md`);
+};
 const today = () => new Date().toISOString().slice(0, 10);
 
 function parse(text) {

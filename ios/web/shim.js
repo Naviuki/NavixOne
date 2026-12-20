@@ -454,7 +454,7 @@
         const apiKey = String(p.apiKey || '').trim();
         if (!apiKey) throw new Error('Укажите API-ключ для Gemini');
         const base = p.baseUrl ? aiValidateUrl(p.baseUrl) : 'https://generativelanguage.googleapis.com';
-        const model = String(p.model || '').trim() || 'gemini-2.5-flash';
+        const model = String(p.model || '').trim() || 'gemini-4-hydrogen';
         const url = `${base}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const contents = sess.history.map((h) => ({ role: h.role === 'assistant' ? 'model' : 'user', parts: [{ text: h.text }] }));
         contents.push({ role: 'user', parts: [{ text: userText }] });
@@ -685,6 +685,14 @@
         opEnd: url.searchParams.get('op_end'),
         edStart: url.searchParams.get('ed_start'),
         edEnd: url.searchParams.get('ed_end'),
+        subOpStart: url.searchParams.get('sub_op_start'),
+        subOpEnd: url.searchParams.get('sub_op_end'),
+        subEdStart: url.searchParams.get('sub_ed_start'),
+        subEdEnd: url.searchParams.get('sub_ed_end'),
+        audioOpStart: url.searchParams.get('audio_op_start'),
+        audioOpEnd: url.searchParams.get('audio_op_end'),
+        audioEdStart: url.searchParams.get('audio_ed_start'),
+        audioEdEnd: url.searchParams.get('audio_ed_end'),
       });
       return json(data);
     } catch (e) {

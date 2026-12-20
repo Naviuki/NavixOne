@@ -10,10 +10,13 @@ const {
   rangesAgree,
   verifySpanOffset,
   computeSkipChecksum,
+  fuzzySimilarity,
+  fuzzyRangeScore,
+  classifyDubProfile,
 } = require('./skip-marks');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const SHIKI_UA = 'NavixOne/1.2.8';
+const SHIKI_UA = 'NavixOne/1.2.9';
 
 const fallbackCache = new Map(); // key -> { at, data }
 const rawSkipCache = new Map(); // key -> { at, data: { aniSkip, libria, malId } }
@@ -154,24 +157,50 @@ function compareTitles(queryMeta, candMeta) {
 
   if (queryMeta.clean === candMeta.clean && queryMeta.clean.length >= 3) return 1.0;
 
+  const fullSim = (queryMeta.clean.length >= 8 && candMeta.clean.length >= 8)
+    ? fuzzySimilarity(queryMeta.clean, candMeta.clean)
+    : 0;
+  if (fullSim >= 0.85) {
+    let score = Math.min(0.94, fullSim * 0.96);
+    if (queryMeta.season && candMeta.season === queryMeta.season) score += 0.03;
+    if (queryMeta.part && candMeta.part === queryMeta.part) score += 0.03;
+    if (queryMeta.isFinal && candMeta.isFinal) score += 0.04;
+    return Math.min(1, score);
+  }
+
   const sa = new Set(queryMeta.tokens);
   const sb = new Set(candMeta.tokens);
   let hit = 0;
-  for (const w of sa) if (sb.has(w)) hit++;
-  if (!hit) return 0;
+  let fuzzyHit = 0;
+  const unmatchedB = [...sb];
+  for (const w of sa) {
+    if (sb.has(w)) {
+      hit++;
+      fuzzyHit += 1;
+    } else if (w.length >= 5) {
+      let bestSim = 0;
+      for (const bw of unmatchedB) {
+        if (bw.length < 5 || sa.has(bw)) continue;
+        const sim = fuzzySimilarity(w, bw);
+        if (sim > bestSim) bestSim = sim;
+      }
+      if (bestSim >= 0.78) fuzzyHit += bestSim * 0.92;
+    }
+  }
+  if (!fuzzyHit) return 0;
 
-  const union = sa.size + sb.size - hit;
-  const jaccard = hit / union;
-  const dice = (2 * hit) / (sa.size + sb.size);
+  const union = sa.size + sb.size - fuzzyHit;
+  const jaccard = fuzzyHit / Math.max(1, union);
+  const dice = (2 * fuzzyHit) / (sa.size + sb.size);
 
   // Префиксное совпадение с подзаголовком ("Title" vs "Title: Subtitle") при >= 2 совпавших смысловых словах
   const isSubsetMatch = (hit === sa.size && sa.size >= 2 && candMeta.clean.startsWith(queryMeta.clean + ' '))
     || (hit === sb.size && sb.size >= 2 && queryMeta.clean.startsWith(candMeta.clean + ' '));
 
-  if (sa.size <= 3 && hit < sa.size && hit / sa.size < 0.75) {
+  if (sa.size <= 3 && fuzzyHit < sa.size && fuzzyHit / sa.size < 0.75) {
     return Math.min(jaccard, 0.45);
   }
-  if (sb.size <= 3 && hit < sb.size && hit / sb.size < 0.75) {
+  if (sb.size <= 3 && fuzzyHit < sb.size && fuzzyHit / sb.size < 0.75) {
     return Math.min(jaccard, 0.45);
   }
 
@@ -720,20 +749,34 @@ async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId, ep
   return task;
 }
 
-// Многоисточниковая перекрёстная сверка и контрольная сумма меток OP/ED.
-// Сопоставляет native (поток), AniSkip, AniLibria и устойчивую базу сериала (inferred),
-// отклоняет одиночные выбросы и подтверждает постоянный сдвиг бампера по интервалу OP→ED.
+// Многоисточниковая нечёткая перекрёстная сверка и контрольная сумма меток OP/ED.
+// Сопоставляет native (поток), audio (спектрально-энергетический якорь дорожки), subtitles (VTT/SRT/ASS),
+// AniSkip, AniLibria и устойчивую базу сериала (inferred) с учётом профиля озвучки (бампер vs субтитры).
 function crossVerifySkipMarks({
   native = null,
+  audioCandidate = null,
+  subtitleCandidate = null,
   aniCandidate = null,
   libCandidate = null,
   inferredOpening = null,
   inferredEnding = null,
   duration = 0,
   isLibriaStream = false,
+  dub = '',
+  source = '',
 } = {}) {
   const dur = Number(duration) || 0;
-  const rank = { native: 4, anilibria: isLibriaStream ? 3.5 : 2.5, aniskip: isLibriaStream ? 2.2 : 3.0, inferred: 1.0 };
+  const dubProfile = classifyDubProfile(dub, source);
+  const libriaMode = isLibriaStream || dubProfile.kind === 'libria';
+  const subMode = dubProfile.kind === 'sub';
+  const rank = {
+    native: 4.0,
+    audio: 3.1,
+    subtitles: subMode ? 3.6 : 2.9,
+    anilibria: libriaMode ? 3.5 : 2.5,
+    aniskip: libriaMode ? 2.2 : (subMode ? 3.4 : 3.0),
+    inferred: 1.0,
+  };
 
   // Сдвигаем вторичный источник, если OP→ED пролёт и длительности доказывают тот же мастер серии
   const normCand = (c) => {
@@ -745,11 +788,13 @@ function crossVerifySkipMarks({
   let shiftedBy = 0;
   const aniAdj = normCand(aniCandidate);
   const libAdj = normCand(libCandidate);
+  const subAdj = normCand(subtitleCandidate ? { ...subtitleCandidate, refLen: dur, diff: 0 } : null);
+  const audAdj = normCand(audioCandidate ? { ...audioCandidate, refLen: dur, diff: 0 } : null);
+  const anchorPair = subAdj || audAdj;
   if (aniAdj && libAdj) {
     const offset = verifySpanOffset(aniAdj, libAdj);
     if (offset != null && Math.abs(offset) > 2.5) {
-      // Если AniLibria ближе к реальной длительности файла (или это поток AniLibria) — приводим AniSkip к AniLibria
-      const alignAniToLib = isLibriaStream || (libAdj.diff <= 2.5 && aniAdj.diff > 4.0);
+      const alignAniToLib = libriaMode || (libAdj.diff <= 2.5 && aniAdj.diff > 4.0);
       if (alignAniToLib) {
         aniAdj.opening = shiftRange(aniAdj.opening, offset, dur);
         aniAdj.ending = shiftRange(aniAdj.ending, offset, dur);
@@ -759,6 +804,23 @@ function crossVerifySkipMarks({
         libAdj.ending = shiftRange(libAdj.ending, -offset, dur);
         shiftedBy = -offset;
       }
+    }
+  }
+  // Если субтитры или аудио-анализ потока имеют оба маркера — выравниваем внешний источник точно под эту озвучку
+  if (anchorPair && aniAdj && !shiftedBy) {
+    const off = verifySpanOffset(aniAdj, anchorPair);
+    if (off != null && Math.abs(off) > 1.8 && off >= dubProfile.expectedBumper[0] - 8 && off <= dubProfile.expectedBumper[1] + 24) {
+      aniAdj.opening = shiftRange(aniAdj.opening, off, dur);
+      aniAdj.ending = shiftRange(aniAdj.ending, off, dur);
+      shiftedBy = off;
+    }
+  }
+  if (anchorPair && libAdj && !shiftedBy) {
+    const off = verifySpanOffset(libAdj, anchorPair);
+    if (off != null && Math.abs(off) > 1.8 && off >= -10 && off <= 30) {
+      libAdj.opening = shiftRange(libAdj.opening, off, dur);
+      libAdj.ending = shiftRange(libAdj.ending, off, dur);
+      shiftedBy = off;
     }
   }
 
@@ -778,29 +840,50 @@ function crossVerifySkipMarks({
   const resolveField = (field, infRange) => {
     const entries = [];
     if (native?.[field]) entries.push({ src: 'native', range: native[field], w: rank.native, diff: 0 });
+    if (audAdj?.[field]) entries.push({ src: 'audio', range: audAdj[field], w: rank.audio, diff: 0 });
+    if (subAdj?.[field]) entries.push({ src: 'subtitles', range: subAdj[field], w: rank.subtitles, diff: 0 });
     if (libAdj?.[field]) entries.push({ src: 'anilibria', range: libAdj[field], w: rank.anilibria, diff: libAdj.diff ?? 999 });
     if (aniAdj?.[field]) entries.push({ src: 'aniskip', range: aniAdj[field], w: rank.aniskip, diff: aniAdj.diff ?? 999 });
     if (infRange) entries.push({ src: 'inferred', range: infRange, w: rank.inferred, diff: 10 });
-    if (!entries.length) return { range: null, votes: 0, realVotes: 0, agreed: [], src: null };
+    if (!entries.length) return { range: null, votes: 0, realVotes: 0, agreed: [], src: null, fuzzyScore: 0 };
 
-    // Кластеризуем согласованные источники (±2.5 с старт, ±3.0 с длина) и отсекаем выбросы
+    // Гауссовская нечёткая кластеризация: плавно оцениваем близость границ и IoU вместо жёсткой ступеньки
     let best = null;
     for (const e of entries) {
-      const agreed = entries.filter((o) => o === e || rangesAgree(e.range, o.range, 2.5, 3.0));
+      const agreed = [];
+      let score = 0;
+      let fuzzySum = 0;
+      for (const o of entries) {
+        if (o === e) {
+          agreed.push(o);
+          score += o.w;
+          fuzzySum += 1;
+          continue;
+        }
+        const fz = fuzzyRangeScore(e.range, o.range, 3.0, 3.5);
+        if (rangesAgree(e.range, o.range, 2.5, 3.0) || fz >= 0.72) {
+          agreed.push(o);
+          score += o.w * Math.max(0.75, fz);
+          fuzzySum += fz;
+        } else if (fz >= 0.42) {
+          score += o.w * fz * 0.25;
+        }
+      }
       const realAgreed = agreed.filter((o) => o.src !== 'inferred');
-      const score = agreed.reduce((acc, o) => acc + o.w, 0) + (e.diff <= 2.0 ? 0.6 : 0) + (e.w * 0.1);
-      if (!best || score > best.score) {
+      const avgFuzzy = agreed.length ? fuzzySum / agreed.length : 0;
+      const totalScore = score + (e.diff <= 2.0 ? 0.6 : 0) + (e.w * 0.1);
+      if (!best || totalScore > best.score) {
         best = {
           entry: e,
           agreed,
           votes: Math.max(agreed.length, realAgreed.length),
           realVotes: realAgreed.length,
-          score,
+          score: totalScore,
+          fuzzyScore: Math.round(avgFuzzy * 100) / 100,
         };
       }
     }
 
-    // При наличии точного совпадения между 2+ реальными источниками (кроме случая, когда выбран native) берём взвешенную середину, иначе — лучший по приоритету
     let chosen = best.entry.range;
     if (best.realVotes >= 2 && best.entry.src !== 'native') {
       const pool = best.agreed.filter((o) => o.src !== 'inferred');
@@ -811,17 +894,16 @@ function crossVerifySkipMarks({
         chosen = { start: Math.round(s * 10) / 10, end: Math.round(en * 10) / 10 };
       }
     } else if (best.entry.src !== 'native') {
-      // Если есть native и он конфликтует лишь с 1 источником без поддержки, оставляем более авторитетный
       const nativeEntry = entries.find((e) => e.src === 'native');
       if (nativeEntry && best.realVotes < 2) {
         chosen = nativeEntry.range;
-        return { range: chosen, votes: 1, realVotes: 1, agreed: ['native'], src: 'native' };
+        return { range: chosen, votes: 1, realVotes: 1, agreed: ['native'], src: 'native', fuzzyScore: 1 };
       }
     }
 
     const srcList = [...new Set(best.agreed.map((o) => o.src))];
     const primarySrc = best.entry.src;
-    return { range: chosen, votes: best.votes, realVotes: best.realVotes, agreed: srcList, src: primarySrc };
+    return { range: chosen, votes: best.votes, realVotes: best.realVotes, agreed: srcList, src: primarySrc, fuzzyScore: best.fuzzyScore };
   };
 
   const opRes = resolveField('opening', buildInferredOp());
@@ -836,7 +918,7 @@ function crossVerifySkipMarks({
       verified: false,
       confidence: null,
       checksum: null,
-      agreement: { opening: 0, ending: 0, shiftedBy: 0 },
+      agreement: { opening: 0, ending: 0, shiftedBy: 0, fuzzyScore: 0, dubKind: dubProfile.kind },
     };
   }
 
@@ -846,7 +928,7 @@ function crossVerifySkipMarks({
 
   const opVerified = !skip.opening || opRes.votes >= 2;
   const edVerified = !skip.ending || edRes.votes >= 2;
-  const exactDurMatch = (aniAdj && aniAdj.diff <= 2.0) || (libAdj && libAdj.diff <= 2.0) || !!native;
+  const exactDurMatch = (aniAdj && aniAdj.diff <= 2.0) || (libAdj && libAdj.diff <= 2.0) || !!native || !!subAdj || !!audAdj;
   const verified = cs.valid && opVerified && edVerified && (
     opRes.realVotes >= 2 || edRes.realVotes >= 2 || (sources.length >= 2 && exactDurMatch)
   );
@@ -861,6 +943,9 @@ function crossVerifySkipMarks({
   else if (realSources.length === 1) usedSource = realSources[0];
   else if (sources.includes('inferred')) usedSource = 'inferred';
 
+  const fScores = [skip.opening ? opRes.fuzzyScore : null, skip.ending ? edRes.fuzzyScore : null].filter((v) => v != null);
+  const fuzzyScore = fScores.length ? Math.round((fScores.reduce((a, b) => a + b, 0) / fScores.length) * 100) / 100 : 0;
+
   return {
     skip,
     source: usedSource,
@@ -872,6 +957,8 @@ function crossVerifySkipMarks({
       opening: skip.opening ? opRes.votes : 0,
       ending: skip.ending ? edRes.votes : 0,
       shiftedBy,
+      fuzzyScore,
+      dubKind: dubProfile.kind,
     },
   };
 }
@@ -880,26 +967,38 @@ function crossVerifySkipMarks({
 // Возвращает { skip, malId, source, sources, verified, confidence, checksum, agreement }
 async function lookupExternalSkipMarksDetailed({
   title = '', orig = '', alt = '', episode = 1, duration = 0, year = 0, malId = 0,
-  dub = '', source = '', episodesTotal = 0, opStart = null, opEnd = null, edStart = null, edEnd = null,
+  dub = '', source = '', episodesTotal = 0,
+  opStart = null, opEnd = null, edStart = null, edEnd = null,
+  subOpStart = null, subOpEnd = null, subEdStart = null, subEdEnd = null,
+  audioOpStart = null, audioOpEnd = null, audioEdStart = null, audioEdEnd = null,
 } = {}) {
   const epNum = Number(episode);
   if (!Number.isFinite(epNum) || epNum <= 0) {
-    return { skip: null, malId: Number(malId) || null, source: null, sources: [], verified: false, confidence: null, checksum: null, agreement: { opening: 0, ending: 0, shiftedBy: 0 } };
+    return { skip: null, malId: Number(malId) || null, source: null, sources: [], verified: false, confidence: null, checksum: null, agreement: { opening: 0, ending: 0, shiftedBy: 0, fuzzyScore: 0, dubKind: classifyDubProfile(dub, source).kind } };
   }
   const dur = Number(duration) || 0;
   const numOrNull = (v) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+  const pairOrNull = (aRaw, bRaw) => {
+    const a = numOrNull(aRaw);
+    const b = numOrNull(bRaw);
+    return (a != null && b != null && b > a) ? { start: a, end: b } : null;
+  };
   const knownOp = numOrNull(opStart);
-  const knownOpEnd = numOrNull(opEnd);
   const knownEd = numOrNull(edStart);
-  const knownEdEnd = numOrNull(edEnd);
+  const nativeOp = pairOrNull(opStart, opEnd);
+  const nativeEd = pairOrNull(edStart, edEnd);
+  const native = (nativeOp || nativeEd) ? { opening: nativeOp, ending: nativeEd } : null;
 
-  const native = (knownOp != null && knownOpEnd != null && knownOpEnd > knownOp)
-    || (knownEd != null && knownEdEnd != null && knownEdEnd > knownEd)
-    ? {
-        opening: (knownOp != null && knownOpEnd != null && knownOpEnd > knownOp) ? { start: knownOp, end: knownOpEnd } : null,
-        ending: (knownEd != null && knownEdEnd != null && knownEdEnd > knownEd) ? { start: knownEd, end: knownEdEnd } : null,
-      }
-    : null;
+  const subOp = pairOrNull(subOpStart, subOpEnd);
+  const subEd = pairOrNull(subEdStart, subEdEnd);
+  const subtitleCandidate = (subOp || subEd) ? { opening: subOp, ending: subEd } : null;
+
+  const audOp = pairOrNull(audioOpStart, audioOpEnd);
+  const audEd = pairOrNull(audioEdStart, audioEdEnd);
+  const audioCandidate = (audOp || audEd) ? { opening: audOp, ending: audEd } : null;
+
+  const anchorOp = knownOp ?? subOp?.start ?? audOp?.start ?? null;
+  const anchorEd = knownEd ?? subEd?.start ?? audEd?.start ?? null;
 
   const raw = await fetchRawExternalSkip({ title, orig, alt, episode: epNum, year, malId, episodesTotal });
 
@@ -911,7 +1010,7 @@ async function lookupExternalSkipMarksDetailed({
     const aniOp = opEntry ? { start: Number(opEntry.interval.startTime), end: Number(opEntry.interval.endTime) } : null;
     const aniEd = edEntry ? { start: Number(edEntry.interval.startTime), end: Number(edEntry.interval.endTime) } : null;
     const refLen = Number(opEntry?.episodeLength || edEntry?.episodeLength) || 0;
-    const delta = computeDelta(aniOp, aniEd, refLen, knownOp, knownEd, dur);
+    const delta = computeDelta(aniOp, aniEd, refLen, anchorOp, anchorEd, dur);
     const op = aniOp ? shiftRange(aniOp, delta, dur) : null;
     const ed = aniEd ? shiftRange(aniEd, delta, dur) : null;
     if (op || ed) {
@@ -927,7 +1026,7 @@ async function lookupExternalSkipMarksDetailed({
     if (compatible) {
       const libOp = raw.libria.skip.opening || null;
       const libEd = raw.libria.skip.ending || null;
-      const delta = computeDelta(libOp, libEd, libDur, knownOp, knownEd, dur);
+      const delta = computeDelta(libOp, libEd, libDur, anchorOp, anchorEd, dur);
       const op = libOp ? shiftRange(libOp, delta, dur) : null;
       const ed = libEd ? shiftRange(libEd, delta, dur) : null;
       if (op || ed) {
@@ -939,12 +1038,16 @@ async function lookupExternalSkipMarksDetailed({
   const isLibriaStream = /(libria|liberty|анилибр)/i.test(`${dub} ${source}`);
   const verifiedRes = crossVerifySkipMarks({
     native,
+    subtitleCandidate,
+    audioCandidate,
     aniCandidate,
     libCandidate,
     inferredOpening: raw.libria?.inferredOpening || raw.aniInferred?.inferredOpening || null,
     inferredEnding: raw.libria?.inferredEnding || raw.aniInferred?.inferredEnding || null,
     duration: dur,
     isLibriaStream,
+    dub,
+    source,
   });
 
   return {

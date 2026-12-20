@@ -700,6 +700,14 @@
         opEnd: url.searchParams.get('op_end'),
         edStart: url.searchParams.get('ed_start'),
         edEnd: url.searchParams.get('ed_end'),
+        subOpStart: url.searchParams.get('sub_op_start'),
+        subOpEnd: url.searchParams.get('sub_op_end'),
+        subEdStart: url.searchParams.get('sub_ed_start'),
+        subEdEnd: url.searchParams.get('sub_ed_end'),
+        audioOpStart: url.searchParams.get('audio_op_start'),
+        audioOpEnd: url.searchParams.get('audio_op_end'),
+        audioEdStart: url.searchParams.get('audio_ed_start'),
+        audioEdEnd: url.searchParams.get('audio_ed_end'),
       });
       return json(data);
     } catch (e) {
