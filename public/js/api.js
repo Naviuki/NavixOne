@@ -228,7 +228,8 @@ async function request(method, path, { query = {}, body, form, json, apiVersion,
   const cacheKey = cacheable ? `${method}|${url}|${apiVersion || ''}|${typeof payload === 'string' ? payload : ''}` : null;
   const timeoutMs = Number.isFinite(timeout) ? timeout : (body instanceof FormData ? 25000 : 15000);
 
-  if (!cacheable && !cleanPath.startsWith('auth/qr/')) invalidateRespCache();
+  const isReadOnly = method === 'HEAD' || (method === 'GET' && !MUTATING_GET_RE.test(cleanPath)) || (method === 'POST' && READ_POST_RE.test(cleanPath));
+  if (!isReadOnly && !cleanPath.startsWith('auth/qr/')) invalidateRespCache();
 
   if (cacheKey) {
     const hit = respCache.get(cacheKey);
@@ -273,6 +274,7 @@ async function request(method, path, { query = {}, body, form, json, apiVersion,
         return out;
       } catch (e) {
         if (signal?.aborted) throw e;
+        if (e?.name === 'TimeoutError' || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw e;
         if (retryable && attempt + 1 < maxAttempts && !(e instanceof ApiError)) {
           await new Promise((ok) => setTimeout(ok, attempt === 0 ? 250 : 650));
           continue;

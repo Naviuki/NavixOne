@@ -16,7 +16,7 @@ const {
 } = require('./skip-marks');
 
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const SHIKI_UA = 'NavixOne/1.2.9';
+const SHIKI_UA = 'NavixOne/1.3.0';
 
 const fallbackCache = new Map(); // key -> { at, data }
 const rawSkipCache = new Map(); // key -> { at, data: { aniSkip, libria, malId } }

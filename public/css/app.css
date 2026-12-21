@@ -2512,18 +2512,12 @@ html.economy[data-nav="capsule"] #bottomnav .dock-indicator { box-shadow: none; 
 .settings-body { contain: layout style; }
 .settings-body > .menu-list > .menu-item {
   contain: layout style;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
 }
 .scale-control {
   margin: 0; padding: 0; border-radius: 0;
   background: transparent; border: 0;
   display: flex; flex-direction: column; gap: 0; min-width: 0;
   contain: layout style;
-}
-.settings-body > .menu-list > .scale-control.is-collapsed {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 60px;
 }
 .scale-control:not(.is-foldable) {
   margin: 6px calc(var(--gutter) - 4px) 10px; padding: 14px 16px; border-radius: 14px;

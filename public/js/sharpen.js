@@ -56,13 +56,27 @@ export function createSharpen(video, { onFail } = {}) {
     if (!gl) throw new Error('нет WebGL2');
     const sh = (type, src) => {
       const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'шейдер');
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        const msg = gl.getShaderInfoLog(s) || 'шейдер';
+        gl.deleteShader(s);
+        throw new Error(msg);
+      }
       return s;
     };
     prog = gl.createProgram();
-    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
-    gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'программа');
+    let vs = null; let fs = null;
+    try {
+      vs = sh(gl.VERTEX_SHADER, VS); fs = sh(gl.FRAGMENT_SHADER, FS);
+      gl.attachShader(prog, vs); gl.attachShader(prog, fs);
+      gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
+      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'программа');
+    } catch (e) {
+      gl.deleteProgram(prog); prog = null;
+      throw e;
+    } finally {
+      if (vs) gl.deleteShader(vs);
+      if (fs) gl.deleteShader(fs);
+    }
     gl.useProgram(prog);
     gl.uniform1i(gl.getUniformLocation(prog, 'uSrc'), 0);
     uTexel = gl.getUniformLocation(prog, 'uTexel'); uAmt = gl.getUniformLocation(prog, 'uAmt');
@@ -90,7 +104,7 @@ export function createSharpen(video, { onFail } = {}) {
     return k >= 0.9;
   }
   function draw() {
-    if (!wanted()) { canvas.hidden = true; return; }
+    if (!wanted() || video.readyState < 2) { canvas.hidden = true; return; }
     try {
       if (!gl) init();
       const w = video.videoWidth; const hgt = video.videoHeight;
@@ -161,15 +175,18 @@ export function createSharpen(video, { onFail } = {}) {
       video.removeEventListener('play', onPlayResume);
       video.removeEventListener('playing', onPlayResume);
       canvas.removeEventListener('webglcontextlost', onCtxLost);
-      if (gl) {
+      const curGl = gl;
+      gl = null;
+      if (curGl) {
         try {
-          if (tex) gl.deleteTexture(tex);
-          if (vbo) gl.deleteBuffer(vbo);
-          if (prog) gl.deleteProgram(prog);
+          if (tex) curGl.deleteTexture(tex);
+          if (vbo) curGl.deleteBuffer(vbo);
+          if (prog) curGl.deleteProgram(prog);
+          curGl.getExtension('WEBGL_lose_context')?.loseContext();
         } catch { /* ignore */ }
       }
-      const lose = gl && gl.getExtension('WEBGL_lose_context');
-      if (lose) lose.loseContext();
+      tex = null; vbo = null; prog = null; uTexel = null; uAmt = null;
+      canvas.width = 0; canvas.height = 0;
       canvas.remove();
     },
   };

@@ -380,7 +380,8 @@ async function handleApi(req, res, url) {
   const bodyKey = isCacheablePost && bodyBuf ? bodyBuf.toString('utf8') : '';
   const cacheKey = cacheable ? `${req.method}|${relPath}|${apiVer || ''}|${bodyKey}` : null;
 
-  if (!cacheable && !url.pathname.includes('/auth/qr/')) {
+  const isReadOnly = req.method === 'HEAD' || (req.method === 'GET' && !MUTATING_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
+  if (!isReadOnly && !url.pathname.includes('/auth/qr/')) {
     apiRespCache.clear();
   }
 
@@ -545,7 +546,7 @@ async function handleStream(req, res, url) {
     const last = attempt >= RETRY_DELAYS.length;
     idle();
     try {
-      r = await fetchSafe(safeTarget, { headers, signal: ac.signal });
+      r = await fetchSafe(safeTarget, { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers, signal: ac.signal });
       if (last || r.status < 500) break;
       logError({ path: '/stream', host: valid.host, status: r.status, retry: attempt + 1 });
       r.body?.cancel().catch(() => {});
@@ -562,9 +563,20 @@ async function handleStream(req, res, url) {
   }
   const ctype = r.headers.get('content-type') || '';
   const finalUrl = r.url || safeTarget;
+  if (req.method === 'HEAD') {
+    const out = {};
+    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+      const v = r.headers.get(h);
+      if (v) out[h] = v;
+    }
+    clearTimeout(timer);
+    r.body?.cancel().catch(() => {});
+    res.writeHead(r.status, out);
+    return res.end();
+  }
   // Kodik отдаёт «…:hls:manifest.m3u8» с Content-Type video/MP2T, поэтому смотрим и на путь
   if (/mpegurl/i.test(ctype) || /\.m3u8(\?|$)/i.test(new URL(finalUrl).pathname + new URL(finalUrl).search)) {
-    const text = await r.text();
+    const text = (await r.text()).replace(/^\uFEFF/, '');
     clearTimeout(timer);
     if (text.startsWith('#EXTM3U')) {
       return send(res, r.status, rewritePlaylist(text, finalUrl, p), {
@@ -588,7 +600,14 @@ async function handleStream(req, res, url) {
       const { done, value } = await reader.read();
       clearTimeout(timer);
       if (done) break;
-      if (!res.write(Buffer.from(value))) await new Promise((ok) => res.once('drain', ok));
+      if (!res.write(Buffer.from(value))) {
+        await new Promise((ok) => {
+          const fin = () => { res.off('drain', fin); res.off('close', fin); ok(); };
+          res.once('drain', fin);
+          res.once('close', fin);
+        });
+        if (res.destroyed) break;
+      }
     }
   } catch (e) {
     // Обрыв посреди сегмента: обычный конец ответа выглядел бы как целый (укороченный) сегмент — hls.js

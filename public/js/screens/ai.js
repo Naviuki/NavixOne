@@ -520,11 +520,17 @@ export function providersDialog(onChanged) {
         h('div', { class: 'muted ai-hub-desc' }, openRouterProv
           ? `Бесплатные Gemini, Llama 3.3, DeepSeek R1, Qwen3 · текущая: ${openRouterProv.model}`
           : 'Один клик через Google или GitHub — без копирования ключей. Сразу доступны бесплатные модели Gemini, Llama, DeepSeek и Qwen.')),
-      h('button', {
-        type: 'button',
-        class: `btn ${openRouterProv ? 'btn-tonal' : 'btn-primary'} sm`,
-        onclick: (e) => { e.stopPropagation(); startOpenRouterFlow(orStatus, orLinkWrap); },
-      }, openRouterProv ? 'Переподключить' : 'Войти')),
+      (window.anixartNative?.platform === 'android' || window.anixartNative?.platform === 'ios')
+        ? h('button', {
+            type: 'button',
+            class: `btn ${openRouterProv ? 'btn-tonal' : 'btn-primary'} sm`,
+            onclick: (e) => { e.stopPropagation(); orStatus.textContent = 'В мобильном приложении подключите OpenRouter через API-ключ ниже.'; },
+          }, openRouterProv ? 'Настроено' : 'По ключу')
+        : h('button', {
+            type: 'button',
+            class: `btn ${openRouterProv ? 'btn-tonal' : 'btn-primary'} sm`,
+            onclick: (e) => { e.stopPropagation(); startOpenRouterFlow(orStatus, orLinkWrap); },
+          }, openRouterProv ? 'Переподключить' : 'Войти')),
     openRouterProv ? h('div', { class: 'ai-hub-chips', onclick: (e) => e.stopPropagation() },
       ...OPENROUTER_FREE_MODELS.map(([id, label]) => h('button', {
         type: 'button',
@@ -1145,10 +1151,13 @@ function setupProviderGate(st, onReady) {
       statusEl.textContent = `Ошибка: ${e.message}`;
     }
   };
-  const btns = [
-    h('button', { class: 'btn btn-primary lg', onclick: startOr }, 'Войти через Google / GitHub (бесплатно)'),
-    h('button', { class: 'btn btn-tonal', onclick: () => providersDialog(() => onReady()) }, 'Выбрать другой бесплатный провайдер'),
-  ];
+  const isMobileNative = window.anixartNative?.platform === 'android' || window.anixartNative?.platform === 'ios';
+  const btns = isMobileNative
+    ? [h('button', { class: 'btn btn-primary lg', onclick: () => providersDialog(() => onReady()) }, 'Выбрать бесплатный провайдер')]
+    : [
+        h('button', { class: 'btn btn-primary lg', onclick: startOr }, 'Войти через Google / GitHub (бесплатно)'),
+        h('button', { class: 'btn btn-tonal', onclick: () => providersDialog(() => onReady()) }, 'Выбрать другой бесплатный провайдер'),
+      ];
   if (custom.length) {
     btns.push(h('button', { class: 'btn btn-text', onclick: () => { setActiveProvider(custom[0].id); onReady(); } }, `Использовать «${custom[0].name}»`));
   }
@@ -1156,9 +1165,11 @@ function setupProviderGate(st, onReady) {
     btns.push(h('button', { class: 'btn btn-text', onclick: () => { setActiveProvider('claude'); onReady(); } }, 'Войти в Claude'));
   }
   btns.push(statusEl, linkWrap);
-  const msg = MOBILE
-    ? 'Войдите через Google или GitHub в один клик (OpenRouter с бесплатными моделями Gemini, Llama, DeepSeek) — или выберите Groq, Mistral, GitHub Models.'
-    : 'Войдите в 1 клик через Google / GitHub (OpenRouter — бесплатные Gemini, Llama 3.3, DeepSeek R1), подключите Groq / Mistral / GitHub Models или найдите локальный Ollama / LM Studio.';
+  const msg = isMobileNative
+    ? 'Подключите бесплатный AI-провайдер по API-ключу: OpenRouter (Gemini, Llama, DeepSeek), Groq, Mistral или GitHub Models.'
+    : MOBILE
+      ? 'Войдите через Google или GitHub в один клик (OpenRouter с бесплатными моделями Gemini, Llama, DeepSeek) — или выберите Groq, Mistral, GitHub Models.'
+      : 'Войдите в 1 клик через Google / GitHub (OpenRouter — бесплатные Gemini, Llama 3.3, DeepSeek R1), подключите Groq / Mistral / GitHub Models или найдите локальный Ollama / LM Studio.';
   return h('div', null, gate('ic_ai', 'Быстрое подключение AI', msg, btns));
 }
 

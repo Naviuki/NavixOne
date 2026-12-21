@@ -197,7 +197,7 @@ export function containScroll(el) {
   el.classList.add('scrollable-contain');
   let raf = 0;
   const refresh = () => {
-    if (!el.isConnected) return;
+    if (!el.isConnected) { ro.disconnect(); return; }
     el.classList.toggle('scrollable', el.scrollHeight > el.clientHeight + 1);
   };
   const schedule = () => {
@@ -207,7 +207,8 @@ export function containScroll(el) {
       refresh();
     });
   };
-  new ResizeObserver(schedule).observe(el);
+  const ro = new ResizeObserver(schedule);
+  ro.observe(el);
   el.refreshScroll = refresh;
   return el;
 }
@@ -244,9 +245,17 @@ export function hintOnce(key, target, text, { delay = 600 } = {}) {
     tip.style.setProperty('--arrow-x', `${rl + rw / 2 - x}px`);
     tip.classList.add(below ? 'below' : 'above');
     requestAnimationFrame(() => tip.classList.add('show'));
-    const close = () => { document.removeEventListener('pointerdown', close, true); tip.classList.remove('show'); setTimeout(() => tip.remove(), 200); };
+    let closed = false;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      clearTimeout(autoClose);
+      document.removeEventListener('pointerdown', close, true);
+      tip.classList.remove('show');
+      setTimeout(() => tip.remove(), 200);
+    };
     document.addEventListener('pointerdown', close, true);
-    setTimeout(close, 7000);
+    const autoClose = setTimeout(close, 7000);
   }, delay);
 }
 
@@ -860,7 +869,7 @@ export function pagedList({ load: loadPage, render, container, empty, startPage 
     loading = true;
     const pages = Math.max(1, page - startPage);
     try {
-      const rs = await Promise.all(Array.from({ length: pages }, (_, i) => load(startPage + i)));
+      const rs = await Promise.all(Array.from({ length: pages }, (_, i) => loadPage(startPage + i)));
       if (my !== gen || disposed) return;
       const nodes = []; let n = 0; let loaded = 0; let end = false;
       for (const r of rs) {
@@ -1363,7 +1372,7 @@ export function img(src, cls = '', alt = '', opts = null) {
     el.addEventListener('error', () => {
       if (!triedMirror) {
         triedMirror = true;
-        const m = toMirror(src, true);
+        const m = toMirror(src);
         if (m && m !== src && m !== el.src && /^https?:\/\//i.test(m)) {
           el.src = m;
           return;

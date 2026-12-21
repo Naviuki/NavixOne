@@ -229,7 +229,7 @@ async function main() {
     }
   });
   setTimeout(startupUpdateCheck, 2200); // вышла ли новая версия — когда первый экран загрузился (update.js)
-  setInterval(refreshNotifBadge, 120000);
+  setInterval(() => { if (document.visibilityState === 'visible') refreshNotifBadge(); }, 120000);
 }
 
 // Баннер оффлайн-режима: появляется при потере соединения (navigator.onLine или Service Worker)

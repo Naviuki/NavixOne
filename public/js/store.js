@@ -371,8 +371,10 @@ export const db = {
       sources.push(e.sourceId);
       Object.assign(e, { isWatched: false, playbackPosition: 0, finished: false, at: stamp() });
     }
-    save('anixart.db.episodes', all);
-    if (sources.length) changed(r, sources.map((s) => epKey(s, p)));
+    if (sources.length) {
+      save('anixart.db.episodes', all);
+      changed(r, sources.map((s) => epKey(s, p)));
+    }
     return sources;
   },
   // Сколько просмотрено и досмотрена ли: «⏭ следующая», конец файла (-1), начало эндинга в конце серии

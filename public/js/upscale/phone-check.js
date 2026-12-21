@@ -53,43 +53,56 @@ export function onNeuralChecked(el, update) {
 
 export async function checkPhone(log = (m) => window.__anixLog?.(m)) {
   log('anime4k: проверка телефона…');
-  const { createAnime4K } = await import('../anime4k-gl.js');
   const r = { ms: {}, v: CHECK };
+  // Даём окну выбора плавно открыться до первого создания WebGL2-контекста
+  await new Promise((ok) => setTimeout(ok, 120));
+  const { createAnime4K } = await import('../anime4k-gl.js');
   const SIZE = { 480: [854, 480], 720: [1280, 720], 1080: [1920, 1080] };
-  for (const [cls, names] of Object.entries(CHAIN_FOR)) {
+  const classes = [480, 720, 1080];
+  let fatal = false;
+  let baseOk = true;
+  let interrupted = false;
+  for (const cls of classes) {
+    const names = CHAIN_FOR[cls] || [];
     r.ms[cls] = {};
-    for (const name of names) {
-      const a = createAnime4K(document.createElement('video'), { chain: CHAINS[name] });
-      try { r.ms[cls][name] = await a.bench(...SIZE[cls]); } catch (e) { r.ms[cls][name] = -1; r.error = String(e && e.message || e); } finally { a.dispose(); }
-      await new Promise((ok) => setTimeout(ok, 300));
+    if (interrupted) break;
+    if (fatal || !baseOk) {
+      for (const name of names) r.ms[cls][name] = -1;
+      continue;
     }
+    // Проверяем от самой лёгкой цепочки к тяжёлой: если лёгкая не успевает, тяжёлые гарантированно не потянет
+    const order = [...names].reverse();
+    let anyFits = false;
+    let skipHeavier = false;
+    for (const name of order) {
+      if (document.hidden) { interrupted = true; break; }
+      if (fatal || skipHeavier) { r.ms[cls][name] = -1; continue; }
+      const a = createAnime4K(document.createElement('video'), { chain: CHAINS[name], offscreen: true });
+      try {
+        const ms = await a.bench(...SIZE[cls], 3, 4);
+        r.ms[cls][name] = ms;
+        if (fits(ms)) anyFits = true;
+        else skipHeavier = true;
+      } catch (e) {
+        const msg = String(e && e.message || e);
+        r.ms[cls][name] = -1;
+        r.error = msg;
+        if (/нет WebGL2|RGBA16F|потерян|не собирается|OffscreenCanvas/i.test(msg)) fatal = true;
+        else skipHeavier = true;
+      } finally {
+        a.dispose();
+      }
+      if (!fatal && !skipHeavier) await new Promise((ok) => setTimeout(ok, 220));
+    }
+    if (!anyFits) baseOk = false;
   }
-  // цена дебандинга: rm 720p с ним и без, подряд (в журнал)
-  try {
-    const t = async (deband) => { const a = createAnime4K(document.createElement('video'), { chain: CHAINS.rm, deband }); try { return await a.bench(1280, 720); } finally { a.dispose(); } };
-    const r2 = []; for (let i = 0; i < 3; i++) r2.push([await t(false), await t(true)]); // по очереди: нагрев — поровну
-    log(`anime4k: дебандинг на 720p rm: ${r2.map(([a, b]) => `без ${a.toFixed(0)} / с ним ${b.toFixed(0)}`).join(', ')} мс`);
-  } catch { /* ignore */ }
-  try { log(`anime4k: картинка ${await picture(createAnime4K)}`); } catch (e) { log(`anime4k: проверка картинки не удалась: ${e && e.message}`); }
+  if (interrupted) {
+    log('anime4k: проверка прервана (приложение свёрнуто)');
+    return null;
+  }
   try { localStorage.setItem(KEY, JSON.stringify(r)); localStorage.removeItem(CAP); } catch { /* ignore */ }
   log(`anime4k: ${Object.entries(r.ms).map(([c, m]) => `${c}p ${Object.entries(m).map(([n, x]) => `${n} ${x.toFixed(0)}`).join(' ')}`).join(', ')} мс → ${neuralOk() ? 'нейросеть есть' : 'только резкость'}${r.error ? ` (${r.error})` : ''}`);
   return r;
-}
-
-// Меняет ли цепочка картинку на самом деле (fp16 на телефоне — не на ПК, где проверяли): тестовый кадр с линиями и
-// градиентом -> rm в fp16 и в полной точности -> средняя разница (0–255) с простым растяжением и между собой
-async function picture(createAnime4K) {
-  const W = 640; const H = 360;
-  const src = new OffscreenCanvas(W, H); const c = src.getContext('2d');
-  const g = c.createLinearGradient(0, 0, W, H); g.addColorStop(0, '#f2c49b'); g.addColorStop(1, '#2b4c7e'); c.fillStyle = g; c.fillRect(0, 0, W, H);
-  c.strokeStyle = '#1a1a1a'; c.lineWidth = 1.5; for (let i = 0; i < 24; i++) { c.beginPath(); c.arc(80 + i * 22, 180 + Math.sin(i) * 60, 30 + i, 0, 5); c.stroke(); }
-  c.fillStyle = '#fff'; c.font = '28px sans-serif'; c.fillText('Anix 720p', 220, 80);
-  const shrink = new OffscreenCanvas(W / 2, H / 2); shrink.getContext('2d').drawImage(src, 0, 0, W / 2, H / 2); // кадр «маленький»
-  const read = (cv) => { const o = new OffscreenCanvas(W, H); const x = o.getContext('2d'); x.drawImage(cv, 0, 0, W, H); return x.getImageData(0, 0, W, H).data; };
-  const run = async (full) => { const a = createAnime4K(document.createElement('video'), { chain: CHAINS.rm, full }); try { await a.render(shrink, W / 2, H / 2); return read(a.canvas); } finally { a.dispose(); } };
-  const plain = read(shrink); const f16 = await run(false); const f32 = await run(true);
-  const diff = (a, b) => { let s = 0; for (let i = 0; i < a.length; i += 4) s += Math.abs(a[i] - b[i]) + Math.abs(a[i + 1] - b[i + 1]) + Math.abs(a[i + 2] - b[i + 2]); return (s / (a.length / 4 * 3)).toFixed(2); };
-  return `от простого растяжения: fp16 ${diff(f16, plain)}, полная точность ${diff(f32, plain)}; fp16 от полной ${diff(f16, f32)}`;
 }
 
 const fits = (ms) => ms > 0 && ms <= BUDGET;

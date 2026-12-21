@@ -17,7 +17,6 @@ import { party, bindPlayer, playerEpisode, partyEnded, partyWhy, roomSkip, setRo
 import { partyPlayerButton, queueAdd, partyInfo } from './party/ui.js';
 import { getPlayerUi, setPlayerUiPreset, PLAYER_PRESETS, playerUiPresetLabel, listPlayerTemplates, applyPlayerTemplate } from './player-ui.js';
 import { createLiveSkipProbe } from './skip-detect.js';
-import { getSwCacheStats } from './sw-register.js';
 
 const QUALITIES = ['Default', '360p', '480p', '720p', '1080p', '1440p', '2160p']; // utils/domain/release/Quality
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -701,9 +700,9 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const now = Date.now();
     if (!force && now - netLastPaintAt < 1100) return;
     netLastPaintAt = now;
-    if (now - netLastStatsAt > 10000 && navigator.serviceWorker?.controller) {
+    if (!window.anixartNative && now - netLastStatsAt > 10000 && navigator.serviceWorker?.controller) {
       netLastStatsAt = now;
-      getSwCacheStats(900).then((st) => {
+      import('./sw-register.js').then((m) => m.getSwCacheStats(900)).then((st) => {
         if (st && ov.isConnected) { netSwStats = st; paintNetInd(true); }
       }).catch(() => {});
     }

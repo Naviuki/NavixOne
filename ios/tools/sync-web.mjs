@@ -16,7 +16,7 @@ for (const name of fs.readdirSync(path.join(root, 'public'))) {
   if (SKIP.has(name)) continue;
   fs.cpSync(path.join(root, 'public', name), path.join(out, name), { recursive: true });
 }
-fs.rmSync(path.join(out, 'js', 'sw-register.js'), { force: true });
+// sw-register.js остаётся в сборке (в нативном WKWebView он безопасно ничего не делает), чтобы статические/ленивые импорты не получали 404
 
 // Viewport без pinch-zoom (как в нативном iOS-приложении) с viewport-fit=cover
 {

@@ -235,7 +235,8 @@
     }
     const cacheable = (req.method === 'GET' && !MUTATING_GET.test(url.pathname) && !NO_CACHE_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
     const cacheKey = cacheable ? `${req.method}|${relPath}|${apiVer || ''}|${bodyText}` : null;
-    if (!cacheable && !url.pathname.includes('/auth/qr/') && !NO_CACHE_GET.test(url.pathname)) apiRespCache.clear();
+    const isReadOnly = req.method === 'HEAD' || (req.method === 'GET' && !MUTATING_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
+    if (!isReadOnly && !url.pathname.includes('/auth/qr/')) apiRespCache.clear();
     if (cacheKey) {
       const hit = apiRespCache.get(cacheKey);
       if (hit && Date.now() - hit.at < hit.ttl) {

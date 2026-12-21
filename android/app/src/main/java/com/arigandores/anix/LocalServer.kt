@@ -180,7 +180,7 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
         var off = 0
         while (off < len) {
             val n = input.read(body, off, len - off)
-            if (n < 0) break
+            if (n < 0) return null
             off += n
         }
         val target = parts[1]
@@ -217,20 +217,28 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
     // Ответ: статус 200, тело ответа как есть, настоящие статус/адрес/заголовки — в X-Relay-*;
     // сетевая ошибка — 599 с { error, code } (shim.js превращает в TypeError, как fetch)
     private fun relay(req: Req, out: OutputStream, keepAlive: Boolean) {
-        val meta = JSONObject(String(Base64.decode(req.headers["x-relay"] ?: "", Base64.DEFAULT), Charsets.UTF_8))
+        val meta = try {
+            JSONObject(String(Base64.decode(req.headers["x-relay"] ?: "", Base64.DEFAULT), Charsets.UTF_8))
+        } catch (_: Exception) {
+            return send(out, 400, "invalid relay header".toByteArray(), "text/plain", keepAlive = keepAlive)
+        }
         val method = meta.optString("method", "GET").uppercase()
         val hdrs = Headers.Builder()
         meta.optJSONObject("headers")?.let { h -> for (k in h.keys()) hdrs.add(k, h.getString(k)) }
         val hasBody = method != "GET" && method != "HEAD"
         val type = hdrs["Content-Type"]?.toMediaTypeOrNull()
         val targetUrl = meta.optString("url", "")
-        val lowerUrl = targetUrl.lowercase()
-        if (!lowerUrl.startsWith("http://") && !lowerUrl.startsWith("https://")) {
+        val parsedUrl = targetUrl.toHttpUrlOrNull()
+        if (parsedUrl == null || (parsedUrl.scheme != "http" && parsedUrl.scheme != "https")) {
             return send(out, 400, "invalid url".toByteArray(), "text/plain", keepAlive = keepAlive)
         }
-        val rb = Request.Builder().url(targetUrl).headers(hdrs.build())
-            .method(method, if (hasBody) req.body.toRequestBody(type) else null)
-            .build()
+        val rb = try {
+            Request.Builder().url(parsedUrl).headers(hdrs.build())
+                .method(method, if (hasBody) req.body.toRequestBody(type) else null)
+                .build()
+        } catch (_: IllegalArgumentException) {
+            return send(out, 400, "invalid request".toByteArray(), "text/plain", keepAlive = keepAlive)
+        }
         val client = if (meta.optBoolean("follow", true)) http else noRedirects
         try {
             client.newCall(rb).execute().use { r ->
@@ -287,11 +295,17 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
     private fun stream(req: Req, out: OutputStream, s: Socket) {
         val target = req.query["url"]
         if (target.isNullOrEmpty()) return send(out, 400, "url required".toByteArray(), "text/plain")
+        val targetHttp = target.toHttpUrlOrNull()
+        if (targetHttp == null || (targetHttp.scheme != "http" && targetHttp.scheme != "https")) {
+            return send(out, 400, "invalid url".toByteArray(), "text/plain")
+        }
+        val isHead = req.method.equals("HEAD", ignoreCase = true)
         val referer = req.query["referer"] ?: ""
         val ua = req.query["ua"] ?: ""
         val cookie = req.query["cookie"] ?: ""
-        val b = Request.Builder().url(target).header("User-Agent", ua.ifEmpty { PLAYER_UA })
+        val b = Request.Builder().url(targetHttp).header("User-Agent", ua.ifEmpty { PLAYER_UA })
             .header("Accept-Encoding", "identity")
+        if (isHead) b.head()
         if (referer.isNotEmpty()) b.header("Referer", referer)
         if (cookie.isNotEmpty()) b.header("Cookie", cookie)
         req.headers["range"]?.let { b.header("Range", it) }
@@ -312,10 +326,18 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
             val ctype = r.header("Content-Type") ?: ""
             val finalUrl = r.request.url
             val pathAndQuery = finalUrl.encodedPath + (finalUrl.encodedQuery?.let { "?$it" } ?: "")
+            if (isHead) {
+                val hs = ArrayList<Pair<String, String>>()
+                hs.add("Access-Control-Allow-Origin" to "*")
+                for (h in listOf("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag")) {
+                    r.header(h)?.let { hs.add(h to it) }
+                }
+                return writeHead(out, r.code, hs)
+            }
             // Kodik отдаёт «…:hls:manifest.m3u8» с Content-Type video/MP2T, поэтому смотрим и на путь
             if (Regex("mpegurl", RegexOption.IGNORE_CASE).containsMatchIn(ctype) ||
                 Regex("\\.m3u8(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(pathAndQuery)) {
-                val text = r.body.string()
+                val text = r.body.string().removePrefix("\uFEFF")
                 if (text.startsWith("#EXTM3U")) {
                     val body = rewritePlaylist(text, finalUrl.toString(), referer, ua, cookie).toByteArray()
                     return send(out, r.code, body, "application/vnd.apple.mpegurl", listOf("Access-Control-Allow-Origin" to "*"))
@@ -416,12 +438,13 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
             "css" to "text/css; charset=utf-8", "json" to "application/json; charset=utf-8", "svg" to "image/svg+xml",
             "png" to "image/png", "jpg" to "image/jpeg", "webp" to "image/webp", "ico" to "image/x-icon",
             "woff2" to "font/woff2", "ttf" to "font/ttf", "otf" to "font/otf", "wasm" to "application/wasm",
+            "glsl" to "text/plain; charset=utf-8", "txt" to "text/plain; charset=utf-8",
         )
         private fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20")
         private fun reason(code: Int) = when (code) {
-            200 -> "OK"; 206 -> "Partial Content"; 301 -> "Moved Permanently"; 302 -> "Found"; 304 -> "Not Modified"
-            400 -> "Bad Request"; 403 -> "Forbidden"; 404 -> "Not Found"; 416 -> "Range Not Satisfiable"
-            502 -> "Bad Gateway"; else -> "Status"
+            200 -> "OK"; 204 -> "No Content"; 206 -> "Partial Content"; 301 -> "Moved Permanently"; 302 -> "Found"; 304 -> "Not Modified"
+            400 -> "Bad Request"; 403 -> "Forbidden"; 404 -> "Not Found"; 413 -> "Payload Too Large"; 416 -> "Range Not Satisfiable"
+            502 -> "Bad Gateway"; 599 -> "Relay Error"; else -> "Status"
         }
     }
 }

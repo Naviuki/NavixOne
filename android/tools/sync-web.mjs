@@ -16,7 +16,7 @@ for (const name of fs.readdirSync(path.join(root, 'public'))) {
   if (SKIP.has(name)) continue;
   fs.cpSync(path.join(root, 'public', name), path.join(out, name), { recursive: true });
 }
-fs.rmSync(path.join(out, 'js', 'sw-register.js'), { force: true });
+// sw-register.js остаётся в сборке (в нативном WebView он безопасно ничего не делает), чтобы статические/ленивые импорты не получали 404
 // Масштабирование щипком — не для приложения (как в Anixart): метатег viewport без него (и WebView — MainActivity)
 {
   const f = path.join(out, 'index.html');

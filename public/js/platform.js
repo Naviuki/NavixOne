@@ -85,7 +85,14 @@ if (typeof document !== 'undefined') {
 function hasFrameGenGpu() {
   if (typeof navigator === 'undefined' || typeof document === 'undefined') return false;
   if (navigator.gpu) return true;
-  try { return !!document.createElement('canvas').getContext('webgl2'); } catch { return false; }
+  try {
+    const cv = document.createElement('canvas');
+    const gl = cv.getContext('webgl2');
+    const ok = !!gl;
+    try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch { /* ignore */ }
+    cv.width = 0; cv.height = 0;
+    return ok;
+  } catch { return false; }
 }
 
 export const has = {

@@ -85,6 +85,55 @@ try {
   } else console.log('SKIP PKCE — нет ключей VK/Telegram в config.local.json');
   check('ключи из config.local.json — как на ПК', JSON.stringify(cfg.features()) === JSON.stringify(require(path.join(root, 'server', 'config.js')).features()));
   check('парсеры загружаются', typeof ctx.R('/server/parsers/index.js').parse === 'function');
+
+  // Все относительные ES-импорты (статические и динамические) в собранном www/js должны существовать
+  const missingImports = [];
+  const impRe = /(?:from|import)\s*['"](\.[^'"]+)['"]|import\s*\(\s*['"](\.[^'"]+)['"]\s*\)/g;
+  const walkJs = (d) => {
+    for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) walkJs(p);
+      else if (e.name.endsWith('.js')) {
+        const s = fs.readFileSync(p, 'utf8');
+        let m;
+        impRe.lastIndex = 0;
+        while ((m = impRe.exec(s))) {
+          const spec = (m[1] || m[2]).split('?')[0];
+          const target = path.resolve(path.dirname(p), spec);
+          if (!fs.existsSync(target)) missingImports.push(`${path.relative(out, p)} → ${spec}`);
+        }
+      }
+    }
+  };
+  walkJs(path.join(out, 'js'));
+  check('ES-модули в сборке: нет битых импортов', !missingImports.length, missingImports.join(', '));
+
+  // Проверка iOS-сборки на отсутствие битых относительных ES-импортов
+  const iosOut = fs.mkdtempSync(path.join(os.tmpdir(), 'anix-ios-bundle-'));
+  try {
+    execFileSync('node', [path.join(root, 'ios', 'tools', 'sync-web.mjs'), iosOut], { stdio: 'ignore' });
+    const iosMissing = [];
+    const walkIos = (d) => {
+      for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, e.name);
+        if (e.isDirectory()) walkIos(p);
+        else if (e.name.endsWith('.js')) {
+          const s = fs.readFileSync(p, 'utf8');
+          let m;
+          impRe.lastIndex = 0;
+          while ((m = impRe.exec(s))) {
+            const spec = (m[1] || m[2]).split('?')[0];
+            const target = path.resolve(path.dirname(p), spec);
+            if (!fs.existsSync(target)) iosMissing.push(`${path.relative(iosOut, p)} → ${spec}`);
+          }
+        }
+      }
+    };
+    walkIos(path.join(iosOut, 'js'));
+    check('ES-модули в iOS-сборке: нет битых импортов', !iosMissing.length, iosMissing.join(', '));
+  } finally {
+    fs.rmSync(iosOut, { recursive: true, force: true });
+  }
 } finally {
   fs.rmSync(out, { recursive: true, force: true });
 }

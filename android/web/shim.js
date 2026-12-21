@@ -241,7 +241,8 @@
     }
     const cacheable = (req.method === 'GET' && !MUTATING_GET.test(url.pathname) && !NO_CACHE_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
     const cacheKey = cacheable ? `${req.method}|${relPath}|${apiVer || ''}|${bodyText}` : null;
-    if (!cacheable && !url.pathname.includes('/auth/qr/') && !NO_CACHE_GET.test(url.pathname)) apiRespCache.clear();
+    const isReadOnly = req.method === 'HEAD' || (req.method === 'GET' && !MUTATING_GET.test(url.pathname)) || (req.method === 'POST' && CACHEABLE_READ_POST.test(url.pathname));
+    if (!isReadOnly && !url.pathname.includes('/auth/qr/')) apiRespCache.clear();
     if (cacheKey) {
       const hit = apiRespCache.get(cacheKey);
       if (hit && Date.now() - hit.at < hit.ttl) {
@@ -781,9 +782,15 @@
   else navigator.gpu.requestAdapter().then((a) => { remember(!!a); nlog(a ? `webgpu: ${a.info?.vendor || ''} ${a.info?.architecture || ''} ${a.info?.description || ''} f16=${a.features.has('shader-f16')}` : 'webgpu: нет адаптера'); })
     .catch((e) => { remember(false); nlog(`webgpu: ошибка ${e && e.message}`); });
   setTimeout(() => {
-    const gl = document.createElement('canvas').getContext('webgl2');
-    const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
-    nlog(`webgl2: ${gl ? (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'нет'}`);
+    const cv = document.createElement('canvas');
+    const gl = cv.getContext('webgl2');
+    try {
+      const dbg = gl && gl.getExtension('WEBGL_debug_renderer_info');
+      nlog(`webgl2: ${gl ? (dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)) : 'нет'}`);
+    } finally {
+      try { gl?.getExtension('WEBGL_lose_context')?.loseContext(); } catch (_) { /* ignore */ }
+      cv.width = 0; cv.height = 0;
+    }
   }, 3000);
   if (!bridge) return; // страница открыта не в приложении (например, в браузере для отладки)
   document.documentElement.classList.add('android');

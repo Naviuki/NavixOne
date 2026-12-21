@@ -670,7 +670,8 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
     if ctx.bufferingM3U8 {
       let finalUrl = http.url ?? ctx.origUrl
-      let text = String(data: ctx.buffer, encoding: .utf8) ?? String(data: ctx.buffer, encoding: .isoLatin1) ?? ""
+      var text = String(data: ctx.buffer, encoding: .utf8) ?? String(data: ctx.buffer, encoding: .isoLatin1) ?? ""
+      if text.hasPrefix("\u{FEFF}") { text.removeFirst() }
       let rewritten = rewriteM3U8(text, baseUrl: finalUrl, referer: ctx.referer, ua: ctx.ua, cookie: ctx.cookie, origin: ctx.origin)
       sendResponse(
         conn: ctx.conn,
@@ -738,7 +739,8 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
   }
 
   private func rewriteM3U8(_ content: String, baseUrl: URL, referer: String, ua: String, cookie: String, origin: String) -> String {
-    let lines = content.components(separatedBy: .newlines)
+    let clean = content.hasPrefix("\u{FEFF}") ? String(content.dropFirst()) : content
+    let lines = clean.components(separatedBy: .newlines)
     let uriRegex = try? NSRegularExpression(pattern: #"URI="([^"]+)""#, options: [])
     return lines.map { line -> String in
       let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -818,8 +820,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
           "ETag": etag,
           "Cache-Control": "no-cache",
         ],
-        body: Data(),
-        overrideLength: 0
+        body: Data()
       )
       return
     }
@@ -850,6 +851,8 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     case "ico": return "image/x-icon"
     case "woff2": return "font/woff2"
     case "woff": return "font/woff"
+    case "ttf": return "font/ttf"
+    case "otf": return "font/otf"
     case "glsl", "txt": return "text/plain; charset=utf-8"
     case "wasm": return "application/wasm"
     default: return "application/octet-stream"
@@ -878,12 +881,14 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     for (k, v) in headers {
       head += "\(k): \(v)\r\n"
     }
-    head += "Content-Length: \(overrideLength ?? body.count)\r\n"
+    if status != 204 && status != 304 {
+      head += "Content-Length: \(overrideLength ?? body.count)\r\n"
+    }
     head += "Connection: close\r\n\r\n"
 
     var payload = Data(head.utf8)
     payload.append(body)
-    conn.send(content: payload, completion: .contentProcessed { _ in
+    conn.send(content: payload, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
       conn.cancel()
     })
   }

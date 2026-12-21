@@ -189,7 +189,7 @@ const CLAMP = 'Anime4K_Clamp_Highlights.glsl';
 // мелкие детали — как без него; цена — 1 проход на исходном размере (12 выборок)
 const DEBAND = 'Anix_Deband.glsl';
 
-export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen = 'rcas', chain: base = CHAINS.m, clamp = false, deband = true, full = false } = {}) {
+export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen = 'rcas', chain: base = CHAINS.m, clamp = false, deband = true, full = false, offscreen = false } = {}) {
   const chain = [...(deband ? [DEBAND] : []), ...(clamp ? [CLAMP] : []), ...base];
   const canvas = document.createElement('canvas');
   canvas.className = 'sharpen-canvas anime4k-canvas';
@@ -204,7 +204,7 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     const r = video.getBoundingClientRect();
     cachedRectW = r.width; cachedRectH = r.height;
   };
-  const rectRo = typeof ResizeObserver === 'function' ? new ResizeObserver(updateRect) : null;
+  const rectRo = !offscreen && typeof ResizeObserver === 'function' ? new ResizeObserver(updateRect) : null;
   if (rectRo) rectRo.observe(video);
 
   const fail = (why) => {
@@ -219,21 +219,38 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
   function compile(fs) {
     const sh = (type, src) => {
       const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'шейдер');
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
+        const msg = gl.getShaderInfoLog(s) || 'шейдер';
+        gl.deleteShader(s);
+        throw new Error(msg);
+      }
       return s;
     };
     const p = gl.createProgram();
-    gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs));
-    gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p);
-    if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'программа');
-    return p;
+    let vs = null; let fr = null;
+    try {
+      vs = sh(gl.VERTEX_SHADER, VS);
+      fr = sh(gl.FRAGMENT_SHADER, fs);
+      gl.attachShader(p, vs); gl.attachShader(p, fr);
+      gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p);
+      if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'программа');
+      return p;
+    } catch (e) {
+      gl.deleteProgram(p);
+      throw e;
+    } finally {
+      if (vs) gl.deleteShader(vs);
+      if (fr) gl.deleteShader(fr);
+    }
   }
   const params = (linear) => {
     const f = linear ? gl.LINEAR : gl.NEAREST;
     for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, f], [gl.TEXTURE_MAG_FILTER, f], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   };
   async function init() {
-    gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, premultipliedAlpha: false, powerPreference: 'high-performance', desynchronized: true });
+    gl = canvas.getContext('webgl2', offscreen
+      ? { alpha: false, antialias: false, depth: false, premultipliedAlpha: false, powerPreference: 'default' }
+      : { alpha: false, antialias: false, depth: false, premultipliedAlpha: false, powerPreference: 'high-performance', desynchronized: true });
     if (!gl) throw new Error('нет WebGL2');
     if (!gl.getExtension('EXT_color_buffer_float')) throw new Error('нет рендера в RGBA16F');
     const all = (await Promise.all(chain.map(loadText))).flatMap(parsePasses).sort((a, b) => a.stage - b.stage);
@@ -329,7 +346,7 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   function draw() {
-    if (!wanted() || !passes) { canvas.hidden = true; return; }
+    if (!wanted() || !passes || video.readyState < 2) { canvas.hidden = true; return; }
     try {
       const t0 = performance.now();
       renderFrom(video, video.videoWidth, video.videoHeight);
@@ -395,20 +412,25 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     // для проверок: произвольный кадр (холст) -> холст
     async render(source, w, h) { await (ready ??= init()); renderFrom(source, w, h); },
     // замер (phone-check, diag): кадр w x h — мс на все проходы, с ожиданием видеокарты (readPixels), лучший из runs
-    async bench(w, h, runs = 5) {
+    async bench(w, h, runs = 3, batch = 4) {
       await (ready ??= init());
-      const cv = new OffscreenCanvas(w, h); const cx = cv.getContext('2d');
-      const g = cx.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#f2c49b'); g.addColorStop(1, '#2b4c7e');
-      cx.fillStyle = g; cx.fillRect(0, 0, w, h);
-      const px = new Uint8Array(4);
-      // пачка кадров подряд (как при просмотре: видеокарта не успевает сбросить частоту между кадрами) / число кадров
-      const once = (n = 6) => { const t0 = performance.now(); for (let i = 0; i < n; i++) renderFrom(cv, w, h); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return (performance.now() - t0) / n; };
-      once(3); // прогрев (компиляция, частота)
-      const ts = [];
-      for (let i = 0; i < runs; i++) { await new Promise((ok) => setTimeout(ok, 30)); ts.push(once()); }
-      // лучший прогон: замер ловит и чужую нагрузку (на старте приложение грузит главную) — нужна скорость самого
-      // телефона; если на деле не успеет (нагрев), player.js облегчит цепочку во время просмотра
-      return Math.min(...ts);
+      const cv = new OffscreenCanvas(w, h);
+      try {
+        const cx = cv.getContext('2d');
+        const g = cx.createLinearGradient(0, 0, w, h); g.addColorStop(0, '#f2c49b'); g.addColorStop(1, '#2b4c7e');
+        cx.fillStyle = g; cx.fillRect(0, 0, w, h);
+        const px = new Uint8Array(4);
+        // пачка кадров подряд (как при просмотре: видеокарта не успевает сбросить частоту между кадрами) / число кадров
+        const once = (n = batch) => { const t0 = performance.now(); for (let i = 0; i < n; i++) renderFrom(cv, w, h); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px); return (performance.now() - t0) / n; };
+        once(2); // прогрев (компиляция, частота)
+        const ts = [];
+        for (let i = 0; i < runs; i++) { await new Promise((ok) => setTimeout(ok, 60)); ts.push(once()); }
+        // лучший прогон: замер ловит и чужую нагрузку (на старте приложение грузит главную) — нужна скорость самого
+        // телефона; если на деле не успеет (нагрев), player.js облегчит цепочку во время просмотра
+        return Math.min(...ts);
+      } finally {
+        cv.width = 0; cv.height = 0;
+      }
     },
     dispose() {
       stop(); on = false; failed = true;
@@ -419,18 +441,21 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
       video.removeEventListener('play', onPlayResume);
       video.removeEventListener('playing', onPlayResume);
       canvas.removeEventListener('webglcontextlost', onCtxLost);
-      if (gl) {
+      const curGl = gl;
+      gl = null;
+      if (curGl) {
         try {
-          for (const o of outs) { gl.deleteTexture(o.tex); gl.deleteFramebuffer(o.fb); }
+          for (const o of outs) { curGl.deleteTexture(o.tex); curGl.deleteFramebuffer(o.fb); }
           outs.length = 0;
-          if (mainTex) gl.deleteTexture(mainTex);
-          if (mainBuf) gl.deleteBuffer(mainBuf);
-          if (casProg) gl.deleteProgram(casProg);
-          if (passes) for (const ps of passes) if (ps.progs) for (const p of ps.progs.values()) gl.deleteProgram(p);
+          if (mainTex) curGl.deleteTexture(mainTex);
+          if (mainBuf) curGl.deleteBuffer(mainBuf);
+          if (casProg) curGl.deleteProgram(casProg);
+          if (passes) for (const ps of passes) if (ps.progs) for (const p of ps.progs.values()) curGl.deleteProgram(p);
+          curGl.getExtension('WEBGL_lose_context')?.loseContext();
         } catch { /* ignore */ }
       }
-      const lose = gl && gl.getExtension('WEBGL_lose_context');
-      if (lose) lose.loseContext();
+      passes = null; casProg = null; casLoc = null; mainTex = null; mainBuf = null;
+      canvas.width = 0; canvas.height = 0;
       canvas.remove();
     },
   };
