@@ -360,6 +360,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const pipOk = !!(document.pictureInPictureEnabled && video.requestPictureInPicture);
   const inPip = () => document.pictureInPictureElement === video || video.webkitPresentationMode === 'picture-in-picture';
   const msg = h('div', { class: 'player-msg' });
+  let msgHasText = false; let msgHasSpinner = false;
   const ttlB = h('b'); const ttlS = h('span');
   const timeEl = h('span', { class: 'time' }, '0:00 / 0:00');
   // Таймлайн: сегменты (обычные и опенинг/эндинг), в каждом — буфер и проигранная часть; ползунок и подсказка
@@ -1106,7 +1107,6 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   splitEl.addEventListener('click', (e) => e.stopPropagation());
   window.addEventListener('resize', placeSplit);
 
-  let msgHasText = false; let msgHasSpinner = false;
   function showMsg(text, spinner = false) {
     const wasSpinnerOnly = msgHasSpinner && !msgHasText;
     msgHasText = !!text;
@@ -1193,11 +1193,14 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     } catch { /* ignore */ }
   }
 
-  let usingNativeHls = false; let nativeHlsFallback = false; let lastAttachSrc = ''; let lastAttachKind = '';
+  let usingNativeHls = false; let nativeHlsFallback = false; let nativeHlsFreezes = 0; let lastAttachSrc = ''; let lastAttachKind = '';
   function attach(src, { kind = '', isFallback = false } = {}) {
     teardownMedia();
     usingNativeHls = false;
-    if (!isFallback) nativeHlsFallback = false;
+    if (!isFallback) {
+      nativeHlsFallback = false;
+      if (src !== lastAttachSrc) nativeHlsFreezes = 0;
+    }
     lastAttachSrc = src; lastAttachKind = kind;
     syncVideoGeometry(true);
     freezeWatchdog?.reset?.();
@@ -1355,12 +1358,16 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
           return;
         } catch { /* fallback ниже */ }
       }
-      // Нативный HLS на iOS (hls === null): перезагружаем поток с сохранением позиции и скорости
+      // Нативный HLS на iOS (hls === null): сначала перезагружаем поток с сохранением позиции и скорости;
+      // если кадры снова замерли на том же потоке — переключаемся на hls.js (без бесконечного цикла перезагрузок)
       if (usingNativeHls && lastAttachSrc) {
         const wasPlaying = !video.paused;
         const rate = video.playbackRate || desiredRate;
         const seq = loadSeq;
-        attach(lastAttachSrc, { kind: lastAttachKind });
+        nativeHlsFreezes++;
+        const canFallback = nativeHlsFreezes >= 2 && (window.Hls || window.MediaSource || window.ManagedMediaSource);
+        if (canFallback) nativeHlsFallback = true;
+        attach(lastAttachSrc, { kind: lastAttachKind, isFallback: canFallback });
         onNextMetadata(() => {
           if (seq !== loadSeq || !ov.isConnected) return;
           try { video.currentTime = pos; } catch { /* ignore */ }
