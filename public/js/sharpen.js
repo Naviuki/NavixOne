@@ -35,86 +35,38 @@ export function createSharpen(video, { onFail } = {}) {
   const canvas = document.createElement('canvas');
   canvas.className = 'sharpen-canvas';
   canvas.hidden = true;
-  let gl = null; let prog = null; let tex = null; let vbo = null; let uTexel = null; let uAmt = null;
+  let gl = null; let prog = null; let tex = null; let uTexel = null; let uAmt = null;
   let amt = 0; let failed = false; let disposed = false; let frameReq = 0; let rafReq = 0;
-  let texW = 0; let texH = 0; let cachedRectW = 0; let cachedRectH = 0; let cachedFit = '';
-  let cachedDar = 0; let lastBoxKey = '';
-  let lastMediaTime = -1; let lastPresented = -1;
+  let cachedDar = 0; let cachedFit = ''; let lastBoxKey = '';
 
-  const getContainer = () => canvas.parentElement || video.parentElement || video;
-  const updateRect = () => {
-    const el = getContainer();
-    const w = el?.clientWidth || 0;
-    const h = el?.clientHeight || 0;
-    if (w > 0 && h > 0) { cachedRectW = w; cachedRectH = h; }
-    else {
-      const r = video.getBoundingClientRect();
-      cachedRectW = r.width; cachedRectH = r.height;
-    }
-    lastBoxKey = '';
-  };
-  const rectRo = typeof ResizeObserver === 'function' ? new ResizeObserver(updateRect) : null;
-  if (rectRo) rectRo.observe(getContainer());
-
-  function setupTex() {
-    tex = gl.createTexture();
-    gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, tex);
-    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
-  }
   function init() {
     gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, premultipliedAlpha: false, powerPreference: 'low-power', desynchronized: true });
     if (!gl) throw new Error('нет WebGL2');
     const sh = (type, src) => {
       const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) {
-        const msg = gl.getShaderInfoLog(s) || 'шейдер';
-        gl.deleteShader(s);
-        throw new Error(msg);
-      }
+      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'шейдер');
       return s;
     };
     prog = gl.createProgram();
-    let vs = null; let fs = null;
-    try {
-      vs = sh(gl.VERTEX_SHADER, VS); fs = sh(gl.FRAGMENT_SHADER, FS);
-      gl.attachShader(prog, vs); gl.attachShader(prog, fs);
-      gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
-      if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'программа');
-    } catch (e) {
-      gl.deleteProgram(prog); prog = null;
-      throw e;
-    } finally {
-      if (vs) gl.deleteShader(vs);
-      if (fs) gl.deleteShader(fs);
-    }
+    gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+    gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog) || 'программа');
     gl.useProgram(prog);
     gl.uniform1i(gl.getUniformLocation(prog, 'uSrc'), 0);
     uTexel = gl.getUniformLocation(prog, 'uTexel'); uAmt = gl.getUniformLocation(prog, 'uAmt');
-    vbo = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
-    gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-    setupTex();
+    tex = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+    for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
   }
   const fail = (why) => {
     if (failed) return;
     failed = true; stop(); canvas.hidden = true;
     if (onFail) onFail(why);
   };
-  const onCtxLost = (e) => {
-    if (disposed) return;
-    e.preventDefault();
-    stop();
-    canvas.hidden = true;
-    gl = null; prog = null; tex = null; vbo = null; uTexel = null; uAmt = null; texW = 0; texH = 0;
-  };
-  const onCtxRestored = () => {
-    if (disposed || failed || !amt) return;
-    lastMediaTime = -1; lastPresented = -1; lastBoxKey = '';
-    updateRect(); draw(); loop();
-  };
+  const onCtxLost = (e) => { if (disposed) return; e.preventDefault(); stop(); canvas.hidden = true; gl = null; prog = null; tex = null; };
+  const onCtxRestored = () => { if (disposed || failed || !amt) return; lastBoxKey = ''; draw(); loop(); };
   canvas.addEventListener('webglcontextlost', onCtxLost);
   canvas.addEventListener('webglcontextrestored', onCtxRestored);
 
@@ -122,66 +74,32 @@ export function createSharpen(video, { onFail } = {}) {
   function wanted() {
     if (!amt || failed || !video.videoWidth) return false;
     if (video.videoWidth * video.videoHeight > MAX_SOURCE_PX) return false;
-    if (!cachedRectW || !cachedRectH) updateRect();
-    const k = Math.min(cachedRectW / video.videoWidth, cachedRectH / video.videoHeight) * (window.devicePixelRatio || 1);
+    const r = video.getBoundingClientRect();
+    const k = Math.min(r.width / video.videoWidth, r.height / video.videoHeight) * (window.devicePixelRatio || 1);
     return k >= 0.9;
   }
-  function syncCanvasPlacement() {
-    const el = getContainer();
-    const fit = cachedFit || video.dataset?.fit || video.style.objectFit || 'contain';
-    const box = computeVideoBox({
-      stageW: el?.clientWidth || cachedRectW || 0,
-      stageH: el?.clientHeight || cachedRectH || 0,
-      videoW: video.videoWidth,
-      videoH: video.videoHeight,
-      dar: cachedDar,
-      fit,
-      dpr: window.devicePixelRatio || 1,
-    });
-    if (!box) return;
-    const bk = `${Math.round(box.left)}:${Math.round(box.top)}:${Math.round(box.w)}:${Math.round(box.h)}:${fit}:${box.dar.toFixed(3)}`;
-    if (bk !== lastBoxKey || cachedFit !== fit) {
-      lastBoxKey = bk;
-      cachedFit = fit;
-      applyCanvasBox(canvas, box, fit);
-    }
-  }
   function draw() {
-    if (!wanted() || video.readyState < 2) { canvas.hidden = true; return; }
+    if (!wanted()) { canvas.hidden = true; return; }
     try {
       if (!gl) init();
       const w = video.videoWidth; const hgt = video.videoHeight;
-      if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; }
-      gl.viewport(0, 0, canvas.width, canvas.height);
-      if (w !== texW || hgt !== texH) {
-        if (texW) { gl.deleteTexture(tex); setupTex(); }
-        gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, hgt);
-        texW = w; texH = hgt;
-        gl.uniform2f(uTexel, 1 / w, 1 / hgt);
-      }
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, video);
-      gl.uniform1f(uAmt, amt);
+      if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; gl.viewport(0, 0, w, hgt); }
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, video);
+      gl.uniform2f(uTexel, 1 / w, 1 / hgt); gl.uniform1f(uAmt, amt);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      syncCanvasPlacement();
-      if (canvas.hidden) canvas.hidden = false;
+      const el = canvas.parentElement || video.parentElement || video;
+      const fit = cachedFit || video.dataset?.fit || video.style.objectFit || 'contain';
+      const box = computeVideoBox({ stageW: el?.clientWidth || 0, stageH: el?.clientHeight || 0, videoW: w, videoH: hgt, dar: cachedDar, fit, dpr: window.devicePixelRatio || 1 });
+      if (box) {
+        const bk = `${Math.round(box.left)}:${Math.round(box.top)}:${Math.round(box.w)}:${Math.round(box.h)}:${fit}:${box.dar.toFixed(3)}`;
+        if (bk !== lastBoxKey || cachedFit !== fit) { lastBoxKey = bk; cachedFit = fit; applyCanvasBox(canvas, box, fit); }
+      } else if (canvas.style.objectFit !== fit) canvas.style.objectFit = fit;
+      canvas.hidden = false;
     } catch (e) { fail(String(e && e.message || e)); }
   }
   // каждый новый кадр видео; нет requestVideoFrameCallback — по кадрам экрана, пока играет
-  function loop(_now, meta) {
-    if (!amt || failed) return;
-    if (meta && meta.presentedFrames != null) {
-      if (meta.presentedFrames === lastPresented && meta.mediaTime === lastMediaTime) {
-        if (video.requestVideoFrameCallback) frameReq = video.requestVideoFrameCallback(loop);
-        return;
-      }
-      lastPresented = meta.presentedFrames;
-      lastMediaTime = meta.mediaTime;
-      draw();
-    } else {
-      const ct = video.currentTime;
-      if (ct !== lastMediaTime) { lastMediaTime = ct; draw(); }
-      if (video.paused || video.ended) { rafReq = 0; return; }
-    }
+  function loop() {
+    draw();
     if (!amt || failed) return;
     if (video.requestVideoFrameCallback) frameReq = video.requestVideoFrameCallback(loop);
     else rafReq = requestAnimationFrame(loop);
@@ -191,65 +109,20 @@ export function createSharpen(video, { onFail } = {}) {
     if (rafReq) cancelAnimationFrame(rafReq);
     frameReq = 0; rafReq = 0;
   }
-  const onStaticDraw = () => { if (amt && !failed) { updateRect(); draw(); } };
-  const onPlayResume = () => { if (amt && !failed && !frameReq && !rafReq) loop(); };
-  video.addEventListener('seeked', onStaticDraw);
-  video.addEventListener('loadeddata', onStaticDraw);
-  video.addEventListener('loadedmetadata', onStaticDraw);
-  video.addEventListener('resize', onStaticDraw);
-  video.addEventListener('play', onPlayResume);
-  video.addEventListener('playing', onPlayResume);
-  window.addEventListener('resize', onStaticDraw, { passive: true });
-  window.addEventListener('orientationchange', onStaticDraw, { passive: true });
-  window.addEventListener('viewport-orientation-changed', onStaticDraw);
+  // перемотка на паузе, смена серии или режима кадра — перерисовать, даже без нового кадра
+  for (const ev of ['seeked', 'loadeddata', 'resize']) video.addEventListener(ev, () => { if (amt && !failed) draw(); });
 
   return {
     canvas,
     setMode(mode) {
       amt = SHARPEN_MODES[mode] || 0;
-      stop(); lastMediaTime = -1; lastPresented = -1; lastBoxKey = '';
-      if (amt && !failed) { updateRect(); draw(); loop(); } else canvas.hidden = true;
+      stop();
+      if (amt && !failed) loop(); else canvas.hidden = true;
     },
-    redraw(opts) {
-      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
-      if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; }
-      if (amt && !failed) { updateRect(); draw(); }
-    },
-    relayout(opts) {
-      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
-      if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; }
-      updateRect();
-      if (amt && !failed && !canvas.hidden) syncCanvasPlacement();
-    },
+    redraw(opts) { if (opts && typeof opts.dar === 'number') cachedDar = opts.dar; if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; } if (amt && !failed) draw(); },
+    relayout(opts) { if (opts && typeof opts.dar === 'number') cachedDar = opts.dar; if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; } if (amt && !failed && !canvas.hidden) draw(); },
     active: () => !canvas.hidden,
     // закрыли плеер — видеокарту освобождаем сами: событие «контекст потерян» после этого — не сбой (без тоста)
-    dispose() {
-      disposed = true; stop(); amt = 0; failed = true;
-      rectRo?.disconnect();
-      video.removeEventListener('seeked', onStaticDraw);
-      video.removeEventListener('loadeddata', onStaticDraw);
-      video.removeEventListener('loadedmetadata', onStaticDraw);
-      video.removeEventListener('resize', onStaticDraw);
-      video.removeEventListener('play', onPlayResume);
-      video.removeEventListener('playing', onPlayResume);
-      window.removeEventListener('resize', onStaticDraw);
-      window.removeEventListener('orientationchange', onStaticDraw);
-      window.removeEventListener('viewport-orientation-changed', onStaticDraw);
-      canvas.removeEventListener('webglcontextlost', onCtxLost);
-      canvas.removeEventListener('webglcontextrestored', onCtxRestored);
-      const curGl = gl;
-      gl = null;
-      if (curGl) {
-        try {
-          if (tex) curGl.deleteTexture(tex);
-          if (vbo) curGl.deleteBuffer(vbo);
-          if (prog) curGl.deleteProgram(prog);
-          curGl.getExtension('WEBGL_lose_context')?.loseContext();
-        } catch { /* ignore */ }
-      }
-      tex = null; vbo = null; prog = null; uTexel = null; uAmt = null;
-      canvas.width = 0; canvas.height = 0;
-      canvas.remove();
-    },
+    dispose() { disposed = true; stop(); amt = 0; failed = true; canvas.removeEventListener('webglcontextlost', onCtxLost); canvas.removeEventListener('webglcontextrestored', onCtxRestored); const lose = gl && gl.getExtension('WEBGL_lose_context'); if (lose) lose.loseContext(); gl = null; canvas.remove(); },
   };
 }
