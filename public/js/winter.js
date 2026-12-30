@@ -11,6 +11,7 @@
 // — Никаких верхних полос на .appbar; полная обратная совместимость с WINTER_MODE / initWinter.
 import { prefs } from './store.js';
 import { MOBILE } from './platform.js';
+import { TabSnowEngine } from './tab-snow.js';
 
 export const SEASON_MODES = ['auto', 'winter', 'spring', 'summer', 'autumn', 'off'];
 
@@ -713,6 +714,7 @@ class SeasonCanvasEngine {
 
 let mountedSeason = null;
 let engine = null;
+let tabSnow = null;
 let cachedPaused = null;
 let cachedInPlayer = null;
 let resizeTimer = 0;
@@ -734,24 +736,27 @@ function syncPauseState() {
     || root.classList.contains('no-animations');
   if (paused === cachedPaused && inPlayer === cachedInPlayer) {
     engine?.setPaused(paused || scrollPaused);
+    tabSnow?.setPaused(paused);
     return;
   }
   cachedPaused = paused;
   cachedInPlayer = inPlayer;
   root.classList.toggle('winter-paused', paused);
   root.classList.toggle('season-paused', paused);
-  for (const id of ['season-atmo', 'season-top', 'season-canvas']) {
+  for (const id of ['season-atmo', 'season-top', 'season-canvas', 'season-tab-snow']) {
     const el = document.getElementById(id);
     if (!el) continue;
     el.classList.toggle('paused', paused);
     el.classList.toggle('hide-in-player', inPlayer);
   }
   engine?.setPaused(paused || scrollPaused);
+  tabSnow?.setPaused(paused);
 }
 
 function removeLayers() {
   if (engine) { engine.destroy(); engine = null; }
-  for (const id of ['season-atmo', 'season-top', 'season-canvas', 'season-particles', 'winter-aurora', 'winter-snow', 'winter-garland']) {
+  if (tabSnow) { tabSnow.destroy(); tabSnow = null; }
+  for (const id of ['season-atmo', 'season-top', 'season-canvas', 'season-tab-snow', 'season-particles', 'winter-aurora', 'winter-snow', 'winter-garland']) {
     document.getElementById(id)?.remove();
   }
   document.documentElement.classList.remove('season-scrolling', 'has-garland');
@@ -789,6 +794,10 @@ export function applySeason() {
     if (top) frag.appendChild(top);
     engine = new SeasonCanvasEngine(season);
     frag.appendChild(engine.canvas);
+    if (season === 'winter') {
+      tabSnow = new TabSnowEngine();
+      frag.appendChild(tabSnow.canvas);
+    }
     document.body.appendChild(frag);
     mountedSeason = season;
   }
@@ -827,6 +836,7 @@ export function initWinter() {
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       engine?.resize();
+      tabSnow?.resize();
       refreshWinterGarland();
     }, 160);
   }, { passive: true });
@@ -854,6 +864,7 @@ export function initWinter() {
   window.addEventListener('uiscale-changed', () => {
     requestAnimationFrame(() => {
       engine?.resize();
+      tabSnow?.resize();
       refreshWinterGarland();
     });
   });
@@ -866,7 +877,10 @@ export function initWinter() {
   new MutationObserver((records) => {
     for (let i = 0; i < records.length; i++) {
       const attr = records[i].attributeName;
-      if (attr === 'data-theme') engine?.refreshSprites();
+      if (attr === 'data-theme') {
+        engine?.refreshSprites();
+        tabSnow?.refreshTheme();
+      }
       if (attr === 'class') {
         const nowOff = isFxDisabled();
         if (nowOff !== lastFxOff) {

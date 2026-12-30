@@ -8,8 +8,8 @@ require('./_failfast'); // упал — сразу FAIL с текстом оши
 const { app, BrowserWindow, ipcMain } = require('electron');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
-process.env.ANIX_TRT_DLLS = process.env.ANIX_TRT_DLLS || path.join(ROOT, 'trt', 'sdk', 'TensorRT-RTX-1.7.1.116', 'bin');
-process.env.ANIX_TRT_CACHE = process.env.ANIX_TRT_CACHE || path.join(require('os').tmpdir(), 'anix-trt-test-cache');
+process.env.NAVIX_TRT_DLLS = process.env.NAVIX_TRT_DLLS || process.env.ANIX_TRT_DLLS || path.join(ROOT, 'trt', 'sdk', 'TensorRT-RTX-1.7.1.116', 'bin');
+process.env.NAVIX_TRT_CACHE = process.env.NAVIX_TRT_CACHE || process.env.ANIX_TRT_CACHE || path.join(require('os').tmpdir(), 'navix-trt-test-cache');
 const { start } = require('../server');
 require('../electron/trt').register(ipcMain);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

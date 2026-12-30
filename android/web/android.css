@@ -28,12 +28,15 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 .android .player-overlay:not(.mini) .player-top { padding: calc(10px + var(--cut-t, 0px)) calc(14px + var(--cut-r, 0px)) 10px calc(14px + var(--cut-l, 0px)); }
 .android .player-overlay:not(.mini) .player-controls { padding: 34px calc(16px + var(--cut-r, 0px)) calc(10px + var(--cut-b, 0px)) calc(16px + var(--cut-l, 0px)); }
 .android .player-overlay:not(.mini)[data-p-bottom="mobile"] .player-controls { padding-top: 12px; }
+.android .player-overlay:not(.mini)[data-p-preset="mobile"] .player-top { padding: calc(6px + var(--cut-t, 0px)) calc(12px + var(--cut-r, 0px)) 6px calc(12px + var(--cut-l, 0px)); }
+.android .player-overlay:not(.mini)[data-p-preset="mobile"] .player-controls { padding: 6px calc(12px + var(--cut-r, 0px)) calc(6px + var(--cut-b, 0px)) calc(12px + var(--cut-l, 0px)); gap: 2px; }
 .android .player-overlay:not(.mini) .skip-row { margin-right: calc(20px + var(--cut-r, 0px)); margin-left: calc(20px + var(--cut-l, 0px)); }
 .android .seek-ind.left { left: calc(48px + var(--cut-l, 0px)); }
 .android .seek-ind.right { right: calc(48px + var(--cut-r, 0px)); }
 
 /* Жесты плеера (player.js): свайп — перемотка, щипок — режим кадра; браузер их себе не забирает */
-.android .player-overlay:not(.mini) .player-stage { touch-action: none; }
+.android .player-overlay:not(.mini) .player-stage { touch-action: none; position: relative; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+.android .player-overlay:not(.mini) .player-stage > video { max-width: none; max-height: none; margin: 0; padding: 0; }
 
 /* Шапка прячется при прокрутке вниз (hidebar.js, как в Anixart): уезжает вверх, прилипшее под ней (вкладки, чипы
    серий, поле комментария, разделы настроек — top: --stick-top в app.css) поднимается к верху экрана. Движение —
@@ -63,10 +66,12 @@ html { -webkit-tap-highlight-color: transparent; -webkit-text-size-adjust: 100%;
 /* Вложенные экраны без нижнего меню (как в Anixart): комментарии, ответы, «Смотрят», рекомендации, редактор
    коллекции — больше места полю ввода и списку (data-screen — router.js) */
 .android:not(.tv-mode) body:is([data-screen="comments"], [data-screen="replies"], [data-screen="watching"], [data-screen="recommendations"], [data-screen="collection-editor"]) #bottomnav { display: none; }
+.android:not(.tv-mode) body:is([data-screen="comments"], [data-screen="replies"], [data-screen="watching"], [data-screen="recommendations"], [data-screen="collection-editor"]) #viewport { padding-bottom: 0 !important; }
 
 /* Открыта клавиатура (MainActivity → shim.js __anixIme): нижнего меню нет — как в Anixart, над клавиатурой только экран
    с полем ввода; мини-плеер тоже прячется */
 .kb-open #bottomnav, .kb-open .player-overlay.mini, .kb-open #quick-continue, .kb-open #quick-strip.qs-float { display: none !important; }
+.kb-open #viewport { padding-bottom: 0 !important; }
 
 /* Планшет и телефон боком (шире 900 px): списки аниме, комментарии, уведомления — колонкой по центру, как в Anixart
    (520–720 dp), а не строками во всю ширину; сетка карточек — по-прежнему на всю ширину */

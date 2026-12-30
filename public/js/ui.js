@@ -75,7 +75,10 @@ const LOW_END = ((navigator.hardwareConcurrency || 4) <= 2) || ((navigator.devic
 // --- Геометрия с учётом CSS zoom (Chromium 128+, Electron, Safari/WebKit, Firefox) ---
 export function cssZoom(el) {
   if (el && typeof el.currentCSSZoom === 'number' && el.currentCSSZoom > 0) return el.currentCSSZoom;
-  if (el?.closest?.('.player-overlay:not(.mini)')) return 1;
+  if (el?.closest?.('.player-overlay:not(.mini)')) {
+    const cl = document.documentElement.classList;
+    if (!cl.contains('mobile') && !cl.contains('ios') && !cl.contains('android')) return 1;
+  }
   return parseFloat(document.documentElement.style.zoom) || 1;
 }
 
@@ -348,7 +351,7 @@ export function openExternalUrl(url) {
 
 // Куда вставлять диалоги и уведомления: в полноэкранном режиме браузер показывает только полноэкранный
 // элемент (плеер) — то, что вставлено в body, не видно
-function overlayHost() { return document.fullscreenElement || document.body; }
+export function overlayHost() { return document.fullscreenElement || document.body; }
 
 export function sheet(title, items) {
   // items: [{label, icon, dot (CSS-цвет точки), color (цвет текста), onClick, checked, danger,

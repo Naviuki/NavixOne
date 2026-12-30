@@ -10,13 +10,15 @@ const ENH_LABEL = { ...SHARPEN_LABEL, neural: 'Нейросеть' }; // «Ул�
 import { createAnime4K, CHAINS } from './anime4k-gl.js';
 import { neuralOk, neuralState, NEURAL_HINT, onNeuralChecked, pickChain, lighterFrom, capFor } from './upscale/phone-check.js';
 import { playerPresence, webPresence } from './discord.js';
-import { has, ANDROID, MOBILE, touch, hasKeyboard, markHardwareKeyboard } from './platform.js';
+import { has, ANDROID, IOS, MOBILE, touch, hasKeyboard, markHardwareKeyboard } from './platform.js';
 import { getSeekStep, matchPlayerAction, matchesActionCode, hotkeyHint } from './hotkeys.js';
 import { createFrameGen, FG_MODES, FG_MODE_LABEL, FG_SMOOTH, FG_SMOOTH_LABEL } from './framegen.js';
 import { party, bindPlayer, playerEpisode, partyEnded, partyWhy, roomSkip, setRoomSkip, partySkipAuto, isHost as partyIsHost, canControl, fillersText } from './party/room.js';
 import { partyPlayerButton, queueAdd, partyInfo } from './party/ui.js';
-import { getPlayerUi, setPlayerUiPreset, PLAYER_PRESETS, playerUiPresetLabel, listPlayerTemplates, applyPlayerTemplate } from './player-ui.js';
+import { getPlayerUi, setPlayerUiPreset, PLAYER_PRESETS, PLAYER_PRESET_MAP, listPlayerTemplates, applyPlayerTemplate } from './player-ui.js';
 import { createLiveSkipProbe } from './skip-detect.js';
+import { resolveDisplayAspect, isAnamorphic, computeVideoBox, clearVideoInlineGeometry } from './video-geometry.js';
+import { attachFrameFreezeWatchdog } from './player-watchdog.js';
 
 const QUALITIES = ['Default', '360p', '480p', '720p', '1080p', '1440p', '2160p']; // utils/domain/release/Quality
 export const SPEEDS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 2.5, 3];
@@ -63,6 +65,7 @@ function resolveQuality(available, wanted) {
 }
 
 function streamSrc(url, referer, cookie) {
+  if (typeof url === 'string' && (/^\/__offline\//.test(url) || /^blob:/i.test(url))) return url;
   let s = `/stream?url=${encodeURIComponent(url)}`;
   if (referer) s += `&referer=${encodeURIComponent(referer)}`;
   if (cookie) s += `&cookie=${encodeURIComponent(cookie)}`;
@@ -133,11 +136,11 @@ async function parseEpisode(ep) {
       throw firstErr;
     }
   }
-  if (p.error && !Object.keys(p.playback || {}).length) {
-    const mirrorUrl = toMirror(url, true);
+  if (!Object.keys(p.playback || {}).length) {
+    const mirrorUrl = !/libria/i.test(url) ? toMirror(url, true) : url;
     if (mirrorUrl && mirrorUrl !== url) {
       try {
-        const mp = await fetchParseJson(mirrorUrl, ua);
+        const mp = await fetchParseJson(mirrorUrl, ua, 6000);
         if (Object.keys(mp.playback || {}).length) { p = mp; url = mirrorUrl; }
       } catch { /* оставляем исходную ошибку */ }
     }
@@ -145,7 +148,7 @@ async function parseEpisode(ep) {
   if (p.error && !Object.keys(p.playback || {}).length) throw new Error(p.error);
   const qualities = {};
   for (const k of QUALITIES) if (p.playback && p.playback[k]) qualities[k] = p.playback[k];
-  if (!Object.keys(qualities).length) throw new Error('Return 1#null 5#null');
+  if (!Object.keys(qualities).length) throw new Error(p.error || 'Источник не вернул ссылки на видео');
   if (!ep._fallbackUrl) db.setSourceQuality(ep.source?.name, maxQuality(Object.keys(qualities))); // для значка качества у источника
   return { url, qualities, referer: p.referer || url, cookie: p.cookie || '', download: p.download || {}, skip: p.skip || ep._skip || null };
 }
@@ -164,17 +167,21 @@ function getCachedMalId(rel) {
 // skip: { opening: {start, end} | null, ending: … } в секундах — от сервера (Kodik parseSkipButton, AniLibria) + внешний добор.
 // Подрезаем под длительность файла: серия бывает короче, чем метки.
 function clampMarks(skip, duration) {
-  if (!skip || !(duration > 2)) return skip || null;
+  if (!skip || typeof skip !== 'object') return null;
   const hasDur = Number.isFinite(duration) && duration > 60;
   const shortEp = hasDur && duration <= 360;
   const opMin = shortEp ? 14 : 24;
   const edMin = shortEp ? 14 : 22;
   const clamp = (r, isOp) => {
-    if (!r) return null;
-    const start = Math.max(0, Number(r.start));
-    const end = Math.min(duration, Number(r.end));
+    if (!r || typeof r !== 'object') return null;
+    const rawStart = Number(r.start);
+    const rawEnd = Number(r.end);
+    if (!Number.isFinite(rawStart) || !Number.isFinite(rawEnd) || rawStart < 0 || rawEnd <= rawStart) return null;
+    if (hasDur && rawEnd > duration + 2) return null;
+    const start = rawStart;
+    const end = hasDur ? Math.min(duration, rawEnd) : rawEnd;
     const dur = end - start;
-    if (!Number.isFinite(start) || !Number.isFinite(end) || dur < 2) return null;
+    if (dur < 2) return null;
     if (hasDur) {
       const maxOpDur = Math.min(215, duration * 0.48);
       const maxEdDur = Math.min(230, duration * 0.5);
@@ -285,16 +292,45 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   let lastPlayTime = 0; let lastProgressAt = Date.now();
   const resetStall = () => { lastPlayTime = video.currentTime || 0; lastProgressAt = Date.now(); };
   let loadSeq = 0; let pendingMeta = null;
+  let skipReqToken = 0; let skipAbort = null; let prewarmAbort = null;
+  const dubSkipHints = new Map(); // `${releaseId}:${epNum}` -> [{ dub, source, duration, opening, ending }]
+  const abortSkipRequests = (withPrewarm = true) => {
+    skipReqToken++;
+    if (skipAbort) { try { skipAbort.abort(); } catch { /* ignore */ } skipAbort = null; }
+    if (withPrewarm && prewarmAbort) { try { prewarmAbort.abort(); } catch { /* ignore */ } prewarmAbort = null; }
+  };
+  const rememberDubSkip = (ep, skip, dur = 0) => {
+    if (!ep || !skip || (!skip.opening && !skip.ending)) return;
+    const epNum = parseEpisodeNumber(ep);
+    if (!Number.isFinite(epNum) || epNum <= 0) return;
+    const key = `${release.id}:${epNum}`;
+    const label = String(dub || '').trim();
+    const src = String(ep?.source?.name || '').trim();
+    const list = (dubSkipHints.get(key) || []).filter((x) => !(x.dub === label && x.source === src));
+    list.unshift({
+      dub: label,
+      source: src,
+      duration: Number.isFinite(dur) && dur > 60 ? Math.round(dur) : 0,
+      opening: skip.opening ? { start: Math.round(skip.opening.start * 10) / 10, end: Math.round(skip.opening.end * 10) / 10 } : null,
+      ending: skip.ending ? { start: Math.round(skip.ending.start * 10) / 10, end: Math.round(skip.ending.end * 10) / 10 } : null,
+    });
+    dubSkipHints.set(key, list.slice(0, 6));
+  };
   let epSwitchDir = 0; let epIndTimer = null; let videoFadeAnim = null;
   let epIndAnim = null; let epFadeTimer = null; let epTransitionDir = 0; let epOutActive = false;
   let holdTimer = null; let holding = false; let prevRate = 1;
   const speedIdx = prefs.get('SELECTED_PLAYER_SPEED') ?? 3;
   let desiredRate = SPEEDS[speedIdx] || 1;
 
-  const video = h('video', { playsinline: true, 'webkit-playsinline': 'true', preload: 'auto' });
+  const video = h('video', { playsinline: '', 'webkit-playsinline': 'true', preload: 'auto' });
+  video.playsInline = true;
+  try { video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', 'true'); } catch { /* ignore */ }
+  const IOS_MAX_RATE = 2;
+  let iosRateWarned = false;
+  const effectiveRate = (r) => (IOS && r > IOS_MAX_RATE ? IOS_MAX_RATE : r);
   const speedBtn = h('button', { class: 'p-speed-btn', title: 'Скорость воспроизведения' }, '1x');
   function paintSpeedBtn() {
-    const r = pc ? (video.playbackRate || desiredRate) : desiredRate;
+    const r = pc ? (video.playbackRate || effectiveRate(desiredRate)) : effectiveRate(desiredRate);
     speedBtn.textContent = `${String(Number(r.toFixed(2))).replace('.', ',')}x`;
     speedBtn.classList.toggle('on', Math.abs(r - 1) > 0.01);
   }
@@ -302,15 +338,21 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const r = Number(rate);
     if (!Number.isFinite(r) || r <= 0) return;
     desiredRate = r;
-    video.defaultPlaybackRate = r;
-    video.playbackRate = r;
+    const eff = effectiveRate(r);
+    if (IOS && r > IOS_MAX_RATE && !iosRateWarned) {
+      iosRateWarned = true;
+      toast('На iOS скорость ограничена 2x, чтобы избежать зависания картинки');
+    }
+    video.defaultPlaybackRate = eff;
+    video.playbackRate = eff;
     paintSpeedBtn();
     if (persistIdx != null && (!pc || canControl())) prefs.set('SELECTED_PLAYER_SPEED', persistIdx);
   }
   function syncSpeed() {
     if (holding || pc) return;
-    if (Math.abs(video.defaultPlaybackRate - desiredRate) > 0.001) video.defaultPlaybackRate = desiredRate;
-    if (Math.abs(video.playbackRate - desiredRate) > 0.001) video.playbackRate = desiredRate;
+    const eff = effectiveRate(desiredRate);
+    if (Math.abs(video.defaultPlaybackRate - eff) > 0.001) video.defaultPlaybackRate = eff;
+    if (Math.abs(video.playbackRate - eff) > 0.001) video.playbackRate = eff;
     paintSpeedBtn();
   }
   applySpeed(desiredRate);
@@ -324,7 +366,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     video.addEventListener('loadedmetadata', pendingMeta, { once: true });
   };
   const pipOk = !!(document.pictureInPictureEnabled && video.requestPictureInPicture);
-  const inPip = () => document.pictureInPictureElement === video;
+  const inPip = () => document.pictureInPictureElement === video || video.webkitPresentationMode === 'picture-in-picture';
   const msg = h('div', { class: 'player-msg' });
   const ttlB = h('b'); const ttlS = h('span');
   const timeEl = h('span', { class: 'time' }, '0:00 / 0:00');
@@ -402,10 +444,52 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     window.anixartNative?.lockOrientation?.(on);
   }
   let fg = null;
+  function currentHlsLevel() {
+    if (!hls || !Array.isArray(hls.levels) || !hls.levels.length) return null;
+    const li = hls.currentLevel >= 0 ? hls.currentLevel : (hls.loadLevel >= 0 ? hls.loadLevel : -1);
+    return li >= 0 ? hls.levels[li] : null;
+  }
+  function syncVideoGeometry(resetInline = false) {
+    const fitName = FITS[fit]?.[0] || 'contain';
+    if (resetInline || !video.videoWidth || !video.videoHeight) {
+      clearVideoInlineGeometry(video);
+    }
+    video.style.objectFit = fitName;
+    const dar = resolveDisplayAspect(video, currentHlsLevel());
+    if (dar > 0 && isAnamorphic(video, dar) && stage.clientWidth > 0 && stage.clientHeight > 0) {
+      const box = computeVideoBox({
+        stageW: stage.clientWidth,
+        stageH: stage.clientHeight,
+        videoW: video.videoWidth,
+        videoH: video.videoHeight,
+        dar,
+        fit: fitName,
+        dpr: window.devicePixelRatio || 1,
+      });
+      if (box) {
+        video.style.inset = 'auto';
+        video.style.left = `${box.left.toFixed(2)}px`;
+        video.style.top = `${box.top.toFixed(2)}px`;
+        video.style.width = `${box.w.toFixed(2)}px`;
+        video.style.height = `${box.h.toFixed(2)}px`;
+        video.style.objectFit = 'fill';
+      }
+    } else if (!resetInline) {
+      clearVideoInlineGeometry(video);
+      video.style.objectFit = fitName;
+    }
+    sharpen?.relayout?.({ dar });
+    a4k?.relayout?.({ dar });
+    up?.relayout?.({ dar });
+    fg?.relayout?.({ dar });
+    if (typeof placeSplit === 'function') placeSplit();
+  }
   function setFit(i, say) {
     fit = i;
     video.style.objectFit = FITS[i][0];
-    sharpen?.redraw(); a4k?.redraw(); fg?.relayout();
+    syncVideoGeometry(true);
+    sharpen?.redraw({ dar: resolveDisplayAspect(video, currentHlsLevel()) });
+    a4k?.redraw({ dar: resolveDisplayAspect(video, currentHlsLevel()) });
     prefs.set('PLAYER_FIT', FITS[i][0]);
     if (say) hint(FITS[i][1]);
   }
@@ -920,6 +1004,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const i = r ? r.episodes.findIndex((e) => e.position === pos) : -1;
     if (i < 0) { showMsg(''); toast(r ? `В озвучке ${ty.name} нет ${pos} серии` : 'Не удалось загрузить серии'); return; }
     savePosition();
+    abortSkipRequests(true);
+    if (cur?.ep && cur?.res?.skip) {
+      rememberDubSkip(cur.ep, cur.res.skip, Number.isFinite(video.duration) ? video.duration : 0);
+    }
     partyContent = null;
     episodes = r.episodes; typeId = ty.id; dub = ty.name; typeIcon = ty.icon || null; iconFor = ty.id;
     rp.setRelease(release, dub);
@@ -1077,11 +1165,25 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     return hlsLoadPromise;
   }
 
-  function attach(src) {
-    if (hls) { hls.destroy(); hls = null; }
+  function teardownMedia() {
+    if (hls) {
+      try { hls.destroy(); } catch { /* ignore */ }
+      hls = null;
+    }
+    try {
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+    } catch { /* ignore */ }
+  }
+
+  function attach(src, { kind = '' } = {}) {
+    teardownMedia();
+    syncVideoGeometry(true);
+    freezeWatchdog?.reset?.();
     let decodedSrc = src;
     try { decodedSrc = decodeURIComponent(src); } catch { /* leave raw src */ }
-    const isHls = /\.m3u8|:hls:/i.test(decodedSrc);
+    const isHls = kind === 'hls' || /\.m3u8|:hls:/i.test(decodedSrc);
     if (isHls && (window.Hls || window.MediaSource || window.ManagedMediaSource)) {
       const seq = loadSeq;
       const startHls = (HlsCtor) => {
@@ -1100,6 +1202,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
             levelLoadingMaxRetry: 4,
             fragLoadingRetryDelay: 800,
           });
+          hls.on(HlsCtor.Events.MANIFEST_PARSED, () => syncVideoGeometry(false));
+          hls.on(HlsCtor.Events.LEVEL_SWITCHED, () => syncVideoGeometry(false));
           hls.on(HlsCtor.Events.FRAG_LOADED, (_e, data) => {
             netFragErrs = Math.max(0, netFragErrs - 1);
             netStalled = false;
@@ -1142,11 +1246,12 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (Math.abs(pos - failPos) > 30) { fails = 0; mediaFixes = 0; } // между сбоями серия шла — счёт заново
     failPos = pos;
     // сбой буфера/разбора (дыра, битый сегмент) hls.js чинит сам, без новой ссылки
-    if (hls && data?.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaFixes < 2) {
+    if (hls && window.Hls && data?.type === window.Hls.ErrorTypes.MEDIA_ERROR && mediaFixes < 2) {
       mediaFixes++;
       hls.recoverMediaError();
       return;
     }
+    if (cur?.res?._offline) { recovering = false; showMsg('Не удалось воспроизвести сохранённую копию серии'); return; }
     if (fails >= FAIL_DELAYS.length) { recovering = false; showMsg(t('error_cannot_play_in_selected_player')); return; }
     const my = cur;
     const seq = ++loadSeq;
@@ -1161,7 +1266,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const q = resolveQuality(Object.keys(res.qualities), pickedQuality || cur.quality);
     cur.quality = q;
     up.setSourceKey(`${cur.ep.releaseId}:${cur.ep.sourceId}:${q}`);
-    attach(streamSrc(res.qualities[q], res.referer, res.cookie));
+    attach(streamSrc(res.qualities[q], res.referer, res.cookie), { kind: res._offlineKind });
     if (pc) loading = true;
     onNextMetadata(() => {
       if (seq !== loadSeq || !ov.isConnected) return;
@@ -1191,6 +1296,32 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       onFatal(window.Hls ? { type: window.Hls.ErrorTypes.NETWORK_ERROR } : null);
     }
   }, 4000);
+
+  // Frame-Freeze Watchdog (особенно актуально для iOS WKWebView): звук/currentTime идут,
+  // а декодированные видеокадры не обновляются > 2,2 с → микро-сик +0.01 с, при повторе — перезапуск потока
+  const freezeWatchdog = attachFrameFreezeWatchdog(video, {
+    intervalMs: 1200,
+    stallMs: 2200,
+    isActive: () => ov.isConnected && !!cur && !document.hidden,
+    isBusy: () => loading || recovering || !!video.seeking,
+    onSoftRecover: (nextPos) => {
+      if (!ov.isConnected || !cur || video.paused || video.ended) return;
+      window.__anixLog?.(`player: frame freeze soft recover → ${nextPos.toFixed(2)}s`);
+      try { video.currentTime = nextPos; } catch { /* ignore */ }
+    },
+    onHardRecover: (pos) => {
+      if (!ov.isConnected || !cur || recovering || loading) return;
+      window.__anixLog?.(`player: frame freeze hard recover @ ${pos.toFixed(2)}s`);
+      if (hls) {
+        try {
+          hls.recoverMediaError();
+          hls.startLoad(pos);
+          return;
+        } catch { /* fallback ниже */ }
+      }
+      onFatal(window.Hls ? { type: window.Hls.ErrorTypes.MEDIA_ERROR } : null);
+    },
+  });
 
   function updateButtons() {
     const nextI = sort === 2 ? idx - 1 : idx + 1; const prevI = sort === 2 ? idx + 1 : idx - 1;
@@ -1340,6 +1471,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const switchDir = epSwitchDir;
     epSwitchDir = 0;
     const seq = ++loadSeq;
+    abortSkipRequests(false);
+    if (cur?.ep && cur?.res?.skip) {
+      rememberDubSkip(cur.ep, cur.res.skip, Number.isFinite(video.duration) ? video.duration : 0);
+    }
     savePosition();
     idx = i;
     fails = 0; mediaFixes = 0; failPos = 0; recovering = false; resetStall();
@@ -1354,7 +1489,28 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     video.pause();
     // Прогреваем внешние таймкоды параллельно с парсингом видеопотока (0 мс ожидания метаданных)
     if (!res || !res.skip?.opening || !res.skip?.ending) prewarmSkipMarks(ep);
+    const prevRevoke = cur?.res?._offlineRevoke || null;
     try {
+      if (!res && !pc) {
+        try {
+          const dm = await import('./downloads/manager.js');
+          const off = await dm.getOfflinePlayback(ep.releaseId, ep.sourceId, ep.position);
+          if (off) {
+            const qKey = off.record.quality || 'Default';
+            res = {
+              url: off.url,
+              qualities: { [qKey]: off.url },
+              referer: '',
+              cookie: '',
+              download: {},
+              skip: off.record.skip || null,
+              _offline: true,
+              _offlineKind: off.kind,
+              _offlineRevoke: off.revoke || null,
+            };
+          }
+        } catch { /* fallback to online */ }
+      }
       if (!res) res = await resolveEpisode(ep);
     } catch (e) {
       if (seq !== loadSeq || !ov.isConnected) return;
@@ -1364,7 +1520,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       return;
     }
     if (seq !== loadSeq || !ov.isConnected) return;
+    if (prevRevoke && prevRevoke !== res?._offlineRevoke) {
+      setTimeout(() => { try { prevRevoke(); } catch { /* ignore */ } }, 1000);
+    }
     if (res._nativeSkip === undefined) res._nativeSkip = res.skip || null;
+    if (res._nativeSkip) rememberDubSkip(ep, clampMarks(res._nativeSkip, 0), 0);
     const available = Object.keys(res.qualities);
     const quality = resolveQuality(available, pickedQuality);
     cur = { ep, res, quality };
@@ -1390,7 +1550,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     hideSkipRow();
     updateButtons();
     up.setSourceKey(`${ep.releaseId}:${ep.sourceId}:${quality}`);
-    attach(streamSrc(res.qualities[quality], res.referer, res.cookie));
+    attach(streamSrc(res.qualities[quality], res.referer, res.cookie), { kind: res._offlineKind });
     // Запускаем ранний добор таймкодов сразу (не дожидаясь первого кадра HLS), а после loadedmetadata — точную калибровку
     if (!res._skipCalibrated && (!res._nativeSkip?.opening || !res._nativeSkip?.ending)) {
       enrichSkipMarks(ep, res, 0);
@@ -1467,6 +1627,10 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       q.set('sub_ed_start', String(Math.round(subHints.ending.start * 10) / 10));
       q.set('sub_ed_end', String(Math.round(subHints.ending.end * 10) / 10));
     }
+    const peers = (dubSkipHints.get(`${release.id}:${epNum}`) || []).filter((x) => !(x.dub === String(dub || '').trim() && x.source === String(ep?.source?.name || '').trim()));
+    if (peers.length) {
+      try { q.set('peer_skips', JSON.stringify(peers.slice(0, 6))); } catch { /* ignore */ }
+    }
     return q;
   }
 
@@ -1486,20 +1650,26 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     },
   });
 
-  // Лёгкий фоновый прогрев серверного кэша таймкодов (не блокирует видео и дедуплицируется на сервере)
+  // Лёгкий фоновый прогрев серверного кэша таймкодов (с отменой устаревших запросов)
   function prewarmSkipMarks(ep) {
-    if (!ep) return;
+    if (!ep || !ov.isConnected) return;
     const q = buildSkipQuery(ep, 0, null);
     if (!q) return;
-    fetch(`/skip-marks?${q}`)
+    if (prewarmAbort) { try { prewarmAbort.abort(); } catch { /* ignore */ } }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    prewarmAbort = ctrl;
+    const seqAtStart = loadSeq;
+    fetch(`/skip-marks?${q}`, ctrl ? { signal: ctrl.signal } : undefined)
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
+        if (!ov.isConnected || seqAtStart !== loadSeq) return;
         if (data?.malId && release?.id != null) releaseMalCache.set(release.id, Number(data.malId));
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => { if (prewarmAbort === ctrl) prewarmAbort = null; });
   }
 
-  // Фоновый добор и калибровка таймкодов OP/ED (AniList + Shikimori -> AniSkip + AniLibria) под реальную длительность и преролл
+  // Фоновый добор и калибровка таймкодов OP/ED (L1 native -> L2 cross-dub -> L3 AniSkip/AniLibria/inferred) под реальную длительность и преролл
   function scheduleEnrichSkipMarks(seq, ep, res) {
     if (!res || res._skipCalibrated) return;
     if (Number.isFinite(video.duration) && video.duration > 60) {
@@ -1521,7 +1691,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   }
 
   async function enrichSkipMarks(ep, res, duration) {
-    if (!res) return;
+    if (!res || !ov.isConnected) return;
     if (res._nativeSkip === undefined) res._nativeSkip = res.skip || null;
     const hasDur = Number.isFinite(duration) && duration > 60;
     const durShifted = hasDur && res._calibratedDur > 60 && Math.abs(duration - res._calibratedDur) > 8 && !res._recalibratedOnce;
@@ -1532,6 +1702,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const nativeValid = clampMarks(res._nativeSkip, hasDur ? duration : 0);
     if (nativeValid && nativeValid.opening && nativeValid.ending) {
       res._skipCalibrated = true;
+      rememberDubSkip(ep, nativeValid, hasDur ? duration : 0);
       return;
     }
     if (res._skipCalibrated) return;
@@ -1542,11 +1713,17 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     }
     const q = buildSkipQuery(ep, hasDur ? duration : 0, nativeValid);
     if (!q) return;
+    if (skipAbort) { try { skipAbort.abort(); } catch { /* ignore */ } }
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    skipAbort = ctrl;
+    const reqToken = ++skipReqToken;
     res._skipInflight = true;
     try {
-      const r = await fetch(`/skip-marks?${q}`);
+      const r = await fetch(`/skip-marks?${q}`, ctrl ? { signal: ctrl.signal } : undefined);
+      if (reqToken !== skipReqToken || !ov.isConnected || !cur || cur.res !== res) return;
       if (!r.ok) return;
       const data = await r.json();
+      if (reqToken !== skipReqToken || !ov.isConnected || !cur || cur.res !== res) return;
       if (data?.malId && release?.id != null) releaseMalCache.set(release.id, Number(data.malId));
       const ext = data && data.skip;
       if (hasDur) {
@@ -1562,15 +1739,18 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       if (prevMeta?.verified && !durShifted && nextRank < prevRank) return;
       const curDur = (ov.isConnected && cur && cur.res === res && Number.isFinite(video.duration) && video.duration > 60) ? video.duration : duration;
       const nativeNow = clampMarks(res._nativeSkip, curDur) || {};
+      const extSafe = clampMarks(ext, curDur) || {};
       // Если несколько источников подтвердили консенсус с отклонением от одиночного родного источника — предпочитаем проверенный результат
-      res.skip = {
-        opening: (data.verified && ext.opening) ? ext.opening : (nativeNow.opening || ext.opening || null),
-        ending: (data.verified && ext.ending) ? ext.ending : (nativeNow.ending || ext.ending || null),
-      };
+      res.skip = clampMarks({
+        opening: (data.verified && extSafe.opening) ? extSafe.opening : (nativeNow.opening || extSafe.opening || null),
+        ending: (data.verified && extSafe.ending) ? extSafe.ending : (nativeNow.ending || extSafe.ending || null),
+      }, curDur);
+      if (res.skip) rememberDubSkip(ep, res.skip, curDur);
       res._skipMeta = {
         verified: !!data.verified,
         confidence: data.confidence || null,
         checksum: data.checksum || null,
+        level: data.level || null,
         sources: Array.isArray(data.sources) ? data.sources : [],
       };
       if (ov.isConnected && cur && cur.res === res) {
@@ -1579,14 +1759,15 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
         updateSkip();
         refreshMenu();
       }
-    } catch { /* сеть/таймаут — не мешаем воспроизведению и не блокируем повторную попытку */ }
+    } catch { /* сеть/таймаут/отмена при смене озвучки — не мешаем воспроизведению */ }
     finally {
       res._skipInflight = false;
+      if (skipAbort === ctrl) skipAbort = null;
       const pendingDur = res._pendingCalibDur;
       res._pendingCalibDur = 0;
-      if (pendingDur > 60 && !res._skipCalibrated && ov.isConnected && cur && cur.res === res) {
+      if (reqToken === skipReqToken && pendingDur > 60 && !res._skipCalibrated && ov.isConnected && cur && cur.res === res) {
         enrichSkipMarks(ep, res, pendingDur);
-      } else if (ov.isConnected && cur && cur.res === res) {
+      } else if (reqToken === skipReqToken && ov.isConnected && cur && cur.res === res) {
         refreshMenu();
       }
     }
@@ -1669,9 +1850,27 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (inPip()) { exitPip('full'); return; }
     if (pipOk) video.requestPictureInPicture().catch(() => toast('Картинка в картинке сейчас недоступна — дождитесь загрузки серии'));
   }
-  function exitPip(how) { if (!inPip()) return; pipLeave = how; document.exitPictureInPicture().catch(() => {}); }
+  function exitPip(how) {
+    if (!inPip()) return;
+    pipLeave = how;
+    if (document.pictureInPictureElement === video) document.exitPictureInPicture().catch(() => {});
+    else if (video.webkitPresentationMode === 'picture-in-picture') {
+      try { video.webkitSetPresentationMode('inline'); } catch { /* ignore */ }
+    }
+  }
   video.addEventListener('pause', () => { pauseAt = Date.now(); });
   video.addEventListener('enterpictureinpicture', () => { closeMenu(); pop?.close(); ov.classList.add('pip'); });
+  video.addEventListener('webkitpresentationmodechanged', () => {
+    const mode = video.webkitPresentationMode;
+    if (mode === 'picture-in-picture') {
+      closeMenu(); pop?.close(); ov.classList.add('pip');
+      window.__anixPip?.(true);
+    } else if (ov.classList.contains('pip')) {
+      ov.classList.remove('pip');
+      window.__anixPip?.(false);
+    }
+    paintCenter();
+  });
   video.addEventListener('leavepictureinpicture', () => {
     const how = pipLeave; pipLeave = null;
     pipLeftAt = Date.now();
@@ -1704,7 +1903,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     cur.quality = q;
     up.setSourceKey(`${cur.ep.releaseId}:${cur.ep.sourceId}:${q}`);
     if (pc) loading = true; // события перезагрузки потока — не команды комнате
-    attach(streamSrc(cur.res.qualities[q], cur.res.referer, cur.res.cookie));
+    attach(streamSrc(cur.res.qualities[q], cur.res.referer, cur.res.cookie), { kind: cur.res._offlineKind });
     onNextMetadata(() => {
       if (seq !== loadSeq || !ov.isConnected) return;
       if (pc) { loading = false; pc.sync(true); return; }
@@ -1990,7 +2189,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
         class: `pm-row pm-opt ${Math.abs((pc ? video.playbackRate : desiredRate) - s) < 0.001 ? 'on' : ''}`, onclick: () => { applySpeed(s, i); closeMenu(); },
       }, icon('ic_check', 'sm'), h('span', { class: 'grow' }, speedName(s)))))),
       row('ic_player_rewind_fast', 'Пропуски', skipName(), () => menuShow('Пропуски', skipRows)),
-      row('ic_preference_appearance', 'Интерфейс плеера', playerUiPresetLabel(uiCfg.preset), () => menuShow('Интерфейс плеера', uiPresetRows)),
+      row('ic_preference_appearance', 'Интерфейс плеера', uiCfg.preset === 'custom' ? (uiCfg.templateName || 'Свой') : (PLAYER_PRESET_MAP[uiCfg.preset]?.short || 'Авто'), () => menuShow('Интерфейс плеера', uiPresetRows)),
     ];
   }
   // «Пропуски»: филлеры (первыми — они меняют, какую серию включать), опенинг и эндинг. В комнате — настройки комнаты
@@ -2357,7 +2556,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     holdTimer = setTimeout(() => {
       holding = true;
       prevRate = desiredRate;
-      const f = prevRate * 2;
+      const f = effectiveRate(prevRate * 2);
       video.playbackRate = f;
       speedText.textContent = fmtSpeed(f);
       speedInd.classList.add('show');
@@ -2366,8 +2565,9 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const endHold = () => {
     clearTimeout(holdTimer);
     if (holding) {
-      video.defaultPlaybackRate = prevRate;
-      video.playbackRate = prevRate;
+      const eff = effectiveRate(prevRate);
+      video.defaultPlaybackRate = eff;
+      video.playbackRate = eff;
       speedInd.classList.remove('show');
       setTimeout(() => { holding = false; }, 350);
     }
@@ -2601,6 +2801,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
 
   function close() {
     loadSeq++;
+    abortSkipRequests(true);
     if (pendingMeta) { video.removeEventListener('loadedmetadata', pendingMeta); pendingMeta = null; }
     if (active === me) active = null;
     savePosition(true);
@@ -2617,17 +2818,28 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     document.removeEventListener('keyup', onKeyUp);
     window.removeEventListener('blur', onBlur);
     window.removeEventListener('resize', placeSplit);
+    window.removeEventListener('resize', onGeoChange);
+    window.removeEventListener('orientationchange', onGeoChange);
+    window.removeEventListener('viewport-orientation-changed', onGeoChange);
+    document.removeEventListener('visibilitychange', onVisibilityChange);
+    video.removeEventListener('loadedmetadata', onMetaGeo);
+    video.removeEventListener('resize', onGeoChange);
+    if (window.__anixResume === onResumeHost) delete window.__anixResume;
     splitRo.disconnect();
     ctrlRo?.disconnect();
     skipProbe.dispose();
+    freezeWatchdog.dispose();
     fg.destroy();
     up.destroy();
     sharpen?.dispose(); a4k?.dispose(); clearInterval(a4kWatch); clearInterval(stallWatch);
     fx.destroy();
     rp.stop();
     offParty(); if (pc) pc.unbind(); // из комнаты не выходим: плеер можно открыть снова
-    if (hls) hls.destroy();
-    video.removeAttribute('src'); video.load();
+    teardownMedia();
+    if (cur?.res?._offlineRevoke) {
+      try { cur.res._offlineRevoke(); } catch { /* ignore */ }
+      cur.res._offlineRevoke = null;
+    }
     clearTimeout(idleTimer);
     clearTimeout(holdTimer);
     clearTimeout(hintTimer);
@@ -2647,9 +2859,31 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     window.dispatchEvent(new CustomEvent('player-closed', { detail: { releaseId: release.id } }));
   }
 
+  const onMetaGeo = () => syncVideoGeometry(false);
+  const onGeoChange = () => syncVideoGeometry(false);
+  const onVisibilityChange = () => {
+    if (!document.hidden && ov.isConnected) {
+      freezeWatchdog.reset();
+      resetStall();
+      syncVideoGeometry(false);
+    }
+  };
+  const onResumeHost = () => {
+    if (!ov.isConnected) return;
+    freezeWatchdog.reset();
+    resetStall();
+    syncVideoGeometry(false);
+  };
   document.addEventListener('keydown', onKey);
   document.addEventListener('keyup', onKeyUp);
   window.addEventListener('blur', onBlur);
+  window.addEventListener('resize', onGeoChange, { passive: true });
+  window.addEventListener('orientationchange', onGeoChange, { passive: true });
+  window.addEventListener('viewport-orientation-changed', onGeoChange);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  video.addEventListener('loadedmetadata', onMetaGeo);
+  video.addEventListener('resize', onGeoChange);
+  window.__anixResume = onResumeHost;
   window.addEventListener('player-prefs-changed', onPrefsChanged);
   window.addEventListener('player-ui-changed', onPlayerUiChanged);
   const onAppLeaving = () => savePosition(true);

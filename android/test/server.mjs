@@ -62,8 +62,8 @@ try {
   // --- /__relay ---
   const noKey = await js(`fetch('/__relay', { method: 'POST', headers: { 'X-Relay': btoa(JSON.stringify({ url: '${H}/hdr', method: 'GET', headers: {} })) } }).then((r) => r.status)`);
   check('relay без ключа приложения — 403 (другим приложениям телефона не воспользоваться)', noKey === 403, noKey);
-  const hdr = await R(`const r = await relay('${H}/hdr', { headers: { 'User-Agent': 'AnixTest/1', Referer: 'https://ref.example/', Cookie: 'c=3', 'X-Custom': 'x' } }); return { status: r.status, ok: r.ok, body: await r.json() };`);
-  check('relay: свои User-Agent, Referer, Cookie доходят как есть', hdr.status === 200 && hdr.body['user-agent'] === 'AnixTest/1' && hdr.body.referer === 'https://ref.example/' && hdr.body.cookie === 'c=3', hdr.body);
+  const hdr = await R(`const r = await relay('${H}/hdr', { headers: { 'User-Agent': 'NavixTest/1', Referer: 'https://ref.example/', Cookie: 'c=3', 'X-Custom': 'x' } }); return { status: r.status, ok: r.ok, body: await r.json() };`);
+  check('relay: свои User-Agent, Referer, Cookie доходят как есть', hdr.status === 200 && hdr.body['user-agent'] === 'NavixTest/1' && hdr.body.referer === 'https://ref.example/' && hdr.body.cookie === 'c=3', hdr.body);
   const red = await R(`const r = await relay('${H}/redir', { redirect: 'manual' }); return { status: r.status, loc: r.headers.get('location'), cookies: r.headers.getSetCookie(), joined: r.headers.get('set-cookie') };`);
   check('relay: redirect manual — 302 и Location', red.status === 302 && red.loc === '/hdr?from=redir', red);
   check('relay: несколько Set-Cookie — getSetCookie() как в Node', JSON.stringify(red.cookies) === JSON.stringify(['a=1; Path=/', 'b=2; Path=/']), red.cookies);

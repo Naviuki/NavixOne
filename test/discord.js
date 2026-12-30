@@ -11,8 +11,8 @@ const net = require('net');
 const path = require('path');
 const PIPE = process.platform === 'win32' ? `\\\\?\\pipe\\anix-test-discord-${process.pid}` : path.join(require('os').tmpdir(), `anix-test-discord-${process.pid}`);
 const CLIENT_ID = '123456789012345678';
-process.env.ANIX_DISCORD_PIPE = PIPE; // вместо настоящего Discord
-process.env.ANIX_DISCORD_CLIENT_ID = CLIENT_ID;
+process.env.NAVIX_DISCORD_PIPE = PIPE; // вместо настоящего Discord
+process.env.NAVIX_DISCORD_CLIENT_ID = CLIENT_ID;
 const discord = require('../server/discord');
 const { start } = require('../server');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

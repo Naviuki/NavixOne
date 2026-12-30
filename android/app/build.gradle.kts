@@ -51,21 +51,24 @@ android {
         versionName = packageVersion
     }
 
-    // Ключ подписи релиза: переменные ANIX_KEYSTORE (путь), ANIX_KEYSTORE_PASSWORD, ANIX_KEY_ALIAS, ANIX_KEY_PASSWORD (CI)
-    // или android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword; в репозиторий не попадает).
+    // Ключ подписи релиза: переменные NAVIX_KEYSTORE (путь), NAVIX_KEYSTORE_PASSWORD, NAVIX_KEY_ALIAS, NAVIX_KEY_PASSWORD (CI,
+    // с откатом на ANIX_KEYSTORE*) или android/keystore.properties (storeFile, storePassword, keyAlias, keyPassword; в репозиторий не попадает).
     // Обновление ставится поверх, только если ключ тот же, — ключ не терять
     val keyProps = Properties().apply {
         val f = rootProject.file("keystore.properties")
         if (f.exists()) f.inputStream().use { load(it) }
     }
-    fun key(env: String, prop: String): String? = System.getenv(env)?.takeIf { it.isNotEmpty() } ?: keyProps.getProperty(prop)
-    val storePath = key("ANIX_KEYSTORE", "storeFile")
+    fun key(env: String, legacyEnv: String, prop: String): String? =
+        System.getenv(env)?.takeIf { it.isNotEmpty() }
+            ?: System.getenv(legacyEnv)?.takeIf { it.isNotEmpty() }
+            ?: keyProps.getProperty(prop)
+    val storePath = key("NAVIX_KEYSTORE", "ANIX_KEYSTORE", "storeFile")
     signingConfigs {
         if (storePath != null) create("release") {
             storeFile = rootProject.file(storePath)
-            storePassword = key("ANIX_KEYSTORE_PASSWORD", "storePassword")
-            keyAlias = key("ANIX_KEY_ALIAS", "keyAlias")
-            keyPassword = key("ANIX_KEY_PASSWORD", "keyPassword")
+            storePassword = key("NAVIX_KEYSTORE_PASSWORD", "ANIX_KEYSTORE_PASSWORD", "storePassword")
+            keyAlias = key("NAVIX_KEY_ALIAS", "ANIX_KEY_ALIAS", "keyAlias")
+            keyPassword = key("NAVIX_KEY_PASSWORD", "ANIX_KEY_PASSWORD", "keyPassword")
         }
     }
 
@@ -98,7 +101,7 @@ android {
                 "proguard-rules.pro",
             )
             signingConfig = if (storePath != null) signingConfigs.getByName("release") else {
-                logger.warn("android: нет ключа подписи (keystore.properties или ANIX_KEYSTORE) — релиз подписан отладочным ключом")
+                logger.warn("android: нет ключа подписи (keystore.properties или NAVIX_KEYSTORE) — релиз подписан отладочным ключом")
                 signingConfigs.getByName("debug")
             }
         }

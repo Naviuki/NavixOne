@@ -1,7 +1,7 @@
 'use strict';
 // Десктопное приложение (Windows / macOS / Linux): поднимает локальный сервер (прокси к бекенду Anixart)
 // внутри процесса и открывает фронтенд в окне Chromium.
-const { app, BrowserWindow, shell, Menu, nativeImage, session, ipcMain, nativeTheme, systemPreferences } = require('electron');
+const { app, BrowserWindow, shell, Menu, nativeImage, session, ipcMain, nativeTheme, systemPreferences, dialog } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFileSync } = require('child_process');
@@ -239,8 +239,8 @@ async function createWindow() {
   win.webContents.on('before-input-event', (e, input) => {
     if (input.type !== 'keyDown') return;
     if (input.key === 'F11') { win.setFullScreen(!win.isFullScreen()); e.preventDefault(); }
-    if (input.key === 'I' && ((input.control && input.shift) || (IS_MAC && input.meta && input.alt))) { win.webContents.toggleDevTools(); e.preventDefault(); }
-    if (input.key === 'F5' || (IS_MAC && input.meta && input.key.toLowerCase() === 'r')) { win.webContents.reload(); e.preventDefault(); }
+    if (input.code === 'KeyI' && ((input.control && input.shift) || (IS_MAC && input.meta && input.alt))) { win.webContents.toggleDevTools(); e.preventDefault(); }
+    if (input.key === 'F5' || (IS_MAC && input.meta && input.code === 'KeyR')) { win.webContents.reload(); e.preventDefault(); }
   });
   // Самовосстановление при падении рендерера Chromium или подвисании после сна/сброса GPU
   win.webContents.on('render-process-gone', (_e, details) => {
@@ -298,6 +298,234 @@ ipcMain.handle('open-external', (_e, url) => {
     shell.openExternal(parsed.toString());
     return true;
   } catch { return false; }
+});
+
+// Загрузки: свободное место на диске, выбор папки, открытие папки и экспорт файла
+const WIN_RESERVED_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i;
+
+function safeDownloadFilename(raw, fallback = 'episode.mp4') {
+  const base = String(raw || '').split(/[/\\]/).pop() || '';
+  let s = base
+    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/[<>:"/\\|?*]+/g, ' ')
+    .replace(/\.\.+/g, '.')
+    .replace(/\s+/g, ' ')
+    .replace(/[. ]+$/g, '')
+    .trim();
+  if (!s) return fallback;
+  s = path.basename(s).replace(/[. ]+$/g, '').slice(0, 180) || fallback;
+  if (WIN_RESERVED_NAMES.test(s)) {
+    const ext = path.extname(s);
+    const fbExt = path.extname(fallback) || '.mp4';
+    return `${path.basename(fallback, fbExt)}${ext || fbExt}`;
+  }
+  return s;
+}
+
+function defaultDownloadsDir() {
+  try { return app.getPath('downloads'); } catch { return app.getPath('userData'); }
+}
+
+ipcMain.handle('downloads-storage-info', async (_e, customDir) => {
+  const dir = (customDir && typeof customDir === 'string' && fs.existsSync(customDir))
+    ? customDir
+    : defaultDownloadsDir();
+  try {
+    if (typeof fs.promises.statfs === 'function') {
+      const st = await fs.promises.statfs(dir);
+      const bsize = Number(st.bsize || 0);
+      return {
+        free: Math.max(0, Number(st.bavail || st.bfree || 0) * bsize),
+        total: Math.max(0, Number(st.blocks || 0) * bsize),
+        dir,
+      };
+    }
+  } catch { /* fallback below */ }
+  return { free: null, total: null, dir };
+});
+
+ipcMain.handle('downloads-choose-dir', async (e) => {
+  const w = BrowserWindow.fromWebContents(e.sender) || win;
+  const res = await dialog.showOpenDialog(w, {
+    title: 'Папка для сохранения серий',
+    defaultPath: defaultDownloadsDir(),
+    properties: ['openDirectory', 'createDirectory'],
+  });
+  if (res.canceled || !res.filePaths || !res.filePaths.length) return null;
+  return res.filePaths[0];
+});
+
+ipcMain.handle('downloads-open-dir', async (_e, customDir) => {
+  const dir = (customDir && typeof customDir === 'string' && fs.existsSync(customDir))
+    ? customDir
+    : defaultDownloadsDir();
+  try {
+    const err = await shell.openPath(dir);
+    return !err;
+  } catch {
+    return false;
+  }
+});
+
+async function writeFileAtomic(targetPath, buf) {
+  const partPath = `${targetPath}.${process.pid}.${Date.now()}.part`;
+  try {
+    await fs.promises.writeFile(partPath, buf);
+    await fs.promises.rename(partPath, targetPath);
+  } catch (err) {
+    try { await fs.promises.unlink(partPath); } catch { /* ignore */ }
+    throw err;
+  }
+}
+
+const exportStreams = new Map(); // id -> { stream, partPath, targetPath, filename }
+let exportSeq = 0;
+
+function closeExportSession(id) {
+  const s = exportStreams.get(id);
+  if (!s) return null;
+  exportStreams.delete(id);
+  try { s.stream.destroy(); } catch { /* ignore */ }
+  return s;
+}
+
+ipcMain.handle('downloads-clear-all', async () => {
+  for (const id of [...exportStreams.keys()]) {
+    const s = closeExportSession(id);
+    if (s) { try { await fs.promises.unlink(s.partPath); } catch { /* ignore */ } }
+  }
+  return { ok: true };
+});
+
+ipcMain.handle('downloads-export-start', async (e, payload = {}) => {
+  try {
+    const safeName = safeDownloadFilename(payload.filename, 'episode.mp4');
+    const customDir = typeof payload.exportDir === 'string' && payload.exportDir && fs.existsSync(payload.exportDir)
+      ? payload.exportDir
+      : null;
+    let targetPath;
+    if (customDir) {
+      targetPath = path.join(customDir, safeName);
+      if (path.dirname(path.resolve(targetPath)) !== path.resolve(customDir)) {
+        return { ok: false, error: 'Недопустимое имя файла' };
+      }
+    } else {
+      const w = BrowserWindow.fromWebContents(e.sender) || win;
+      const ext = path.extname(safeName).replace(/^\./, '').toLowerCase() || 'mp4';
+      const res = await dialog.showSaveDialog(w, {
+        title: 'Сохранить серию',
+        defaultPath: path.join(defaultDownloadsDir(), safeName),
+        filters: [{ name: 'Видео', extensions: [ext, 'mp4', 'ts'] }],
+      });
+      if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+      targetPath = res.filePath;
+    }
+    const id = `exp_${process.pid}_${++exportSeq}_${Date.now()}`;
+    const partPath = `${targetPath}.${id}.part`;
+    const stream = fs.createWriteStream(partPath);
+    await new Promise((resolve, reject) => {
+      stream.once('open', resolve);
+      stream.once('error', reject);
+    });
+    exportStreams.set(id, { stream, partPath, targetPath, filename: path.basename(targetPath) });
+    return { ok: true, id, filename: path.basename(targetPath), path: targetPath };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
+});
+
+ipcMain.handle('downloads-export-chunk', async (_e, payload = {}) => {
+  const s = exportStreams.get(payload.id);
+  if (!s) return { ok: false, error: 'Сеанс экспорта не найден' };
+  const rawBytes = payload.bytes;
+  if (!rawBytes || typeof rawBytes.byteLength !== 'number') {
+    return { ok: false, error: 'Некорректные данные фрагмента' };
+  }
+  const buf = ArrayBuffer.isView(rawBytes)
+    ? Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+    : Buffer.from(rawBytes);
+  try {
+    await new Promise((resolve, reject) => {
+      const onErr = (err) => { s.stream.off('drain', onDrain); reject(err); };
+      const onDrain = () => { s.stream.off('error', onErr); resolve(); };
+      if (s.stream.write(buf)) {
+        resolve();
+      } else {
+        s.stream.once('error', onErr);
+        s.stream.once('drain', onDrain);
+      }
+    });
+    return { ok: true };
+  } catch (err) {
+    closeExportSession(payload.id);
+    try { await fs.promises.unlink(s.partPath); } catch { /* ignore */ }
+    return { ok: false, error: String(err && err.message || err) };
+  }
+});
+
+ipcMain.handle('downloads-export-finish', async (_e, payload = {}) => {
+  const s = exportStreams.get(payload.id);
+  if (!s) return { ok: false, error: 'Сеанс экспорта не найден' };
+  exportStreams.delete(payload.id);
+  try {
+    await new Promise((resolve, reject) => {
+      s.stream.once('error', reject);
+      s.stream.end(resolve);
+    });
+    await fs.promises.rename(s.partPath, s.targetPath);
+    return { ok: true, filename: s.filename, path: s.targetPath };
+  } catch (err) {
+    try { await fs.promises.unlink(s.partPath); } catch { /* ignore */ }
+    return { ok: false, error: String(err && err.message || err) };
+  }
+});
+
+ipcMain.handle('downloads-export-cancel', async (_e, payload = {}) => {
+  const s = closeExportSession(payload.id);
+  if (s) {
+    try { await fs.promises.unlink(s.partPath); } catch { /* ignore */ }
+  }
+  return { ok: true, canceled: true };
+});
+
+const MAX_LEGACY_SAVE_BLOB = 256 * 1024 * 1024;
+ipcMain.handle('downloads-save-blob', async (e, payload = {}) => {
+  try {
+    const safeName = safeDownloadFilename(payload.filename, 'episode.mp4');
+    const rawBytes = payload.bytes;
+    if (!rawBytes || typeof rawBytes.byteLength !== 'number') {
+      return { ok: false, error: 'Некорректные данные файла' };
+    }
+    if (rawBytes.byteLength > MAX_LEGACY_SAVE_BLOB) {
+      return { ok: false, error: 'Файл слишком большой для однопроходного сохранения' };
+    }
+    const buf = ArrayBuffer.isView(rawBytes)
+      ? Buffer.from(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength)
+      : Buffer.from(rawBytes);
+    const customDir = typeof payload.exportDir === 'string' && payload.exportDir && fs.existsSync(payload.exportDir)
+      ? payload.exportDir
+      : null;
+    if (customDir) {
+      const target = path.join(customDir, safeName);
+      if (path.dirname(path.resolve(target)) !== path.resolve(customDir)) {
+        return { ok: false, error: 'Недопустимое имя файла' };
+      }
+      await writeFileAtomic(target, buf);
+      return { ok: true, filename: safeName, path: target };
+    }
+    const w = BrowserWindow.fromWebContents(e.sender) || win;
+    const ext = path.extname(safeName).replace(/^\./, '').toLowerCase() || 'mp4';
+    const res = await dialog.showSaveDialog(w, {
+      title: 'Сохранить серию',
+      defaultPath: path.join(defaultDownloadsDir(), safeName),
+      filters: [{ name: 'Видео', extensions: [ext, 'mp4', 'ts'] }],
+    });
+    if (res.canceled || !res.filePath) return { ok: false, canceled: true };
+    await writeFileAtomic(res.filePath, buf);
+    return { ok: true, filename: path.basename(res.filePath), path: res.filePath };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message || err) };
+  }
 });
 
 let cancelAuth = null; // закрыть открытое окно входа («Отмена» в приложении)

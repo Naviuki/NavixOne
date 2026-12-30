@@ -5,6 +5,8 @@
 // Холст — над <video> и с тем же object-fit (режим кадра и щипок работают). Кадры — по requestVideoFrameCallback:
 // на паузе GPU не работает. Только для источника до 720p и когда кадр на экране не меньше источника (в мини-плеере
 // резкость не нужна). Нет WebGL2, кадр нельзя прочитать или контекст потерян — холст прячется, видео как есть.
+import { computeVideoBox, applyCanvasBox } from './video-geometry.js';
+
 const VS = `#version 300 es
 in vec2 p; out vec2 uv;
 void main() { uv = p * 0.5 + 0.5; uv.y = 1.0 - uv.y; gl_Position = vec4(p, 0.0, 1.0); }`;
@@ -34,13 +36,22 @@ export function createSharpen(video, { onFail } = {}) {
   canvas.className = 'sharpen-canvas';
   canvas.hidden = true;
   let gl = null; let prog = null; let tex = null; let vbo = null; let uTexel = null; let uAmt = null;
-  let amt = 0; let failed = false; let frameReq = 0; let rafReq = 0;
+  let amt = 0; let failed = false; let disposed = false; let frameReq = 0; let rafReq = 0;
   let texW = 0; let texH = 0; let cachedRectW = 0; let cachedRectH = 0; let cachedFit = '';
+  let cachedDar = 0; let lastBoxKey = '';
   let lastMediaTime = -1; let lastPresented = -1;
 
+  const getContainer = () => canvas.parentElement || video.parentElement || video;
   const updateRect = () => {
-    const r = video.getBoundingClientRect();
-    cachedRectW = r.width; cachedRectH = r.height;
+    const el = getContainer();
+    const w = el?.clientWidth || 0;
+    const h = el?.clientHeight || 0;
+    if (w > 0 && h > 0) { cachedRectW = w; cachedRectH = h; }
+    else {
+      const r = video.getBoundingClientRect();
+      cachedRectW = r.width; cachedRectH = r.height;
+    }
+    lastBoxKey = '';
   };
   const rectRo = typeof ResizeObserver === 'function' ? new ResizeObserver(updateRect) : null;
   if (rectRo) rectRo.observe(video);
@@ -92,8 +103,20 @@ export function createSharpen(video, { onFail } = {}) {
     failed = true; stop(); canvas.hidden = true;
     if (onFail) onFail(why);
   };
-  const onCtxLost = (e) => { e.preventDefault(); fail('контекст WebGL потерян'); };
+  const onCtxLost = (e) => {
+    if (disposed) return;
+    e.preventDefault();
+    stop();
+    canvas.hidden = true;
+    gl = null; prog = null; tex = null; vbo = null; uTexel = null; uAmt = null; texW = 0; texH = 0;
+  };
+  const onCtxRestored = () => {
+    if (disposed || failed || !amt) return;
+    lastMediaTime = -1; lastPresented = -1; lastBoxKey = '';
+    updateRect(); draw(); loop();
+  };
   canvas.addEventListener('webglcontextlost', onCtxLost);
+  canvas.addEventListener('webglcontextrestored', onCtxRestored);
 
   // нужно ли сейчас: режим включён, источник до 720p, кадр на экране не меньше источника
   function wanted() {
@@ -103,12 +126,32 @@ export function createSharpen(video, { onFail } = {}) {
     const k = Math.min(cachedRectW / video.videoWidth, cachedRectH / video.videoHeight) * (window.devicePixelRatio || 1);
     return k >= 0.9;
   }
+  function syncCanvasPlacement() {
+    const fit = video.style.objectFit || 'contain';
+    const box = computeVideoBox({
+      stageW: cachedRectW || getContainer()?.clientWidth || 0,
+      stageH: cachedRectH || getContainer()?.clientHeight || 0,
+      videoW: video.videoWidth,
+      videoH: video.videoHeight,
+      dar: cachedDar,
+      fit,
+      dpr: window.devicePixelRatio || 1,
+    });
+    if (!box) return;
+    const bk = `${Math.round(box.left)}:${Math.round(box.top)}:${Math.round(box.w)}:${Math.round(box.h)}:${fit}:${box.dar.toFixed(3)}`;
+    if (bk !== lastBoxKey || cachedFit !== fit) {
+      lastBoxKey = bk;
+      cachedFit = fit;
+      applyCanvasBox(canvas, box, fit);
+    }
+  }
   function draw() {
     if (!wanted() || video.readyState < 2) { canvas.hidden = true; return; }
     try {
       if (!gl) init();
       const w = video.videoWidth; const hgt = video.videoHeight;
-      if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; gl.viewport(0, 0, w, hgt); }
+      if (canvas.width !== w || canvas.height !== hgt) { canvas.width = w; canvas.height = hgt; }
+      gl.viewport(0, 0, canvas.width, canvas.height);
       if (w !== texW || hgt !== texH) {
         if (texW) { gl.deleteTexture(tex); setupTex(); }
         gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, w, hgt);
@@ -118,8 +161,7 @@ export function createSharpen(video, { onFail } = {}) {
       gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, video);
       gl.uniform1f(uAmt, amt);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      const fit = video.style.objectFit || 'contain';
-      if (cachedFit !== fit) { cachedFit = fit; canvas.style.objectFit = fit; }
+      syncCanvasPlacement();
       if (canvas.hidden) canvas.hidden = false;
     } catch (e) { fail(String(e && e.message || e)); }
   }
@@ -152,29 +194,46 @@ export function createSharpen(video, { onFail } = {}) {
   const onPlayResume = () => { if (amt && !failed && !frameReq && !rafReq) loop(); };
   video.addEventListener('seeked', onStaticDraw);
   video.addEventListener('loadeddata', onStaticDraw);
+  video.addEventListener('loadedmetadata', onStaticDraw);
   video.addEventListener('resize', onStaticDraw);
   video.addEventListener('play', onPlayResume);
   video.addEventListener('playing', onPlayResume);
+  window.addEventListener('resize', onStaticDraw, { passive: true });
+  window.addEventListener('orientationchange', onStaticDraw, { passive: true });
+  window.addEventListener('viewport-orientation-changed', onStaticDraw);
 
   return {
     canvas,
     setMode(mode) {
       amt = SHARPEN_MODES[mode] || 0;
-      stop(); lastMediaTime = -1; lastPresented = -1;
+      stop(); lastMediaTime = -1; lastPresented = -1; lastBoxKey = '';
       if (amt && !failed) { updateRect(); draw(); loop(); } else canvas.hidden = true;
     },
-    redraw: () => { if (amt && !failed) { updateRect(); draw(); } },
+    redraw(opts) {
+      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      if (amt && !failed) { updateRect(); draw(); }
+    },
+    relayout(opts) {
+      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      updateRect();
+      if (amt && !failed && !canvas.hidden) syncCanvasPlacement();
+    },
     active: () => !canvas.hidden,
     // закрыли плеер — видеокарту освобождаем сами: событие «контекст потерян» после этого — не сбой (без тоста)
     dispose() {
-      stop(); amt = 0; failed = true;
+      disposed = true; stop(); amt = 0; failed = true;
       rectRo?.disconnect();
       video.removeEventListener('seeked', onStaticDraw);
       video.removeEventListener('loadeddata', onStaticDraw);
+      video.removeEventListener('loadedmetadata', onStaticDraw);
       video.removeEventListener('resize', onStaticDraw);
       video.removeEventListener('play', onPlayResume);
       video.removeEventListener('playing', onPlayResume);
+      window.removeEventListener('resize', onStaticDraw);
+      window.removeEventListener('orientationchange', onStaticDraw);
+      window.removeEventListener('viewport-orientation-changed', onStaticDraw);
       canvas.removeEventListener('webglcontextlost', onCtxLost);
+      canvas.removeEventListener('webglcontextrestored', onCtxRestored);
       const curGl = gl;
       gl = null;
       if (curGl) {

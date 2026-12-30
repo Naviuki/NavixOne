@@ -1,5 +1,5 @@
-// На Android нет апскейла нейросетью, AI-помощника, статуса в Discord и стороннего плеера (public/js/platform.js):
-// ни вкладки, ни разделов настроек, ни пунктов меню плеера и чипа плеера; апскейл не включается и из старой настройки.
+// На Android нет апскейла нейросетью, статуса в Discord и стороннего плеера (public/js/platform.js);
+// AI-помощник доступен на всех платформах (1.3.1): вкладка и раздел настроек на месте.
 // Вместо апскейла — лёгкое «Улучшение картинки» (резкость, sharpen.js, как «720p +» в Anixart): только оно, без
 // моделей, TensorRT и проверки видеокарты
 import { ensureDevice, install, launch, js, until, check, skip, done, REAL, tap, back, screenshot, pageErrors, persist, tapWatchable } from './_device.mjs';
@@ -12,7 +12,7 @@ await js(`(localStorage.setItem('anixart.pref.UPSCALE_MODE', '"auto"'), localSto
 await persist();
 await launch();
 
-check('нет вкладки AI', await js(`!document.querySelector('.nav-item[data-tab="ai"]')`));
+check('вкладка AI доступна', await js(`!!document.querySelector('.nav-item[data-tab="ai"]')`));
 check('сторонний плеер из старой настройки → встроенный', await js(`localStorage.getItem('anixart.pref.SELECTED_PLAYER')`) === '2');
 
 // Настройки: разделы
@@ -21,7 +21,7 @@ await tap('[title="Настройки"]');
 if (!(await until(`${REAL('.settings-tab')} > 3`, 5000))) await tap('[title="Настройки"]');
 check('настройки открылись', !!(await until(`${REAL('.settings-tab')} > 3`, 10000)));
 const sections = await js(`[...document.querySelectorAll('.settings-tab')].map((b) => b.dataset.section + ':' + b.textContent.trim())`);
-check('разделы без AI-помощника и Discord', !sections.some((s) => /^(ai|discord):/.test(s)), sections);
+check('разделы: AI-помощник есть, Discord нет', sections.some((s) => /^ai:/.test(s)) && !sections.some((s) => /^discord:/.test(s)), sections);
 check('раздел «Картинка и звук» (улучшение — резкость)', sections.includes('picture:Картинка и звук'), sections);
 await tap('.settings-tab[data-section="picture"]');
 const picture = await js(`document.querySelector('.settings-body').textContent`);
@@ -34,7 +34,7 @@ const players = await js(`[...document.querySelectorAll('.backdrop .sheet-item, 
 check('выбор плеера в настройках — без стороннего', players.length > 0 && !players.some((p) => /Сторонний|mpv|VLC/i.test(p)), players);
 await back();
 await tap('.settings-tab[data-section="about"]');
-check('«О приложении» — Anix', /Anix\b(?! Desktop)/.test(await js(`document.querySelector('.settings-body').textContent`)));
+check('«О приложении» — NavixOne', /NavixOne\b/.test(await js(`document.querySelector('.settings-body').textContent`)));
 screenshot('features-settings');
 await back(); // настройки → главная
 

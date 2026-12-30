@@ -18,6 +18,7 @@ registerLazyScreen(['social-register', 'auth', 'signup', 'verify', 'restore', 'r
 registerLazyScreen(['settings'], () => import('./settings.js'));
 registerLazyScreen(['profile-settings', 'profile-login', 'profile-badges', 'profile-blocklist', 'profile-deletion'], () => import('./profile-settings.js'));
 registerLazyScreen(['notifications', 'notification-settings', 'notification-releases'], () => import('./notifications.js'));
+registerLazyScreen(['downloads'], () => import('./downloads.js'));
 registerLazyScreen(['tab:ai'], () => import('./ai.js'));
 
 // Мягкий прогрев основных вкладок в idle-простое (только на обычных устройствах; на слабых/в экономии не тратим RAM/CPU)

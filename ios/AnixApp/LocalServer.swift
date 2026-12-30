@@ -29,6 +29,10 @@ private final class StreamTaskContext {
   var sniffing = false
   var buffer = Data()
   var closed = false
+  var retryAttempt = 0
+  var urlReq: URLRequest?
+  var retryWork: DispatchWorkItem?
+  var activeTask: URLSessionDataTask?
 
   init(conn: NWConnection, method: String, origUrl: URL, referer: String, ua: String, cookie: String, origin: String) {
     self.conn = conn
@@ -43,8 +47,11 @@ private final class StreamTaskContext {
 
 final class LocalServer: NSObject, URLSessionDataDelegate {
   private static let preferredPorts: [UInt16] = Array(38371...38380)
+  private static let streamRetryDelays: [TimeInterval] = [0.25, 0.7]
+  private static let binarySegmentExtensions: Set<String> = ["ts", "m4s", "m4a", "aac", "mp4", "cmfv", "cmfa", "key", "vtt", "mkv", "webm"]
 
   let relayKey: String
+  var onExportFile: ((URL) -> Void)?
   private let wwwRoot: URL
   private let appVersion: String
   private var staticCache: [String: Data] = [:]
@@ -71,6 +78,8 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     let cfg = URLSessionConfiguration.ephemeral
     cfg.timeoutIntervalForRequest = 30
     cfg.timeoutIntervalForResource = 60
+    cfg.httpMaximumConnectionsPerHost = 12
+    cfg.waitsForConnectivity = false
     cfg.httpShouldSetCookies = false
     cfg.requestCachePolicy = .reloadIgnoringLocalCacheData
     self.defaultSession = URLSession(configuration: cfg)
@@ -78,13 +87,19 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     let noRedirCfg = URLSessionConfiguration.ephemeral
     noRedirCfg.timeoutIntervalForRequest = 30
     noRedirCfg.timeoutIntervalForResource = 60
+    noRedirCfg.httpMaximumConnectionsPerHost = 12
+    noRedirCfg.waitsForConnectivity = false
     noRedirCfg.httpShouldSetCookies = false
     noRedirCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
     self.noRedirectSession = URLSession(configuration: noRedirCfg, delegate: noRedirectDelegate, delegateQueue: nil)
 
     let streamCfg = URLSessionConfiguration.ephemeral
-    streamCfg.timeoutIntervalForRequest = 30
+    streamCfg.timeoutIntervalForRequest = 15
     streamCfg.timeoutIntervalForResource = 600
+    streamCfg.httpMaximumConnectionsPerHost = 16
+    streamCfg.networkServiceType = .video
+    streamCfg.waitsForConnectivity = false
+    streamCfg.httpShouldUsePipelining = false
     streamCfg.httpShouldSetCookies = false
     streamCfg.requestCachePolicy = .reloadIgnoringLocalCacheData
     let streamOpQueue = OperationQueue()
@@ -204,7 +219,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       : .any
 
     do {
-      let params = NWParameters.tcp
+      let tcpOptions = NWProtocolTCP.Options()
+      tcpOptions.noDelay = true
+      let params = NWParameters(tls: nil, tcp: tcpOptions)
       params.allowLocalEndpointReuse = true
       params.requiredLocalEndpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: targetPort)
       let listener = try NWListener(using: params)
@@ -302,7 +319,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
   private func handleConnection(_ conn: NWConnection) {
     conn.start(queue: queue)
-    readRequest(conn: conn, buffer: Data())
+    readRequest(conn: conn, chunks: [], totalBytes: 0, handled: 0)
   }
 
   private struct ParsedRequest {
@@ -312,19 +329,217 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     let queryItems: [URLQueryItem]
     let headers: [String: String]
     let body: Data
+    let exportTempURL: URL?
   }
 
-  private func readRequest(conn: NWConnection, buffer: Data) {
+  private func decodeExportFilename(_ rawHeader: String?) -> String {
+    let fallback = "episode.mp4"
+    guard let h = rawHeader, !h.isEmpty else { return fallback }
+    let decoded = h.removingPercentEncoding ?? h
+    let base = (decoded.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
+      .replacingOccurrences(of: "\0", with: "")
+      .replacingOccurrences(of: "\r", with: "")
+      .replacingOccurrences(of: "\n", with: "")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if base.isEmpty || base == "." || base == ".." { return fallback }
+    let ns = base as NSString
+    let ext = ns.pathExtension
+    let stem = ns.deletingPathExtension
+    let uuid = String(UUID().uuidString.prefix(8))
+    let maxStem = max(1, 140 - ext.count - uuid.count - 2)
+    let clippedStem = String(stem.prefix(maxStem))
+    return ext.isEmpty ? "\(clippedStem)-\(uuid)" : "\(clippedStem)-\(uuid).\(ext)"
+  }
+
+  private func streamExportBody(
+    conn: NWConnection,
+    method: String,
+    rawTarget: String,
+    path: String,
+    queryItems: [URLQueryItem],
+    headers: [String: String],
+    initial: Data,
+    contentLength: Int?,
+    isChunked: Bool,
+    keepAlive: Bool,
+    onComplete: (() -> Void)?
+  ) {
+    guard headers["x-relay-key"] == relayKey else {
+      sendSimple(conn: conn, status: 403, body: "Forbidden")
+      return
+    }
+    let maxBody = 2 * 1024 * 1024 * 1024 // 2 GiB
+    if let cl = contentLength, cl > maxBody {
+      sendSimple(conn: conn, status: 413, body: "Payload Too Large")
+      return
+    }
+    let safeName = decodeExportFilename(headers["x-export-name"])
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("navix-exp-\(safeName)")
+    FileManager.default.createFile(atPath: tmp.path, contents: nil)
+    guard let fh = try? FileHandle(forWritingTo: tmp) else {
+      sendSimple(conn: conn, status: 500, body: "Failed to open temp file")
+      return
+    }
+
+    var written = 0
+    var chunkBuf = Data()
+    var chunkRemaining = -1
+    var chunkDone = false
+
+    func fail(_ status: Int, _ msg: String) {
+      try? fh.close()
+      try? FileManager.default.removeItem(at: tmp)
+      self.sendSimple(conn: conn, status: status, body: msg)
+    }
+
+    func finish() {
+      try? fh.close()
+      guard written > 0 else {
+        try? FileManager.default.removeItem(at: tmp)
+        self.sendSimple(conn: conn, status: 400, body: "Empty export body")
+        return
+      }
+      let req = ParsedRequest(
+        method: method,
+        rawTarget: rawTarget,
+        path: path,
+        queryItems: queryItems,
+        headers: headers,
+        body: Data(),
+        exportTempURL: tmp
+      )
+      self.route(req, conn: conn, keepAlive: keepAlive, onComplete: onComplete)
+    }
+
+    func consumeChunked(_ data: Data) -> Bool {
+      if !data.isEmpty { chunkBuf.append(data) }
+      while true {
+        if chunkRemaining < 0 {
+          guard let crlf = chunkBuf.range(of: Data([0x0D, 0x0A])) else { return true }
+          let sizeData = chunkBuf.subdata(in: 0..<crlf.lowerBound)
+          chunkBuf.removeSubrange(0..<crlf.upperBound)
+          guard let sizeLine = String(data: sizeData, encoding: .ascii)?
+            .split(separator: ";").first?.trimmingCharacters(in: .whitespaces),
+            let sz = Int(sizeLine, radix: 16), sz >= 0
+          else {
+            fail(400, "Invalid chunk size")
+            return false
+          }
+          if sz == 0 {
+            chunkDone = true
+            return true
+          }
+          chunkRemaining = sz
+        }
+        let avail = chunkBuf.count
+        if avail == 0 { return true }
+        let take = min(avail, chunkRemaining)
+        if written + take > maxBody {
+          fail(413, "Payload Too Large")
+          return false
+        }
+        do {
+          try fh.write(contentsOf: chunkBuf.subdata(in: 0..<take))
+        } catch {
+          fail(500, "Write error")
+          return false
+        }
+        written += take
+        chunkRemaining -= take
+        chunkBuf.removeSubrange(0..<take)
+        if chunkRemaining == 0 {
+          if chunkBuf.count < 2 { return true }
+          chunkBuf.removeSubrange(0..<2) // trailing \r\n
+          chunkRemaining = -1
+        }
+      }
+    }
+
+    func pump() {
+      let timeoutWork = DispatchWorkItem {
+        try? fh.close()
+        try? FileManager.default.removeItem(at: tmp)
+        conn.cancel()
+      }
+      queue.asyncAfter(deadline: .now() + 30, execute: timeoutWork)
+      conn.receive(minimumIncompleteLength: 1, maximumLength: 131072) { [weak self] data, _, isComplete, error in
+        timeoutWork.cancel()
+        guard let self = self else {
+          try? fh.close()
+          try? FileManager.default.removeItem(at: tmp)
+          conn.cancel()
+          return
+        }
+        if error != nil {
+          fail(400, "Upload interrupted")
+          return
+        }
+        if let d = data, !d.isEmpty {
+          if isChunked {
+            if !consumeChunked(d) { return }
+          } else {
+            let take = contentLength.map { min(d.count, max(0, $0 - written)) } ?? d.count
+            if written + take > maxBody { fail(413, "Payload Too Large"); return }
+            do {
+              try fh.write(contentsOf: take == d.count ? d : d.subdata(in: 0..<take))
+            } catch {
+              fail(500, "Write error")
+              return
+            }
+            written += take
+          }
+        }
+        if (isChunked && chunkDone) || (!isChunked && contentLength != nil && written >= contentLength!) || isComplete {
+          finish()
+          return
+        }
+        _ = self
+        pump()
+      }
+    }
+
+    if !initial.isEmpty {
+      if isChunked {
+        if !consumeChunked(initial) { return }
+        if chunkDone { finish(); return }
+      } else {
+        let take = contentLength.map { min(initial.count, max(0, $0 - written)) } ?? initial.count
+        if written + take > maxBody { fail(413, "Payload Too Large"); return }
+        do {
+          try fh.write(contentsOf: take == initial.count ? initial : initial.subdata(in: 0..<take))
+        } catch {
+          fail(500, "Write error")
+          return
+        }
+        written += take
+        if let cl = contentLength, written >= cl { finish(); return }
+      }
+    } else if let cl = contentLength, cl == 0 && !isChunked {
+      fail(400, "Empty export body")
+      return
+    }
+    pump()
+  }
+
+  private func readRequest(conn: NWConnection, chunks: [Data], totalBytes: Int, handled: Int = 0) {
+    let timeoutWork = DispatchWorkItem {
+      conn.cancel()
+    }
+    queue.asyncAfter(deadline: .now() + 20, execute: timeoutWork)
     conn.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self] data, _, isComplete, error in
+      timeoutWork.cancel()
       guard let self = self else { conn.cancel(); return }
       if error != nil {
         conn.cancel()
         return
       }
-      var buf = buffer
+      var nextChunks = chunks
+      var nextTotal = totalBytes
       if let chunk = data, !chunk.isEmpty {
-        buf.append(chunk)
+        nextChunks.append(chunk)
+        nextTotal += chunk.count
       }
+      let buf = nextChunks.count == 1 ? nextChunks[0] : nextChunks.reduce(into: Data(capacity: nextTotal)) { $0.append($1) }
       let separator = Data([0x0D, 0x0A, 0x0D, 0x0A]) // \r\n\r\n
       if let range = buf.range(of: separator) {
         let headerData = buf.subdata(in: 0..<range.lowerBound)
@@ -353,39 +568,68 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
             headers[k] = v
           }
         }
-        let contentLength = Int(headers["content-length"] ?? "0") ?? 0
-        if contentLength < 0 || contentLength > 16 * 1024 * 1024 {
-          self.sendSimple(conn: conn, status: contentLength < 0 ? 400 : 413, body: contentLength < 0 ? "Bad Request" : "Payload Too Large")
+        let comps = URLComponents(string: "http://127.0.0.1\(rawTarget)")
+        let reqPath = comps?.path ?? "/"
+        let isChunked = headers["transfer-encoding"]?.lowercased().contains("chunked") == true
+        let contentLength = headers["content-length"].flatMap { Int($0) }
+        if reqPath == "/__export" && method == "POST" {
+          let initial = bodyStart < buf.count ? buf.subdata(in: bodyStart..<buf.count) : Data()
+          self.streamExportBody(
+            conn: conn,
+            method: method,
+            rawTarget: rawTarget,
+            path: reqPath,
+            queryItems: comps?.queryItems ?? [],
+            headers: headers,
+            initial: initial,
+            contentLength: contentLength,
+            isChunked: isChunked,
+            keepAlive: false,
+            onComplete: nil
+          )
+          return
+        }
+        let maxBody = 16 * 1024 * 1024
+        let cl = contentLength ?? 0
+        if cl < 0 || cl > maxBody {
+          self.sendSimple(conn: conn, status: cl < 0 ? 400 : 413, body: cl < 0 ? "Bad Request" : "Payload Too Large")
           return
         }
         let haveBody = buf.count - bodyStart
-        if haveBody < contentLength && !isComplete {
-          self.readRequest(conn: conn, buffer: buf)
+        if haveBody < cl && !isComplete {
+          self.readRequest(conn: conn, chunks: [buf], totalBytes: buf.count, handled: handled)
           return
         }
-        let bodyEnd = min(buf.count, bodyStart + contentLength)
+        let bodyEnd = min(buf.count, bodyStart + cl)
         let body = bodyEnd > bodyStart ? buf.subdata(in: bodyStart..<bodyEnd) : Data()
-        let comps = URLComponents(string: "http://127.0.0.1\(rawTarget)")
+        let leftover = bodyEnd < buf.count ? buf.subdata(in: bodyEnd..<buf.count) : Data()
         let req = ParsedRequest(
           method: method,
           rawTarget: rawTarget,
-          path: comps?.path ?? "/",
+          path: reqPath,
           queryItems: comps?.queryItems ?? [],
           headers: headers,
-          body: body
+          body: body,
+          exportTempURL: nil
         )
-        self.route(req, conn: conn)
+        let wantsClose = headers["connection"]?.lowercased().contains("close") == true
+        let nextHandled = handled + 1
+        let allowKeepAlive = !wantsClose && reqPath != "/stream" && nextHandled < 128 && !self.isStopped
+        self.route(req, conn: conn, keepAlive: allowKeepAlive) { [weak self] in
+          guard allowKeepAlive, let self = self, !self.isStopped else { return }
+          self.readRequest(conn: conn, chunks: leftover.isEmpty ? [] : [leftover], totalBytes: leftover.count, handled: nextHandled)
+        }
         return
       }
-      if isComplete || buf.count > 128 * 1024 {
+      if isComplete || nextTotal > 128 * 1024 {
         conn.cancel()
       } else {
-        self.readRequest(conn: conn, buffer: buf)
+        self.readRequest(conn: conn, chunks: nextChunks, totalBytes: nextTotal, handled: handled)
       }
     }
   }
 
-  private func route(_ req: ParsedRequest, conn: NWConnection) {
+  private func route(_ req: ParsedRequest, conn: NWConnection, keepAlive: Bool = false, onComplete: (() -> Void)? = nil) {
     if req.method == "OPTIONS" {
       sendResponse(
         conn: conn,
@@ -395,30 +639,71 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
           "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, HEAD, OPTIONS",
           "Access-Control-Allow-Headers": "*",
         ],
-        body: Data()
+        body: Data(),
+        keepAlive: keepAlive,
+        onComplete: onComplete
       )
       return
     }
     if req.path == "/__ping" {
-      sendSimple(conn: conn, status: 200, body: "ok")
+      sendSimple(conn: conn, status: 200, body: "ok", keepAlive: keepAlive, onComplete: onComplete)
+      return
+    }
+    if req.path == "/__export" && req.method == "POST" {
+      handleExport(req, conn: conn, keepAlive: keepAlive, onComplete: onComplete)
       return
     }
     if req.path == "/__relay" {
-      handleRelay(req, conn: conn)
+      handleRelay(req, conn: conn, keepAlive: keepAlive, onComplete: onComplete)
       return
     }
     if req.path == "/stream" {
       handleStream(req, conn: conn)
       return
     }
-    handleStatic(req, conn: conn)
+    handleStatic(req, conn: conn, keepAlive: keepAlive, onComplete: onComplete)
+  }
+
+  // MARK: - /__export (Streamed binary export to iOS Files app via UIDocumentPickerViewController)
+
+  private func handleExport(_ req: ParsedRequest, conn: NWConnection, keepAlive: Bool, onComplete: (() -> Void)?) {
+    guard req.headers["x-relay-key"] == relayKey else {
+      if let tmp = req.exportTempURL { try? FileManager.default.removeItem(at: tmp) }
+      sendSimple(conn: conn, status: 403, body: "Forbidden", keepAlive: keepAlive, onComplete: onComplete)
+      return
+    }
+    guard let tmp = req.exportTempURL else {
+      sendSimple(conn: conn, status: 400, body: "Empty export body", keepAlive: keepAlive, onComplete: onComplete)
+      return
+    }
+    if let cb = onExportFile {
+      DispatchQueue.main.async { cb(tmp) }
+      sendResponse(
+        conn: conn,
+        status: 200,
+        headers: ["Content-Type": "application/json; charset=utf-8"],
+        body: Data("{\"ok\":true,\"pending\":true}".utf8),
+        keepAlive: keepAlive,
+        onComplete: onComplete
+      )
+    } else {
+      try? FileManager.default.removeItem(at: tmp)
+      sendResponse(
+        conn: conn,
+        status: 500,
+        headers: ["Content-Type": "application/json; charset=utf-8"],
+        body: Data("{\"ok\":false,\"error\":\"Export handler unavailable\"}".utf8),
+        keepAlive: keepAlive,
+        onComplete: onComplete
+      )
+    }
   }
 
   // MARK: - /__relay
 
-  private func handleRelay(_ req: ParsedRequest, conn: NWConnection) {
+  private func handleRelay(_ req: ParsedRequest, conn: NWConnection, keepAlive: Bool, onComplete: (() -> Void)?) {
     guard req.headers["x-relay-key"] == relayKey else {
-      sendSimple(conn: conn, status: 403, body: "Forbidden")
+      sendSimple(conn: conn, status: 403, body: "Forbidden", keepAlive: keepAlive, onComplete: onComplete)
       return
     }
     guard
@@ -430,7 +715,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       let scheme = url.scheme?.lowercased(),
       scheme == "http" || scheme == "https"
     else {
-      sendSimple(conn: conn, status: 400, body: "Invalid relay request")
+      sendSimple(conn: conn, status: 400, body: "Invalid relay request", keepAlive: keepAlive, onComplete: onComplete)
       return
     }
 
@@ -460,12 +745,14 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
           conn: conn,
           status: 599,
           headers: ["Content-Type": "application/json; charset=utf-8"],
-          body: jsonData
+          body: jsonData,
+          keepAlive: keepAlive,
+          onComplete: onComplete
         )
         return
       }
       guard let http = response as? HTTPURLResponse else {
-        self.sendSimple(conn: conn, status: 599, body: "{\"error\":\"No HTTP response\"}")
+        self.sendSimple(conn: conn, status: 599, body: "{\"error\":\"No HTTP response\"}", keepAlive: keepAlive, onComplete: onComplete)
         return
       }
       var list: [[String]] = []
@@ -486,7 +773,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
           "X-Relay-Url": finalUrl,
           "X-Relay-Headers": hdrB64,
         ],
-        body: data ?? Data()
+        body: data ?? Data(),
+        keepAlive: keepAlive,
+        onComplete: onComplete
       )
     }
     task.resume()
@@ -508,15 +797,25 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     let cookie = qp("cookie") ?? ""
     let origin = qp("origin") ?? ""
 
+    let isPlaylistUrl = url.pathExtension.lowercased() == "m3u8" || urlStr.lowercased().contains(".m3u8")
     var urlReq = URLRequest(url: url)
     urlReq.httpMethod = req.method == "HEAD" ? "HEAD" : "GET"
     urlReq.setValue(ua, forHTTPHeaderField: "User-Agent")
+    // identity гарантирует, что байтовые Range-смещения и Content-Length совпадают с телом ответа 1:1
+    urlReq.setValue("identity", forHTTPHeaderField: "Accept-Encoding")
     if !referer.isEmpty { urlReq.setValue(referer, forHTTPHeaderField: "Referer") }
     if !cookie.isEmpty { urlReq.setValue(cookie, forHTTPHeaderField: "Cookie") }
     if !origin.isEmpty { urlReq.setValue(origin, forHTTPHeaderField: "Origin") }
-    if let range = req.headers["range"] { urlReq.setValue(range, forHTTPHeaderField: "Range") }
+    // Плейлисты .m3u8 переписываются целиком — Range/If-Range для них ломает соответствие Content-Range/Content-Length
+    if !isPlaylistUrl {
+      if let range = req.headers["range"] {
+        urlReq.setValue(range, forHTTPHeaderField: "Range")
+      }
+      if let ifRange = req.headers["if-range"] {
+        urlReq.setValue(ifRange, forHTTPHeaderField: "If-Range")
+      }
+    }
 
-    let task = streamSession.dataTask(with: urlReq)
     let ctx = StreamTaskContext(
       conn: conn,
       method: req.method,
@@ -526,26 +825,58 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       cookie: cookie,
       origin: origin
     )
-    streamTasks[task.taskIdentifier] = ctx
+    ctx.urlReq = urlReq
 
-    // Если плеер закрыл соединение (например, при перемотке), сразу отменяем загрузку сегмента
-    conn.stateUpdateHandler = { [weak self, weak task] state in
+    // Если плеер закрыл соединение (например, при перемотке), сразу отменяем загрузку/повтор и чистим буфер
+    conn.stateUpdateHandler = { [weak self, weak ctx] state in
       switch state {
       case .failed, .cancelled:
-        if let task = task {
-          self?.queue.async {
-            if let c = self?.streamTasks[task.taskIdentifier] {
-              c.closed = true
-            }
-            task.cancel()
+        guard let ctx = ctx else { return }
+        self?.queue.async {
+          ctx.closed = true
+          ctx.retryWork?.cancel()
+          ctx.retryWork = nil
+          if let t = ctx.activeTask {
+            self?.streamTasks.removeValue(forKey: t.taskIdentifier)
+            ctx.activeTask = nil
+            t.cancel()
           }
+          ctx.buffer.removeAll(keepingCapacity: false)
         }
       default:
         break
       }
     }
 
+    startStreamTask(ctx: ctx)
+  }
+
+  private func startStreamTask(ctx: StreamTaskContext) {
+    guard !ctx.closed, let req = ctx.urlReq else { return }
+    let task = streamSession.dataTask(with: req)
+    ctx.activeTask = task
+    streamTasks[task.taskIdentifier] = ctx
     task.resume()
+  }
+
+  private func retryStreamTask(ctx: StreamTaskContext, statusOrErr: String) -> Bool {
+    guard !ctx.closed, !ctx.headersSent, ctx.retryAttempt < LocalServer.streamRetryDelays.count else {
+      return false
+    }
+    let delay = LocalServer.streamRetryDelays[ctx.retryAttempt]
+    ctx.retryAttempt += 1
+    ctx.buffer.removeAll(keepingCapacity: false)
+    ctx.bufferingM3U8 = false
+    ctx.sniffing = false
+    ctx.httpResponse = nil
+    let work = DispatchWorkItem { [weak self, weak ctx] in
+      guard let self = self, let ctx = ctx, !ctx.closed else { return }
+      ctx.retryWork = nil
+      self.startStreamTask(ctx: ctx)
+    }
+    ctx.retryWork = work
+    queue.asyncAfter(deadline: .now() + delay, execute: work)
+    return true
   }
 
   // MARK: - URLSessionDataDelegate (runs on `queue`)
@@ -561,9 +892,18 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       return
     }
     guard let http = response as? HTTPURLResponse else {
-      sendSimple(conn: ctx.conn, status: 502, body: "Invalid upstream response")
-      ctx.closed = true
       streamTasks.removeValue(forKey: dataTask.taskIdentifier)
+      ctx.activeTask = nil
+      if !retryStreamTask(ctx: ctx, statusOrErr: "invalid") {
+        ctx.closed = true
+        sendSimple(conn: ctx.conn, status: 502, body: "Invalid upstream response")
+      }
+      completionHandler(.cancel)
+      return
+    }
+    if http.statusCode >= 500 && retryStreamTask(ctx: ctx, statusOrErr: "\(http.statusCode)") {
+      streamTasks.removeValue(forKey: dataTask.taskIdentifier)
+      ctx.activeTask = nil
       completionHandler(.cancel)
       return
     }
@@ -574,14 +914,23 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       var respHeaders: [String: String] = [
         "Content-Type": ct,
         "Access-Control-Allow-Origin": "*",
+        "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified",
         "Accept-Ranges": "bytes",
       ]
       if let cr = http.value(forHTTPHeaderField: "Content-Range") {
         respHeaders["Content-Range"] = cr
       }
-      let len = Int(http.value(forHTTPHeaderField: "Content-Length") ?? "0") ?? 0
+      if let etag = http.value(forHTTPHeaderField: "ETag") {
+        respHeaders["ETag"] = etag
+      }
+      if let lm = http.value(forHTTPHeaderField: "Last-Modified") {
+        respHeaders["Last-Modified"] = lm
+      }
+      let ce = (http.value(forHTTPHeaderField: "Content-Encoding") ?? "").lowercased()
+      let len = (ce.isEmpty || ce == "identity") ? (Int(http.value(forHTTPHeaderField: "Content-Length") ?? "0") ?? 0) : 0
       sendResponse(conn: ctx.conn, status: http.statusCode, headers: respHeaders, body: Data(), overrideLength: len)
       ctx.closed = true
+      ctx.activeTask = nil
       streamTasks.removeValue(forKey: dataTask.taskIdentifier)
       completionHandler(.cancel)
       return
@@ -591,8 +940,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
     let lowerCt = ct.lowercased()
     let lowerUrl = finalUrl.absoluteString.lowercased()
+    let pathExt = finalUrl.pathExtension.lowercased()
     let definitelyM3U8 = lowerCt.contains("mpegurl") ||
-      finalUrl.pathExtension.lowercased() == "m3u8" ||
+      pathExt == "m3u8" ||
       lowerUrl.contains(".m3u8")
 
     if definitelyM3U8 {
@@ -601,8 +951,10 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       return
     }
 
+    let isKnownBinary = LocalServer.binarySegmentExtensions.contains(pathExt)
     let expLen = http.expectedContentLength
-    let couldBeM3U8 = !lowerCt.hasPrefix("video/") &&
+    let couldBeM3U8 = !isKnownBinary &&
+      !lowerCt.hasPrefix("video/") &&
       !lowerCt.hasPrefix("audio/") &&
       (expLen < 0 || expLen <= 2 * 1024 * 1024) &&
       (lowerCt.contains("text") || lowerCt.contains("octet-stream") || lowerCt.isEmpty)
@@ -642,19 +994,43 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       }
       let initial = ctx.buffer
       ctx.buffer = Data()
-      ctx.conn.send(content: initial, completion: .idempotent)
+      sendStreamChunk(ctx: ctx, data: initial, task: dataTask)
       return
     }
 
-    ctx.conn.send(content: data, completion: .idempotent)
+    sendStreamChunk(ctx: ctx, data: data, task: dataTask)
+  }
+
+  private func sendStreamChunk(ctx: StreamTaskContext, data: Data, task: URLSessionTask) {
+    guard !ctx.closed else { return }
+    ctx.conn.send(content: data, completion: .contentProcessed { [weak self, weak task] error in
+      guard error != nil, let task = task else { return }
+      self?.queue.async {
+        if let c = self?.streamTasks.removeValue(forKey: task.taskIdentifier) {
+          c.closed = true
+          c.activeTask = nil
+          c.buffer.removeAll(keepingCapacity: false)
+        }
+        task.cancel()
+        ctx.conn.cancel()
+      }
+    })
   }
 
   func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
     guard let ctx = streamTasks.removeValue(forKey: task.taskIdentifier) else { return }
+    ctx.activeTask = nil
     if ctx.closed { return }
-    ctx.closed = true
 
     if let error = error {
+      let nsErr = error as NSError
+      if nsErr.domain == NSURLErrorDomain && nsErr.code == NSURLErrorCancelled {
+        return
+      }
+      if !ctx.headersSent && retryStreamTask(ctx: ctx, statusOrErr: nsErr.localizedDescription) {
+        return
+      }
+      ctx.closed = true
       if !ctx.headersSent {
         sendSimple(conn: ctx.conn, status: 502, body: error.localizedDescription)
       } else {
@@ -663,6 +1039,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       return
     }
 
+    ctx.closed = true
     guard let http = ctx.httpResponse else {
       sendSimple(conn: ctx.conn, status: 502, body: "Empty upstream response")
       return
@@ -675,10 +1052,11 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       let rewritten = rewriteM3U8(text, baseUrl: finalUrl, referer: ctx.referer, ua: ctx.ua, cookie: ctx.cookie, origin: ctx.origin)
       sendResponse(
         conn: ctx.conn,
-        status: http.statusCode,
+        status: http.statusCode == 206 ? 200 : http.statusCode,
         headers: [
           "Content-Type": "application/vnd.apple.mpegurl; charset=utf-8",
           "Access-Control-Allow-Origin": "*",
+          "Access-Control-Expose-Headers": "Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified",
           "Cache-Control": "no-cache",
         ],
         body: Data(rewritten.utf8)
@@ -709,20 +1087,35 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     guard !ctx.headersSent else { return }
     ctx.headersSent = true
     let ct = http.value(forHTTPHeaderField: "Content-Type") ?? "application/octet-stream"
+    let ce = (http.value(forHTTPHeaderField: "Content-Encoding") ?? "").lowercased()
     var head = "HTTP/1.1 \(http.statusCode) \(reasonPhrase(http.statusCode))\r\n"
     head += "Content-Type: \(ct)\r\n"
     head += "Access-Control-Allow-Origin: *\r\n"
+    head += "Access-Control-Expose-Headers: Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified\r\n"
     head += "Accept-Ranges: bytes\r\n"
     if let cr = http.value(forHTTPHeaderField: "Content-Range") {
       head += "Content-Range: \(cr)\r\n"
     }
+    if let etag = http.value(forHTTPHeaderField: "ETag") {
+      head += "ETag: \(etag)\r\n"
+    }
+    if let lm = http.value(forHTTPHeaderField: "Last-Modified") {
+      head += "Last-Modified: \(lm)\r\n"
+    }
     if let len = explicitLength {
       head += "Content-Length: \(len)\r\n"
-    } else if let cl = http.value(forHTTPHeaderField: "Content-Length") {
+    } else if (ce.isEmpty || ce == "identity"), let cl = http.value(forHTTPHeaderField: "Content-Length") {
       head += "Content-Length: \(cl)\r\n"
     }
     head += "Connection: close\r\n\r\n"
-    ctx.conn.send(content: Data(head.utf8), completion: .idempotent)
+    ctx.conn.send(content: Data(head.utf8), completion: .contentProcessed { [weak self] error in
+      if error != nil {
+        self?.queue.async {
+          ctx.closed = true
+          ctx.conn.cancel()
+        }
+      }
+    })
   }
 
   private func streamProxyURL(_ target: String, baseUrl: URL, referer: String, ua: String, cookie: String, origin: String) -> String {
@@ -738,15 +1131,16 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     return comps.string ?? target
   }
 
+  private static let m3u8UriRegex = try? NSRegularExpression(pattern: #"URI="([^"]+)""#, options: [])
+
   private func rewriteM3U8(_ content: String, baseUrl: URL, referer: String, ua: String, cookie: String, origin: String) -> String {
     let clean = content.hasPrefix("\u{FEFF}") ? String(content.dropFirst()) : content
     let lines = clean.components(separatedBy: .newlines)
-    let uriRegex = try? NSRegularExpression(pattern: #"URI="([^"]+)""#, options: [])
     return lines.map { line -> String in
       let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
       if trimmed.isEmpty { return line }
       if trimmed.hasPrefix("#") {
-        guard let regex = uriRegex else { return line }
+        guard let regex = LocalServer.m3u8UriRegex else { return line }
         let ns = line as NSString
         let matches = regex.matches(in: line, range: NSRange(location: 0, length: ns.length))
         if matches.isEmpty { return line }
@@ -768,7 +1162,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
   // MARK: - Static Files
 
-  private func handleStatic(_ req: ParsedRequest, conn: NWConnection) {
+  private func handleStatic(_ req: ParsedRequest, conn: NWConnection, keepAlive: Bool, onComplete: (() -> Void)?) {
     let decoded = req.path.removingPercentEncoding ?? req.path
     var rel = decoded.hasPrefix("/") ? String(decoded.dropFirst()) : decoded
     if rel.isEmpty { rel = "index.html" }
@@ -776,7 +1170,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     let candidate = wwwRoot.appendingPathComponent(rel).standardizedFileURL
     let rootPath = wwwRoot.standardizedFileURL.path
     guard candidate.path == rootPath || candidate.path.hasPrefix(rootPath + "/") else {
-      sendSimple(conn: conn, status: 403, body: "Forbidden")
+      sendSimple(conn: conn, status: 403, body: "Forbidden", keepAlive: keepAlive, onComplete: onComplete)
       return
     }
 
@@ -793,7 +1187,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       } else if !rel.contains(".") {
         target = wwwRoot.appendingPathComponent("index.html")
       } else {
-        sendSimple(conn: conn, status: 404, body: "Not Found")
+        sendSimple(conn: conn, status: 404, body: "Not Found", keepAlive: keepAlive, onComplete: onComplete)
         return
       }
     }
@@ -808,7 +1202,7 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
       }
       data = loaded
     } else {
-      sendSimple(conn: conn, status: 404, body: "Not Found")
+      sendSimple(conn: conn, status: 404, body: "Not Found", keepAlive: keepAlive, onComplete: onComplete)
       return
     }
     let etag = "\"v\(appVersion)-\(data.count)\""
@@ -820,7 +1214,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
           "ETag": etag,
           "Cache-Control": "no-cache",
         ],
-        body: Data()
+        body: Data(),
+        keepAlive: keepAlive,
+        onComplete: onComplete
       )
       return
     }
@@ -834,7 +1230,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
         "ETag": etag,
       ],
       body: req.method == "HEAD" ? Data() : data,
-      overrideLength: req.method == "HEAD" ? data.count : nil
+      overrideLength: req.method == "HEAD" ? data.count : nil,
+      keepAlive: keepAlive,
+      onComplete: onComplete
     )
   }
 
@@ -844,6 +1242,10 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     case "js", "mjs": return "application/javascript; charset=utf-8"
     case "css": return "text/css; charset=utf-8"
     case "json": return "application/json; charset=utf-8"
+    case "webmanifest": return "application/manifest+json; charset=utf-8"
+    case "m3u8": return "application/vnd.apple.mpegurl; charset=utf-8"
+    case "ts": return "video/mp2t"
+    case "mp4", "m4s": return "video/mp4"
     case "svg": return "image/svg+xml"
     case "png": return "image/png"
     case "jpg", "jpeg": return "image/jpeg"
@@ -861,12 +1263,14 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
 
   // MARK: - HTTP Response Writer
 
-  private func sendSimple(conn: NWConnection, status: Int, body: String) {
+  private func sendSimple(conn: NWConnection, status: Int, body: String, keepAlive: Bool = false, onComplete: (() -> Void)? = nil) {
     sendResponse(
       conn: conn,
       status: status,
       headers: ["Content-Type": "text/plain; charset=utf-8"],
-      body: Data(body.utf8)
+      body: Data(body.utf8),
+      keepAlive: keepAlive,
+      onComplete: onComplete
     )
   }
 
@@ -875,7 +1279,9 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     status: Int,
     headers: [String: String],
     body: Data,
-    overrideLength: Int? = nil
+    overrideLength: Int? = nil,
+    keepAlive: Bool = false,
+    onComplete: (() -> Void)? = nil
   ) {
     var head = "HTTP/1.1 \(status) \(reasonPhrase(status))\r\n"
     for (k, v) in headers {
@@ -884,13 +1290,27 @@ final class LocalServer: NSObject, URLSessionDataDelegate {
     if status != 204 && status != 304 {
       head += "Content-Length: \(overrideLength ?? body.count)\r\n"
     }
-    head += "Connection: close\r\n\r\n"
+    if keepAlive {
+      head += "Connection: keep-alive\r\nKeep-Alive: timeout=20, max=128\r\n\r\n"
+    } else {
+      head += "Connection: close\r\n\r\n"
+    }
 
     var payload = Data(head.utf8)
     payload.append(body)
-    conn.send(content: payload, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
-      conn.cancel()
-    })
+    if keepAlive {
+      conn.send(content: payload, completion: .contentProcessed { error in
+        if error != nil {
+          conn.cancel()
+        } else {
+          onComplete?()
+        }
+      })
+    } else {
+      conn.send(content: payload, contentContext: .finalMessage, isComplete: true, completion: .contentProcessed { _ in
+        conn.cancel()
+      })
+    }
   }
 
   private func reasonPhrase(_ code: Int) -> String {

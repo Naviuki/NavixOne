@@ -14,8 +14,8 @@ const root = path.resolve(dir, '..', '..');
 // [тест, таймаут в минутах, переменные окружения]
 const SUITE = [
   ['bundle', 2], ['server', 5], ['launch', 5], ['features', 8], ['navigation', 10], ['watch', 10], ['pip', 8], ['sync', 8],
-  ['links', 6], ['auth', 10], ['offline', 8], ['party', 8], ['update', 8], ['touch', 8], ['nav', 8], ['player-touch', 8], ['push', 8], ['extras', 8], ['editors', 8], ['home-ux', 8], ['layout', 25], ['layout', 25, { ANIX_FONT_SCALE: '1.3' }],
-  ['layout', 25, { ANIX_LANDSCAPE: '1' }],
+  ['links', 6], ['auth', 10], ['offline', 8], ['party', 8], ['update', 8], ['touch', 8], ['nav', 8], ['player-touch', 8], ['push', 8], ['extras', 8], ['editors', 8], ['home-ux', 8], ['layout', 25], ['layout', 25, { NAVIX_FONT_SCALE: '1.3' }],
+  ['layout', 25, { NAVIX_LANDSCAPE: '1' }],
 ];
 const args = process.argv.slice(2);
 const opt = (name) => { const i = args.indexOf(name); return i >= 0 ? args[i + 1] : null; };
@@ -41,7 +41,7 @@ function runProc(cmd, argv, { env = {}, timeoutMs = 0, cwd = root } = {}) {
 
 // устройства: одно (ANDROID_SERIAL) или эмуляторы — запускаются, пока идёт сборка
 const single = process.env.ANDROID_SERIAL;
-const want = single ? 1 : Math.max(1, Math.min(Number(opt('--devices') || process.env.ANIX_DEVICES || 4), tests.length));
+const want = single ? 1 : Math.max(1, Math.min(Number(opt('--devices') || process.env.NAVIX_DEVICES || process.env.ANIX_DEVICES || 4), tests.length));
 const started = [];
 const devicesReady = single ? Promise.resolve([single]) : startEmulators(want, { started });
 devicesReady.catch(() => {}); // ошибка — ниже, после сборки
@@ -64,7 +64,7 @@ async function worker(serial) {
     const lbl = label(test);
     const t = Date.now();
     const tag = Object.keys(env).length ? Object.values(env).join('-') : '';
-    const r = await runProc(process.execPath, [path.join(dir, `${name}.mjs`)], { env: { ...env, ANDROID_SERIAL: serial, ANIX_SHOT_TAG: tag }, timeoutMs: minutes * 60000 });
+    const r = await runProc(process.execPath, [path.join(dir, `${name}.mjs`)], { env: { ...env, ANDROID_SERIAL: serial, NAVIX_SHOT_TAG: tag }, timeoutMs: minutes * 60000 });
     const lines = r.out.split('\n').map((l) => l.replace(/\r$/, ''));
     const fails = lines.filter((l) => l.startsWith('FAIL'));
     const skips = lines.filter((l) => l.startsWith('SKIP'));
@@ -85,7 +85,7 @@ await Promise.all(serials.map(async (serial) => {
   try {
     if (started.includes(serial) && !keep) adb('-s', serial, 'emu', 'kill');
     else await runProc(process.execPath, ['-e', "import('./android/test/_device.mjs').then(async (d) => { await d.ensureDevice(); process.exit(0); })"],
-      { env: { ANDROID_SERIAL: serial, ANIX_FONT_SCALE: '', ANIX_LANDSCAPE: '' }, timeoutMs: 60000 });
+      { env: { ANDROID_SERIAL: serial, NAVIX_FONT_SCALE: '', NAVIX_LANDSCAPE: '' }, timeoutMs: 60000 });
   } catch { /* устройство уже закрыто */ }
 }));
 

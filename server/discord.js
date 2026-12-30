@@ -16,7 +16,8 @@ const MIN_GAP_MS = 4000; // не чаще одного обновления в 4
 const TTL_MS = 3 * 60 * 1000; // окно подтверждает статус раз в минуту; пропало (закрыли вкладку) — статус убираем
 
 function pipePath(i) {
-  if (process.env.ANIX_DISCORD_PIPE) return `${process.env.ANIX_DISCORD_PIPE}-${i}`; // для тестов (test/discord.js)
+  const customPipe = process.env.NAVIX_DISCORD_PIPE || process.env.ANIX_DISCORD_PIPE;
+  if (customPipe) return `${customPipe}-${i}`; // для тестов (test/discord.js)
   if (process.platform === 'win32') return `\\\\?\\pipe\\discord-ipc-${i}`;
   const dir = process.env.XDG_RUNTIME_DIR || process.env.TMPDIR || process.env.TMP || process.env.TEMP || '/tmp';
   return path.join(dir.replace(/\/$/, ''), `discord-ipc-${i}`);
@@ -136,7 +137,7 @@ function probe() {
   return connectPipe().then((s) => { s.destroy(); return true; }, () => false);
 }
 
-const clientId = () => process.env.ANIX_DISCORD_CLIENT_ID || config.get('discord.clientId'); // переменная — для тестов
+const clientId = () => process.env.NAVIX_DISCORD_CLIENT_ID || process.env.ANIX_DISCORD_CLIENT_ID || config.get('discord.clientId'); // переменная — для тестов
 let presence = null; let ttl = null;
 const configured = () => !!clientId();
 

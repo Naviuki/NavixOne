@@ -211,6 +211,7 @@ async function main() {
     refreshNotifBadge();
     import('./quick-continue.js').then((m) => m.initQuickContinue()).catch(() => {});
     import('./quick-strip.js').then((m) => m.initQuickStrip()).catch(() => {});
+    import('./downloads/manager.js').then((m) => m.initDownloads()).catch(() => {});
     if (!prefs.get('ECONOMY_MODE') && !prefs.get('REDUCED_FX') && prefs.get('SEASON_MODE') !== 'off' && prefs.get('WINTER_MODE') !== 'off') {
       import('./winter.js').then((m) => m.initWinter()).catch(() => {});
     }

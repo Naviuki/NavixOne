@@ -1,5 +1,42 @@
 # История изменений NavixOne
 
+## [1.3.1] - 2026-12-28
+
+### Плеер (iOS и Android) и универсальный пропуск OP/ED
+- **Исправлены обрезка и сжатие видео на iOS/Android**: унифицирована геометрия контейнера `<video>` и `<canvas>` (`video-geometry.js`), отступы `safe-area-inset-*` применяются только к слою управления, учтены нестандартные соотношения сторон (SAR/DAR)
+- **Исправлено зависание картинки при идущем звуке на iOS**: добавлен сторож зависания кадров (`player-watchdog.js`) с мягким и жёстким восстановлением, безопасное ограничение скорости `<= 2.0x` на iOS, таймаут простоя при чтении запросов в `LocalServer.swift` и защита от отсутствия `window.anixartNative` в `ios/web/shim.js`
+- **Универсальное определение OP/ED**: каскадный резолвер L1 (нативные метки) → L2 (кросс-матчинг между озвучками с проверкой длительности и сдвига интро) → L3 (резервный AniSkip и соседние серии)
+- **Обновлён пресет «Мобильный комфорт»**: капсульная панель (95%), крупные кнопки `±10 с` и пауза по центру вместо дублирования внизу, толстая шкала перемотки под палец, быстрая кнопка скорости и тонкий прогресс-бар при скрытом интерфейсе
+
+### Парсеры, сервер и надёжность
+- **Исправлена ошибка запуска серий `Return 1#null 5#null` и `HTTP 418` у AniLibria**: добавлен приоритет IPv6 (`fetchPreferIPv6` с поддержкой HTTP-редиректов) для запросов к AniLibria/AniLiberty в `/parse`, `/fallback/episodes` и `/skip-marks`, резервные зеркала и понятные сообщения об ошибках
+- **Улучшен показ деталей ошибки запуска серии** (`episodes.js`): текст подробностей выводится отдельным абзацем
+- **Точный учёт лимитов**: подсчёт размера тела запроса в UTF-8 байтах в `cloud/sync/src/index.js` и восстановление размеров HLS-кэша из `content-length` после перезапуска `sw.js`
+- **Тестовый loopback-режим для `stream-recover.js`**: добавлена внутренняя опция `allowPrivateForTest` для `server.start` (не влияет на прод-защиту SSRF), а `test/stream-recover.js` и `test/hls-audio.js` теперь сами подгружают ленивый `/vendor/hls.min.js`
+
+### Менеджер загрузок, экспорт и исправления по всем платформам
+- **Подсистема офлайн-загрузок** (`public/js/downloads/*`, `screens/downloads.js`, раздел «Загрузки» в настройках, иконки `ic_download*.svg`): очередь загрузок с паузой/возобновлением, скоростью, прогресс-барами, параллельной многопоточной закачкой HLS/MP4-сегментов, обходом кэша `sw.js` (`x-navix-bypass-sw`) и потоковым воспроизведением офлайн-копий через `Blob.slice`
+- **Надёжный и потоковый экспорт файлов**:
+  - `manager.js` (`exportEpisode`) и `storage.js` (`assembleExportBlob`) теперь отклоняют незавершённые записи и сборки с отсутствующими сегментами — исключён экспорт битых/обрезанных файлов
+  - **Electron**: потоковый экспорт чанками по 4 МиБ (`downloads-export-start/chunk/finish/cancel`, `downloads-clear-all`) с атомарным переименованием `.part` и лимитом на устаревший `saveBlob`
+  - **iOS (`LocalServer.swift`, `WebViewController.swift`)**: потоковый приём `POST /__export` напрямую на диск (до 2 ГиБ, `Content-Length` и `chunked`), очередь `exportQueue` для `UIDocumentPickerViewController` без коллизий файлов, подтверждение `window.__anixSaved` и реальный подсчёт занятого места (`measureDirBytes`) вместе с APFS `volumeAvailableCapacityForImportantUsageKey`
+  - **Android (`LocalServer.kt`, `MainActivity.kt`)**: потоковый `POST /__export` на диск, очередь `exportPendingQueue` с сохранением через `ACTION_CREATE_DOCUMENT` (`REQ_EXPORT`) и реальный подсчёт занятого объёма `CacheStorage`
+- **Исправления iOS PiP и вёрстки**: добавлены стили `.ios-pip` (`ios/web/ios.css`), перехват `webkitpresentationmodechanged` и поддержка `webkitPresentationMode` (`ios/web/shim.js`, `public/js/player.js`); минимальная высота `.section-more` увеличена до `32px` для удобного нажатия пальцем
+- **Обновлён пресет плеера на гибридных ПК**: `isTouchFirst()` (`player-ui.js`) учитывает `(hover: none)`, чтобы ноутбуки с сенсорным экраном и мышью получали десктопный режим `pause-only`
+- **Актуализация тестов, CI и переименование под NavixOne**: в тестах и переменных окружения (`NAVIX_UPDATE_FEED`, `NAVIX_AVD`/`Navix_Test` с авто-откатом на `Anix_Test`, `NAVIX_FONT_SCALE`, `NAVIX_LANDSCAPE`, `NAVIX_DEVICES`, `NAVIX_SHOT_TAG`, `NAVIX_TEST_*`) выполнено переименование в `NavixOne`/`navix*`; обновлены проверки актуального UI Android (`profile` перед `ai`, видимость полей после переключения на «Логин и пароль», измерение `fullRootHeight` до клавиатуры, ожидание листа темы и настроек, тайминг двойного тапа в плеере, подсказка разрешения в `update.mjs`, популярные тайтлы с >6 озвучками в `navigation.mjs`); `cross-platform.js` добавлен в `test/run-all.js`, а в `skeleton-match.js`/`resume.js` включён `_failfast` и подробная диагностика ошибок в `hls-audio.js`; в `ios/test/player-ios.mjs` добавлены E2E-проверки PiP (`.ios-pip`), `__anixIosStorageInfo` и потокового экспорта `POST /__export`; задача `e2e-playwright` в `.github/workflows/ci.yml` приведена к фактическому прогону WebKit (без лишней установки Chromium)
+- **Android Foreground Service, вёрстка и имена**: добавлен лёгкий `DownloadService.kt` (`dataSync`) для удержания процесса при фоновом скачивании серий; исправлены высота мобильных вкладок `.tab`/`.tabbar > .icon-btn`/`.settings-tab` (минимум `32px`) и защита `--bottomnav-h` от записи `0px` в `layout.js`; `android:label` (Android) и `CFBundleDisplayName` (iOS) приведены к `NavixOne`, теги логов переименованы в `NavixServer`/`NavixWeb` (имя пакета `com.arigandores.anix` сохранено для совместимости обновлений)
+- **Исправления тестов и фикстур по итогам QA (1.3.1)**:
+  - Понятный значок загрузок (`ic_download`) вместо галочки-подноса при завершённых загрузках в шапке и списке серий; мгновенный `emit(true)` сразу после завершения (до экспорта/пересчёта диска) и обновление узлов прогресса/иконки без лишней перерисовки DOM на всех платформах (`manager.js`, `ui.js`, `episodes.js`, `app.css`)
+  - Бинарные MPEG-TS сегменты в `test/fixtures/hls-aac-lc` и `test/fixtures/hls-video` переведены в ASCII Base64 (`*.b64`) с общим загрузчиком `test/fixtures/_hls.js` и строгой проверкой пакетов (кратно 188 байтам, синхробайт `0x47`), чтобы текстовые/архивные конвейеры больше не повреждали `*.ts` как UTF-8
+  - `test/update.js`: вместо заблокированного `about:blank` используется локальный маршрут `http://127.0.0.1:<port>/blank`, добавлена проверка открытия веб-плеера и заглушки IPC (`deep-link-pending`, `downloads-storage-info`)
+  - `ios/test/player-ios.mjs`: исправлен формат мока `__anixIosStorageInfo` (`{ free, total, used }`), добавлен `serviceWorkers: 'block'` (чтобы Service Worker не перехватывал `/__export` мимо `page.route`) и поддержка `NAVIX_TEST_URL`
+  - `android/test/_device.mjs`: добавлено чтение `NAVIX_SHOT_TAG` (с откатом на `ANIX_SHOT_TAG`) и центрирование элемента при `tap()` (чтобы нажатия не попадали под фиксированный `.appbar` / `#bottomnav`)
+  - Устранены ложные сбои в `android/test/touch.mjs`, `navigation.mjs` (фокус поля поиска, выбор строки строго в активном экране, ожидание `depth === 3`), `extras.mjs` (центрирование «Тема оформления», закрытие зависшего листа, проверка открытия), а также `test/resume.js` и `test/update.js`
+  - Переменные окружения в `server/config.js` (`NAVIX_CONFIG`), `server/index.js` (`NAVIX_PACKAGED`), `android/app/build.gradle.kts` и `.github/workflows/release.yml` (`NAVIX_KEYSTORE*`), `electron/trt.js` (`NAVIX_TRT_*`) и `server/discord.js` (`NAVIX_DISCORD_*`) переведены на `NAVIX_*` с сохранением обратной совместимости по `ANIX_*` (сетевой заголовок `X-Anix-Token` намеренно оставлен без изменений для совместимости с `cloud/sync`)
+  - `electron/updater.js`, `public/js/screens/settings.js`, `public/js/update.js` и `test/update.js`: при сетевой ошибке проверки обновлений возвращается `error` (вместо ложного «Установлена последняя версия»), а в тесте добавлена заглушка IPC `open-external`
+  - `android/web/android.css`: убран лишний нижний отступ `#viewport` на вложенных экранах без нижнего меню (`comments`, `replies`, `watching`, `recommendations`, `collection-editor`) и при открытой клавиатуре — поле комментария теперь прилегает к нижнему краю
+  - `android/test/extras.mjs`: добавлено ожидание готовности Главной/Поиска перед проверкой `.voice-btn`, проверки «Динамики просмотра» обновлены под актуальный SVG area-график (`.wdyn-card`/`.wdyn-svg`/`.wdyn-dot`/`.wdyn-xlab`/`.wdyn-val`); удалён неиспользуемый снимок `public/assets/aistudio/image_68c9ee2d.png`
+
 ## [1.3.0] - 2026-12-20
 
 ### Стабильность и производительность

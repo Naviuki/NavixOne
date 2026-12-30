@@ -128,7 +128,7 @@ export default {
     if (req.method === 'POST') {
       if (Number(req.headers.get('Content-Length') || 0) > LIMITS.body) return json({ error: 'too large' }, 413);
       const text = await req.text();
-      if (text.length > LIMITS.body) return json({ error: 'too large' }, 413);
+      if (new TextEncoder().encode(text).byteLength > LIMITS.body) return json({ error: 'too large' }, 413);
       try { body = JSON.parse(text); } catch { return json({ error: 'bad json' }, 400); }
       pid = Number(body?.pid);
     } else pid = Number(url.searchParams.get('pid'));

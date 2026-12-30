@@ -46,16 +46,18 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
     private val staticCache = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
     val port: Int get() = lastPort
     @Volatile var googleConfig = "{}" // { apiKey, authDomain } — присылает shim.js (ключи из config.local.json)
+    @Volatile var exportDir: java.io.File? = null
+    @Volatile var onExportFile: ((java.io.File, String) -> Unit)? = null
     // /__relay — запрос куда угодно с любыми заголовками: сервер виден всем приложениям телефона, поэтому только с ключом,
     // который знает страница приложения (мост anixAndroid.relayKey); новый при каждом запуске
     val relayKey: String = Base64.encodeToString(ByteArray(24).also { java.security.SecureRandom().nextBytes(it) }, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
 
     private val http = OkHttpClient.Builder()
         .dispatcher(Dispatcher().apply {
-            maxRequests = 64
-            maxRequestsPerHost = 16
+            maxRequests = 96
+            maxRequestsPerHost = 24
         })
-        .connectionPool(ConnectionPool(16, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(32, 5, TimeUnit.MINUTES))
         .connectTimeout(15, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
@@ -131,7 +133,8 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
                 val out = s.getOutputStream()
                 var handled = 0
                 while (!stopped && handled < 128) {
-                    val req = try { readRequest(input) } catch (_: SocketTimeoutException) { null } ?: break
+                    val req = try { readRequest(input, out) } catch (_: SocketTimeoutException) { null } ?: break
+                    if (req.path == "/__export_handled") break
                     handled++
                     val wantsClose = req.headers["connection"]?.contains("close", ignoreCase = true) == true ||
                         req.proto.equals("HTTP/1.0", ignoreCase = true)
@@ -154,7 +157,95 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
         }
     }
 
-    private fun readRequest(input: InputStream): Req? {
+    private fun decodeExportName(rawHeader: String?): String {
+        val fallback = "episode.mp4"
+        if (rawHeader.isNullOrBlank()) return fallback
+        val decoded = try { URLDecoder.decode(rawHeader, "UTF-8") } catch (_: Exception) { rawHeader }
+        val base = decoded.replace('\\', '/').substringAfterLast('/').replace("\u0000", "").replace("\r", "").replace("\n", "").trim()
+        return if (base.isEmpty() || base == "." || base == "..") fallback else base.take(160)
+    }
+
+    private fun handleExportStream(input: InputStream, out: OutputStream, headers: Map<String, String>, proto: String): Req {
+        val done = Req("POST", "/__export_handled", proto, emptyMap(), headers, ByteArray(0))
+        if (headers["x-relay-key"] != relayKey) {
+            send(out, 403, "forbidden".toByteArray(), "text/plain")
+            out.flush()
+            return done
+        }
+        val dir = exportDir
+        val cb = onExportFile
+        if (dir == null || cb == null) {
+            send(out, 500, """{"ok":false,"error":"Export handler unavailable"}""".toByteArray(), JSON_TYPE)
+            out.flush()
+            return done
+        }
+        val name = decodeExportName(headers["x-export-name"])
+        val maxBody = 2L * 1024L * 1024L * 1024L
+        val isChunked = headers["transfer-encoding"]?.contains("chunked", ignoreCase = true) == true
+        val contentLength = headers["content-length"]?.toLongOrNull()
+        if (contentLength != null && (contentLength < 0L || contentLength > maxBody)) {
+            send(out, if (contentLength < 0L) 400 else 413, """{"ok":false,"error":"Invalid size"}""".toByteArray(), JSON_TYPE)
+            out.flush()
+            return done
+        }
+        val tmp = java.io.File.createTempFile("navix-exp-", ".tmp", dir)
+        var written = 0L
+        try {
+            tmp.outputStream().use { fos ->
+                val buf = ByteArray(64 * 1024)
+                if (isChunked) {
+                    while (true) {
+                        val sizeLine = buildString {
+                            while (true) {
+                                val c = input.read()
+                                if (c < 0) break
+                                if (c == '\n'.code) break
+                                if (c != '\r'.code) append(c.toChar())
+                            }
+                        }.substringBefore(';').trim()
+                        val sz = sizeLine.toIntOrNull(16) ?: throw IOException("bad chunk size")
+                        if (sz == 0) break
+                        var left = sz
+                        while (left > 0) {
+                            val n = input.read(buf, 0, minOf(buf.size, left))
+                            if (n < 0) throw IOException("unexpected EOF")
+                            written += n
+                            if (written > maxBody) throw IOException("too large")
+                            fos.write(buf, 0, n)
+                            left -= n
+                        }
+                        input.read(); input.read() // trailing CRLF
+                    }
+                } else {
+                    val target = contentLength ?: Long.MAX_VALUE
+                    while (written < target) {
+                        val want = minOf(buf.size.toLong(), target - written).toInt()
+                        val n = input.read(buf, 0, want)
+                        if (n < 0) break
+                        written += n
+                        if (written > maxBody) throw IOException("too large")
+                        fos.write(buf, 0, n)
+                    }
+                }
+            }
+            if (written <= 0L) {
+                tmp.delete()
+                send(out, 400, """{"ok":false,"error":"Empty export body"}""".toByteArray(), JSON_TYPE)
+                out.flush()
+                return done
+            }
+            cb(tmp, name)
+            send(out, 200, """{"ok":true,"pending":true}""".toByteArray(), JSON_TYPE)
+            out.flush()
+        } catch (e: Exception) {
+            tmp.delete()
+            send(out, 500, """{"ok":false,"error":"Upload failed"}""".toByteArray(), JSON_TYPE)
+            out.flush()
+        }
+        return done
+    }
+
+    private fun readRequest(input: InputStream, out: OutputStream): Req? {
         val head = ByteArrayOutputStream()
         var last4 = 0
         while (true) {
@@ -173,6 +264,11 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
         for (line in lines.drop(1)) {
             val i = line.indexOf(':')
             if (i > 0) headers[line.substring(0, i).trim().lowercase()] = line.substring(i + 1).trim()
+        }
+        val targetPre = parts[1].substringBefore('?')
+        val pathPre = try { URLDecoder.decode(targetPre, "UTF-8") } catch (_: IllegalArgumentException) { return null }
+        if (parts[0].equals("POST", ignoreCase = true) && pathPre == "/__export") {
+            return handleExportStream(input, out, headers, proto)
         }
         val len = headers["content-length"]?.toIntOrNull() ?: 0
         if (len < 0 || len > 16 * 1024 * 1024) return null
@@ -308,7 +404,11 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
         if (isHead) b.head()
         if (referer.isNotEmpty()) b.header("Referer", referer)
         if (cookie.isNotEmpty()) b.header("Cookie", cookie)
-        req.headers["range"]?.let { b.header("Range", it) }
+        val targetIsM3u8 = Regex("\\.m3u8(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(targetHttp.encodedPath + (targetHttp.encodedQuery?.let { "?$it" } ?: ""))
+        if (!targetIsM3u8) {
+            req.headers["range"]?.let { b.header("Range", it) }
+            req.headers["if-range"]?.let { b.header("If-Range", it) }
+        }
         // обрыв соединения или 5xx от узла — повтор (как в server/index.js)
         var r: okhttp3.Response? = null
         for (attempt in 0..STREAM_RETRY_MS.size) {
@@ -324,12 +424,17 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
         }
         r!!.use { r ->
             val ctype = r.header("Content-Type") ?: ""
+            val hasEncoding = !r.header("Content-Encoding").isNullOrEmpty()
             val finalUrl = r.request.url
             val pathAndQuery = finalUrl.encodedPath + (finalUrl.encodedQuery?.let { "?$it" } ?: "")
+            val corsExpose = listOf(
+                "Access-Control-Allow-Origin" to "*",
+                "Access-Control-Expose-Headers" to "Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified",
+            )
             if (isHead) {
-                val hs = ArrayList<Pair<String, String>>()
-                hs.add("Access-Control-Allow-Origin" to "*")
+                val hs = ArrayList<Pair<String, String>>(corsExpose)
                 for (h in listOf("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag")) {
+                    if (h == "Content-Length" && hasEncoding) continue
                     r.header(h)?.let { hs.add(h to it) }
                 }
                 return writeHead(out, r.code, hs)
@@ -338,15 +443,16 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
             if (Regex("mpegurl", RegexOption.IGNORE_CASE).containsMatchIn(ctype) ||
                 Regex("\\.m3u8(\\?|$)", RegexOption.IGNORE_CASE).containsMatchIn(pathAndQuery)) {
                 val text = r.body.string().removePrefix("\uFEFF")
+                val plStatus = if (r.code == 206) 200 else r.code
                 if (text.startsWith("#EXTM3U")) {
                     val body = rewritePlaylist(text, finalUrl.toString(), referer, ua, cookie).toByteArray()
-                    return send(out, r.code, body, "application/vnd.apple.mpegurl", listOf("Access-Control-Allow-Origin" to "*"))
+                    return send(out, plStatus, body, "application/vnd.apple.mpegurl", corsExpose)
                 }
-                return send(out, r.code, text.toByteArray(), ctype.ifEmpty { "text/plain" })
+                return send(out, plStatus, text.toByteArray(), ctype.ifEmpty { "text/plain" }, corsExpose)
             }
-            val hs = ArrayList<Pair<String, String>>()
-            hs.add("Access-Control-Allow-Origin" to "*")
+            val hs = ArrayList<Pair<String, String>>(corsExpose)
             for (h in listOf("Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag")) {
+                if (h == "Content-Length" && hasEncoding) continue
                 r.header(h)?.let { hs.add(h to it) }
             }
             writeHead(out, r.code, hs)
@@ -427,7 +533,7 @@ class LocalServer(private val assets: AssetManager, private val appVersion: Stri
     }
 
     companion object {
-        private const val TAG = "AnixServer"
+        private const val TAG = "NavixServer"
         private val PORTS = 38371..38380
         private const val JSON_TYPE = "application/json; charset=utf-8"
         // Встроенный плеер: тот же User-Agent, что у server/index.js (PLAYER_UA)

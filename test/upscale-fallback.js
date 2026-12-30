@@ -3,7 +3,7 @@
 //   driver — GeForce со старым драйвером (CUDA 13 не запускается): подсказка «обновите драйвер», работа на WebGPU
 //   gtx    — GeForce без тензорных ядер (GTX 10, compute capability 6.1): ускорения нет, работа на WebGPU
 //   amd    — нет NVIDIA (AMD / Intel): WebGPU на программном адаптере SwiftShader, ускорение не показывается
-//   hang   — anix-trt не отвечает: через ANIX_TRT_PROBE_MS считается недоступной, улучшение не ждёт её вечно
+//   hang   — anix-trt не отвечает: через NAVIX_TRT_PROBE_MS считается недоступной, улучшение не ждёт её вечно
 //   nof16  — видеокарта без shader-f16 (часть AMD / Intel): модели в f32 на настоящей видеокарте и на живой серии
 //   radeon — встроенная AMD Radeon (если включён гибридный режим видеокарт; иначе пропуск)
 // Запуск: electron test/upscale-fallback.js — все сценарии по очереди, каждый своим процессом Electron
@@ -54,9 +54,9 @@ if (!mode) {
 }
 
 const C = CASES[mode];
-process.env.ANIX_TRT_PROBE = typeof C.probe === 'string' ? C.probe : JSON.stringify(C.probe);
-process.env.ANIX_GPU_NVIDIA = C.nvidia;
-if (C.probeMs) process.env.ANIX_TRT_PROBE_MS = String(C.probeMs);
+process.env.NAVIX_TRT_PROBE = typeof C.probe === 'string' ? C.probe : JSON.stringify(C.probe);
+process.env.NAVIX_GPU_NVIDIA = C.nvidia;
+if (C.probeMs) process.env.NAVIX_TRT_PROBE_MS = String(C.probeMs);
 const { app, BrowserWindow, ipcMain } = require('electron');
 if (C.lowPower) app.commandLine.appendSwitch('force_low_power_gpu');
 if (C.swiftshader) { app.commandLine.appendSwitch('use-webgpu-adapter', 'swiftshader'); app.commandLine.appendSwitch('enable-unsafe-swiftshader'); app.commandLine.appendSwitch('enable-unsafe-webgpu'); }

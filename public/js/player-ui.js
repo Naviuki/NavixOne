@@ -95,7 +95,7 @@ const VALID_TAP = new Set(PLAYER_TAP_ACTIONS.map(([k]) => k));
 const VALID_DIM = new Set(PLAYER_DIM_LEVELS.map(([k]) => k));
 const BUTTON_KEYS = PLAYER_BUTTON_META.map(([k]) => k);
 
-const isTouchFirst = () => MOBILE || touch;
+const isTouchFirst = () => MOBILE || (touch && matchMedia('(hover: none)').matches);
 
 function desktopBase() {
   return {
@@ -128,21 +128,21 @@ function desktopBase() {
 
 function mobileBase() {
   return {
-    scale: 85,
-    centerMode: 'off',
-    bottomLayout: 'classic',
+    scale: 95,
+    centerMode: 'seek',
+    bottomLayout: 'mobile',
     topStyle: 'compact',
     chipsPos: 'top-center',
     seekPos: 'above',
-    seekHeight: 'normal',
+    seekHeight: 'thick',
     tapAction: 'toggle-hud',
     hideDelay: 3000,
     dimLevel: 'soft',
-    miniProgress: false,
+    miniProgress: true,
     buttons: {
       prevNext: true,
-      seekStep: true,
-      speedBtn: false,
+      seekStep: false,
+      speedBtn: true,
       volume: false,
       lock: true,
       fit: true,
@@ -160,7 +160,7 @@ export const PLAYER_PRESETS = [
     id: 'auto',
     name: 'Авто (под устройство)',
     short: 'Авто',
-    desc: 'Компактный мобильный плеер (85%) на телефоне, классический плеер на ПК',
+    desc: 'Капсульный мобильный плеер с центральным управлением на телефоне и классический на ПК',
     build: () => (isTouchFirst() ? mobileBase() : desktopBase()),
   },
   {
@@ -218,8 +218,15 @@ export const PLAYER_PRESETS = [
     id: 'mobile',
     name: 'Мобильный комфорт',
     short: 'Мобильный',
-    desc: 'Компактная строка управления (85%), шкала над кнопками, ±10 с, замок и скрытие по тапу',
-    build: () => mobileBase(),
+    desc: 'Без лишних рамок, чистая шапка, пред./след. серия и пауза по центру, распределённая нижняя панель и скорость',
+    build: () => {
+      const base = mobileBase();
+      return {
+        ...base,
+        centerMode: 'transport',
+        buttons: { ...base.buttons, mini: false },
+      };
+    },
   },
   {
     id: 'cinema',

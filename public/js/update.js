@@ -143,7 +143,7 @@ export async function startupUpdateCheck() {
   } catch { /* без тоста */ }
   let info;
   try { info = await checkUpdate(); } catch { return; } // нет сети или GitHub — молча, до следующего запуска
-  if (!info.version || prefs.get('UPDATE_SKIP_VERSION') === info.version) return;
+  if (!info || info.error || !info.version || prefs.get('UPDATE_SKIP_VERSION') === info.version) return;
   await whenFree();
   if (offered !== info.version) updateDialog(info); // уже открывали из настроек — второй раз не предлагаем
 }

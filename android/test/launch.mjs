@@ -15,7 +15,7 @@ else {
   check('постеры каталога загрузились', !!(await until(`(() => { const im = [...document.querySelectorAll('.release-row img')].filter((i) => i.getBoundingClientRect().top < innerHeight).slice(0, 3); return im.length >= 2 && im.every((i) => i.complete && i.naturalWidth > 0); })()`, 15000)));
 }
 const nav = await js(`[...document.querySelectorAll('#bottomnav .nav-item')].filter((b) => b.getClientRects().length).map((b) => b.dataset.tab)`);
-check('нижнее меню: 5 вкладок, без AI', JSON.stringify(nav) === JSON.stringify(['home', 'discover', 'bookmarks', 'feed', 'profile']), nav);
+check('нижнее меню: 6 вкладок (включая AI)', JSON.stringify(nav) === JSON.stringify(['home', 'discover', 'bookmarks', 'feed', 'profile', 'ai']), nav);
 check('боковое меню (рельс) на телефоне скрыто', await js(`!document.getElementById('rail').getClientRects().length || getComputedStyle(document.getElementById('rail')).display === 'none'`));
 check('html.android и мост на месте', await js(`document.documentElement.classList.contains('android') && !!window.anixartNative && typeof navigator.share === 'function'`));
 const w = await windowState();

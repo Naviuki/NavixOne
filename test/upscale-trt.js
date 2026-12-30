@@ -2,15 +2,15 @@
 // Ускорение NVIDIA (TensorRT, electron/trt.js + trt/anix-trt.exe) в плеере на реальной серии: тяжёлая модель
 // через TensorRT, плавность, переключатель «Ускорение NVIDIA», цепочка TensorRT + ArtCNN для 4K, закрытие.
 // Нужны NVIDIA RTX, собранный trt/bin/anix-trt.exe (node trt/build.js) и библиотеки TensorRT: по умолчанию —
-// из SDK в trt/sdk (ANIX_TRT_DLLS переопределяет). Без них тест пропускается («UPSCALE-TRT SKIP»).
+// из SDK в trt/sdk (NAVIX_TRT_DLLS переопределяет). Без них тест пропускается («UPSCALE-TRT SKIP»).
 // Окно — offscreen с 60 к/с (в скрытом окне браузер рисует раз в секунду). Аккаунт Anixart не затрагивается.
 const { app, BrowserWindow, ipcMain } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const ROOT = path.join(__dirname, '..');
-process.env.ANIX_TRT_DLLS = process.env.ANIX_TRT_DLLS || path.join(ROOT, 'trt', 'sdk', 'TensorRT-RTX-1.7.1.116', 'bin');
+process.env.NAVIX_TRT_DLLS = process.env.NAVIX_TRT_DLLS || process.env.ANIX_TRT_DLLS || path.join(ROOT, 'trt', 'sdk', 'TensorRT-RTX-1.7.1.116', 'bin');
 // движки TensorRT собираются по секунде-две на модель и размер: кэш общий между прогонами (профиль у теста свой)
-process.env.ANIX_TRT_CACHE = process.env.ANIX_TRT_CACHE || path.join(require('os').tmpdir(), 'anix-trt-test-cache');
+process.env.NAVIX_TRT_CACHE = process.env.NAVIX_TRT_CACHE || process.env.ANIX_TRT_CACHE || path.join(require('os').tmpdir(), 'navix-trt-test-cache');
 const { start } = require('../server');
 require('../electron/trt').register(ipcMain);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));

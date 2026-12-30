@@ -21,6 +21,7 @@
 //     - защита статичных субтитров и интерфейса + узкий шлюз Zero-Half-Ghosting.
 import { prefs } from './store.js';
 import { has, MOBILE } from './platform.js';
+import { computeVideoBox, applyCanvasBox } from './video-geometry.js';
 
 export const FG_MODES = ['off', 'auto', 'x2', '60', 'display'];
 export const FG_MODE_LABEL = {
@@ -1199,48 +1200,33 @@ export function createFrameGen({
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
 
+  let cachedDar = 0;
   function updateStageSize() {
     cachedStageW = stage.clientWidth;
     cachedStageH = stage.clientHeight;
+    lastPlacedKey = '';
   }
   function layout() {
-    const sw = cachedStageW || stage.clientWidth;
-    const sh = cachedStageH || stage.clientHeight;
-    const vw = video.videoWidth;
-    const vh = video.videoHeight;
-    if (!sw || !sh || !vw || !vh) return null;
-    const fitMode = video.style.objectFit || 'contain';
-    let w = sw;
-    let hh = sh;
-    let left = 0;
-    let top = 0;
-    if (fitMode === 'contain') {
-      const k = Math.min(sw / vw, sh / vh);
-      w = vw * k;
-      hh = vh * k;
-      left = (sw - w) / 2;
-      top = (sh - hh) / 2;
-    } else if (fitMode === 'cover') {
-      const k = Math.max(sw / vw, sh / vh);
-      w = vw * k;
-      hh = vh * k;
-      left = (sw - w) / 2;
-      top = (sh - hh) / 2;
-    }
     const dpr = Math.min(window.devicePixelRatio || 1, MOBILE ? 2 : 2.5);
-    return { left, top, w, h: hh, pw: Math.max(2, Math.round(w * dpr)), ph: Math.max(2, Math.round(hh * dpr)), fitMode };
+    const box = computeVideoBox({
+      stageW: cachedStageW || stage.clientWidth,
+      stageH: cachedStageH || stage.clientHeight,
+      videoW: video.videoWidth,
+      videoH: video.videoHeight,
+      dar: cachedDar,
+      fit: video.style.objectFit || 'contain',
+      dpr,
+    });
+    return box ? { ...box, fitMode: box.fit } : null;
   }
 
   function placeCanvas() {
     const l = layout();
     if (!l) return false;
-    const pKey = `${Math.round(l.left)}:${Math.round(l.top)}:${Math.round(l.w)}:${Math.round(l.h)}:${l.pw}:${l.ph}:${l.fitMode}`;
+    const pKey = `${Math.round(l.left)}:${Math.round(l.top)}:${Math.round(l.w)}:${Math.round(l.h)}:${l.pw}:${l.ph}:${l.fitMode}:${l.dar.toFixed(3)}`;
     if (pKey !== lastPlacedKey) {
       lastPlacedKey = pKey;
-      canvas.style.left = `${l.left}px`;
-      canvas.style.top = `${l.top}px`;
-      canvas.style.width = `${l.w}px`;
-      canvas.style.height = `${l.h}px`;
+      applyCanvasBox(canvas, l, l.fitMode);
       if (canvas.width !== l.pw || canvas.height !== l.ph) {
         canvas.width = l.pw;
         canvas.height = l.ph;
@@ -1972,17 +1958,21 @@ export function createFrameGen({
   }
 
   let roRaf = 0;
-  const ro = new ResizeObserver(() => {
+  const onGeoEvent = () => {
     if (roRaf || destroyed) return;
     roRaf = requestAnimationFrame(() => {
       roRaf = 0;
       if (destroyed) return;
       updateStageSize();
-      lastPlacedKey = '';
       if (mode !== 'off' && framesCount >= 2 && !holdOriginal) drawInterpolated(video.paused ? 1.0 : 0.5);
     });
-  });
+  };
+  const ro = new ResizeObserver(onGeoEvent);
   ro.observe(stage);
+  window.addEventListener('resize', onGeoEvent, { passive: true });
+  window.addEventListener('orientationchange', onGeoEvent, { passive: true });
+  window.addEventListener('viewport-orientation-changed', onGeoEvent);
+  video.addEventListener('resize', onGeoEvent);
   updateStageSize();
 
   const onResetEvent = () => resetBuffers();
@@ -2034,7 +2024,9 @@ export function createFrameGen({
       if (holdOriginal || mode === 'off') hide();
       else if (framesCount >= 2) drawInterpolated(1.0);
     },
-    relayout() {
+    relayout(opts) {
+      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      updateStageSize();
       if (mode !== 'off' && framesCount >= 2 && !holdOriginal) drawInterpolated(video.paused ? 1.0 : 0.5);
     },
     pushFrame(sourceEl, mediaTime) {
@@ -2045,6 +2037,10 @@ export function createFrameGen({
       destroyed = true;
       stopLoops();
       ro.disconnect();
+      window.removeEventListener('resize', onGeoEvent);
+      window.removeEventListener('orientationchange', onGeoEvent);
+      window.removeEventListener('viewport-orientation-changed', onGeoEvent);
+      video.removeEventListener('resize', onGeoEvent);
       for (const ev of RESET_EVENTS) video.removeEventListener(ev, onResetEvent);
       video.removeEventListener('pause', onPause);
       video.removeEventListener('play', onPlay);

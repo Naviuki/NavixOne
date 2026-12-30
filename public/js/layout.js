@@ -598,7 +598,8 @@ export function measureBars() {
     dockExtra = Math.ceil(bot + 10);
   }
   const totalBn = bnH + dockExtra;
-  if (totalBn !== lastBnH) {
+  const usesBottomBar = nav === 'bottom' || nav === 'dock' || nav === 'capsule';
+  if ((totalBn > 0 || !usesBottomBar) && totalBn !== lastBnH) {
     lastBnH = totalBn;
     root.style.setProperty('--bottomnav-h', `${totalBn}px`);
   }

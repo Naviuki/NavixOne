@@ -1,4 +1,5 @@
 'use strict';
+require('./_failfast'); // упал — сразу FAIL, без ожидания таймаута 10 мин
 // Скелетон ↔ контент: для каждого экрана снимок во время загрузки (ответы API задержаны) и после,
 // склеенные рядом в одну картинку skm-<экран>.png. Запуск: npx electron test/skeleton-match.js [папка] [экран…]
 const { app, BrowserWindow } = require('electron');
@@ -23,14 +24,20 @@ app.whenReady().then(async () => {
   await new Promise((ok) => { win.webContents.once('did-finish-load', ok); win.webContents.reload(); });
   await sleep(3500);
   const A = (expr) => js(`(async () => { const { A } = await import('/js/api.js'); return ${expr}; })()`);
-  const chans = (await A('A.channels(0, { permission: null, is_blog: null, is_subscribed: null, sort: 1 })')).content;
+  const chans = ((await A('A.channels(0, { permission: null, is_blog: null, is_subscribed: null, sort: 1 })')) || {}).content || [];
+  if (!chans.length) {
+    console.log('SKIP [skeleton-match] API не вернул каналы (сеть/таймаут)');
+    srv.server.close();
+    app.exit(0);
+    return;
+  }
   const channel = chans.find((c) => !c.is_blog) || chans[0];
-  const article = ((await A(`A.channelArticles(${channel.id}, 0)`)).content || [])[0];
-  const collection = ((await A('A.collections(0, -1, 1, 1)')).content || [])[0];
-  const rel = (await A('A.release(21, true)')).release;
+  const article = ((await A(`A.channelArticles(${channel.id}, 0)`))?.content || [])[0];
+  const collection = ((await A('A.collections(0, -1, 1, 1)'))?.content || [])[0];
+  const rel = (await A('A.release(21, true)'))?.release || { id: 21, title_ru: 'Релиз', comments: [] };
   const comment = (rel.comments || []).find((c) => c.reply_count > 0) || (rel.comments || [])[0];
-  const type = ((await A('A.types(21)')).types || [])[0];
-  const sources = type ? ((await A(`A.sources(21, ${type.id})`)).sources || []) : [];
+  const type = ((await A('A.types(21)'))?.types || [])[0];
+  const sources = type ? ((await A(`A.sources(21, ${type.id})`))?.sources || []) : [];
 
   const P = (o) => JSON.stringify(o);
   const screens = [

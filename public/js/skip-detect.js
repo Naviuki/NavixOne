@@ -6,11 +6,13 @@ const OP_RE = /(?:^|[\s\[\(\-_:])(?:op|opening|op\s*\d|intro\s+song|theme\s+song
 const ED_RE = /(?:^|[\s\[\(\-_:])(?:ed|ending|ed\s*\d|outro\s+song|credits?|end\s+theme|эндинг|титры|концовк[а-я]*)(?:$|[\s\]\)\-_:0-9])/i;
 const LYRIC_RE = /(?:[♪♫♬♩]|karaoke|romaji|lyrics?|song|песн|караоке)/i;
 
-function usableRange(start, end) {
+function usableRange(start, end, duration = 0) {
   const a = Number(start);
   const b = Number(end);
-  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b - a < 2) return null;
-  return { start: Math.round(a * 10) / 10, end: Math.round(b * 10) / 10 };
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b <= a || b - a < 2) return null;
+  const d = Number(duration);
+  if (Number.isFinite(d) && d > 60 && b > d + 2) return null;
+  return { start: Math.round(a * 10) / 10, end: Math.round((d > 60 ? Math.min(d, b) : b) * 10) / 10 };
 }
 
 function mergeClusters(items, maxGap = 15) {
@@ -30,7 +32,7 @@ function mergeClusters(items, maxGap = 15) {
   return out;
 }
 
-function pickBestCluster(clusters, minDur, maxDur, minCount = 1) {
+function pickBestCluster(clusters, minDur, maxDur, minCount = 1, duration = 0) {
   const valid = clusters.filter((cl) => {
     const len = cl.end - cl.start;
     return cl.count >= minCount && len >= minDur && len <= maxDur;
@@ -41,7 +43,7 @@ function pickBestCluster(clusters, minDur, maxDur, minCount = 1) {
     const db = Math.abs((b.end - b.start) - 90);
     return (da - b.count * 2) - (db - a.count * 2);
   });
-  return usableRange(valid[0].start, valid[0].end);
+  return usableRange(valid[0].start, valid[0].end, duration);
 }
 
 // Анализ загруженных субтитров (<video>.textTracks) по тегам, стилям и музыкальным кластерам (♪/♫/♬)
@@ -74,11 +76,11 @@ export function analyzeTextTrackCues(cues, duration = 0) {
     if (LYRIC_RE.test(meta)) lyricCues.push(c);
   }
 
-  let opening = pickBestCluster(mergeClusters(opTagged.filter((c) => c.start < opCeil), 18), 45, 160, 1);
-  let ending = pickBestCluster(mergeClusters(edTagged.filter((c) => c.start >= edFloor), 18), 40, 180, 1);
+  let opening = pickBestCluster(mergeClusters(opTagged.filter((c) => c.start < opCeil), 18), 45, 160, 1, d);
+  let ending = pickBestCluster(mergeClusters(edTagged.filter((c) => c.start >= edFloor), 18), 40, 180, 1, d);
 
-  if (!opening) opening = pickBestCluster(mergeClusters(lyricCues, 15).filter((cl) => cl.start < opCeil), 55, 130, 3);
-  if (!ending) ending = pickBestCluster(mergeClusters(lyricCues, 15).filter((cl) => cl.start >= edFloor), 50, 145, 3);
+  if (!opening) opening = pickBestCluster(mergeClusters(lyricCues, 15).filter((cl) => cl.start < opCeil), 55, 130, 3, d);
+  if (!ending) ending = pickBestCluster(mergeClusters(lyricCues, 15).filter((cl) => cl.start >= edFloor), 50, 145, 3, d);
 
   return (opening || ending) ? { opening, ending } : null;
 }

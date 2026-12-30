@@ -68,6 +68,8 @@ class MainActivity : Activity() {
     private var session: MediaSession? = null
     private var fileCallback: android.webkit.ValueCallback<Array<Uri>>? = null // выбор файла для страницы
     private var saveText: String? = null // файл, который страница сохраняет (экспорт закладок), — до выбора места
+    private var exportPendingFile: File? = null
+    private val exportPendingQueue = ArrayDeque<Pair<File, String>>()
     private var imeShown = false // клавиатура открыта: странице — убрать нижнее меню (shim.js __anixIme)
     private var cutout = Insets.NONE // вырез камеры в плеере: видео под ним, кнопки страница отодвигает (shim.js)
     private var isResumed = false
@@ -219,8 +221,40 @@ class MainActivity : Activity() {
                 windowManager.addCrossWindowBlurEnabledListener(mainExecutor, listener)
             } catch (_: Exception) {}
         }
+        server.exportDir = cacheDir
+        server.onExportFile = { file, name -> runOnUiThread { queueBinaryExport(file, name) } }
         val port = server.ensureRunning()
         web.loadUrl("http://127.0.0.1:$port/")
+    }
+
+    private fun queueBinaryExport(file: File, name: String) {
+        if (exportPendingFile != null || saveText != null) {
+            exportPendingQueue.addLast(file to name)
+            return
+        }
+        exportPendingFile = file
+        val mime = if (name.endsWith(".ts", true)) "video/mp2t" else "video/mp4"
+        @Suppress("DEPRECATION")
+        try {
+            startActivityForResult(
+                Intent(Intent.ACTION_CREATE_DOCUMENT)
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType(mime)
+                    .putExtra(Intent.EXTRA_TITLE, name),
+                REQ_EXPORT
+            )
+        } catch (_: Exception) {
+            file.delete()
+            exportPendingFile = null
+            js("window.__anixSaved && __anixSaved(false)")
+            flushNextBinaryExport()
+        }
+    }
+
+    private fun flushNextBinaryExport() {
+        if (exportPendingFile != null || saveText != null || exportPendingQueue.isEmpty()) return
+        val (file, name) = exportPendingQueue.removeFirst()
+        queueBinaryExport(file, name)
     }
 
     // MIUI/HyperOS: разрешено ли создавать ярлыки (MIUIOP 10017, «Ярлыки на рабочем столе»). Не Xiaomi или не
@@ -261,12 +295,35 @@ class MainActivity : Activity() {
     @Deprecated("startActivityForResult — без androidx")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
+        if (code == REQ_EXPORT) {
+            val file = exportPendingFile; exportPendingFile = null
+            val uri = data?.data
+            if (result == RESULT_OK && file != null && uri != null) {
+                Thread {
+                    val ok = try {
+                        contentResolver.openOutputStream(uri)?.use { out ->
+                            file.inputStream().use { inp -> inp.copyTo(out, 64 * 1024) }
+                        } != null
+                    } catch (_: Exception) { false } finally { file.delete() }
+                    runOnUiThread {
+                        js("window.__anixSaved && __anixSaved($ok)")
+                        flushNextBinaryExport()
+                    }
+                }.start()
+            } else {
+                file?.delete()
+                js("window.__anixSaved && __anixSaved(false)")
+                flushNextBinaryExport()
+            }
+            return
+        }
         if (code == REQ_SAVE) {
             val text = saveText; saveText = null
             val ok = result == RESULT_OK && text != null && data?.data != null && try {
                 contentResolver.openOutputStream(data.data!!)?.use { it.write(text.toByteArray()) } != null
             } catch (_: Exception) { false }
             js("window.__anixSaved && __anixSaved($ok)")
+            flushNextBinaryExport()
             return
         }
         if (code == REQ_FILE) { fileCallback?.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(result, data)); fileCallback = null; return }
@@ -584,9 +641,15 @@ class MainActivity : Activity() {
             catch (_: Exception) { try { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkg)) } catch (_: Exception) {} }
         }
 
-        // Запись страницы в журнал телефона (adb logcat -s AnixWeb): возможности WebView, сбои — для диагностики
+        // Запись страницы в журнал телефона (adb logcat -s NavixWeb): возможности WebView, сбои — для диагностики
         @JavascriptInterface
-        fun log(msg: String) { android.util.Log.i("AnixWeb", msg.take(500)) }
+        fun log(msg: String) { android.util.Log.i("NavixWeb", msg.take(500)) }
+
+        // Фоновый сервис загрузок (DownloadService.kt): включается, пока очередь активно качает серии
+        @JavascriptInterface
+        fun setDownloadForeground(active: Boolean, text: String) {
+            DownloadService.setActive(this@MainActivity, active, text)
+        }
 
         // Отклик вибрацией (platform.js haptic): long — меню по долгому нажатию, tap — голос, оценка
         @JavascriptInterface
@@ -664,6 +727,18 @@ class MainActivity : Activity() {
                     .putExtra(Intent.EXTRA_TITLE, name), REQ_SAVE)
             } catch (_: Exception) { saveText = null; js("window.__anixSaved && __anixSaved(false)") }
         }
+
+        // Реальное свободное место на устройстве для менеджера загрузок
+        @JavascriptInterface
+        fun downloadsStorageInfo(): String = try {
+            val st = android.os.StatFs(filesDir.absolutePath)
+            val free = st.availableBytes.coerceAtLeast(0L)
+            val total = st.totalBytes.coerceAtLeast(0L)
+            fun dirSize(f: File): Long = if (f.isDirectory) (f.listFiles() ?: emptyArray()).sumOf { dirSize(it) } else f.length()
+            val used = dirSize(File(dataDir, "app_webview/Default/Service Worker/CacheStorage"))
+                .coerceAtLeast(0L)
+            JSONObject().put("free", free).put("total", total).put("used", used).toString()
+        } catch (_: Exception) { "null" }
 
         // Кнопка «Картинка в картинке» в плеере
         @JavascriptInterface
@@ -806,6 +881,7 @@ private const val REQ_NOTIFY = 7
 private const val REQ_VOICE = 8
 private const val REQ_FILE = 9
 private const val REQ_SAVE = 10
+private const val REQ_EXPORT = 11
 private val ICONS = mapOf("default" to ".IconDefault", "light" to ".IconLight", "carmine" to ".IconCarmine")
 
 // Локальный сервер — один на процесс: живёт, пока жив процесс (вход через Google в браузере ждёт ответа и тогда,

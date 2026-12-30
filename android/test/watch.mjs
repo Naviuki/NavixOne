@@ -52,10 +52,11 @@ screenshot('watch-player');
 
 // Тап по видео: кнопки показываются и прячутся, серия не встаёт на паузу
 await until(`document.querySelector('.player-overlay').classList.contains('idle')`, 8000);
-await tap('.player-stage', { after: 900 });
+await tap('.player-stage', { after: 450 });
 check('тап по видео — кнопки видны, серия идёт', await js(`!document.querySelector('.player-overlay').classList.contains('idle') && !document.querySelector('.player-overlay video').paused`));
-// кнопки сами прячутся через 2,5 с — второй тап сразу, пока они видны (снимок — потом)
-await tap('.player-stage', { after: 600 });
+// кнопки сами прячутся через 2,5 с — второй тап сразу, пока они ещё видны
+if (await js(`document.querySelector('.player-overlay').classList.contains('idle')`)) await tap('.player-stage', { after: 250 });
+await tap('.player-stage', { after: 450 });
 check('второй тап — кнопки спрятались, серия идёт', await js(`document.querySelector('.player-overlay').classList.contains('idle') && !document.querySelector('.player-overlay video').paused`));
 await tap('.player-stage', { after: 600 });
 screenshot('watch-controls');
@@ -68,12 +69,12 @@ if (playBtn) {
   check('кнопка — пауза', await js(`document.querySelector('.player-overlay video').paused`));
   w = await windowState();
   check('на паузе экран может гаснуть', !w.keepScreenOn, w);
-  check('на паузе — круглая ▶ посреди экрана', await js(`(() => { const b = document.querySelector('.p-center'); return !!b && b.getClientRects().length > 0 && getComputedStyle(b).visibility !== 'hidden' && Number(getComputedStyle(b).opacity) > 0.5; })()`));
-  await tap('.p-center', { after: 1200 });
+  check('на паузе — круглая ▶ посреди экрана', await js(`(() => { const b = document.querySelector('.p-center.show') || document.querySelector('.p-center-hud:not([hidden]):not(.blocked) .p-ch-main'); return !!b && b.getClientRects().length > 0 && getComputedStyle(b).visibility !== 'hidden' && Number(getComputedStyle(b).opacity) > 0.5; })()`));
+  await tap('.p-center.show, .p-center-hud:not([hidden]):not(.blocked) .p-ch-main', { after: 1200 });
   check('▶ — серия снова идёт', await js(`!document.querySelector('.player-overlay video').paused`));
 }
-// На телефоне нет ползунка громкости (кнопки телефона) и «во весь экран» (плеер и так на весь экран)
-check('на панели нет громкости и «во весь экран»', await js(`!document.querySelector('.player-controls .vol') && ![...document.querySelectorAll('.player-controls button')].some((b) => /Во весь экран/.test(b.title))`));
+// На телефоне нет видимого ползунка громкости (кнопки телефона) и «во весь экран» (плеер и так на весь экран)
+check('на панели нет громкости и «во весь экран»', await js(`(() => { const vol = document.querySelector('.player-controls .vol'); const volVis = vol && !vol.hidden && vol.getClientRects().length > 0; const fs = [...document.querySelectorAll('.player-controls button')].some((b) => !b.hidden && b.getClientRects().length > 0 && /Во весь экран/.test(b.title)); return !volVis && !fs; })()`));
 
 // Мини-плеер: «Свернуть» — вертикаль, полосы на месте, серия идёт, каталог листается; тап — снова на весь экран
 await tap('.player-stage', { after: 700 });
@@ -96,6 +97,32 @@ w = await windowState();
 check('тап по мини-плееру — снова на весь экран, горизонталь', await js(`!document.querySelector('.player-overlay').classList.contains('mini')`) && w.landscape && !w.statusBarVisible, w);
 
 await sleep(3000);
+// Проверка меток OP/ED на полосе перемотки (корректные границы 0..100%, без выхода за край)
+const checkSkipSegs = () => js(`(() => {
+  const segs = [...document.querySelectorAll('.player-controls .seek .seg')];
+  const bad = [];
+  for (const el of segs) {
+    const l = parseFloat(el.style.left);
+    const w = parseFloat(el.style.width);
+    if (!Number.isFinite(l) || !Number.isFinite(w) || l < -0.1 || w <= 0 || l + w > 100.5) bad.push({ kind: el.dataset.kind, l, w });
+  }
+  return { count: segs.length, kinds: segs.map((e) => e.dataset.kind), bad };
+})()`);
+const segs0 = await checkSkipSegs();
+check('метки OP/ED (если есть) — в границах 0..100% полосы', segs0.bad.length === 0, segs0);
+// Переключение озвучки прямо в плеере (если доступно >= 2 озвучек): проверка отсутствия сбоев и валидных меток
+const hasDubBtn = await js(`!!document.querySelector('.player-top .dub-btn, .player-top [data-menu="dub"]')`);
+if (voices > 1 && hasDubBtn) {
+  await tap('.player-stage', { after: 600 });
+  await tap('.player-top .dub-btn, .player-top [data-menu="dub"]', { after: 600 });
+  const altDubCount = await js(`${REAL('.player-menu .pm-opt, .pop-item')}`);
+  if (altDubCount > 1) {
+    await tap('.player-menu .pm-opt, .pop-item', { index: 1, after: 1500 });
+    await until(`(() => { const v = document.querySelector('.player-overlay video'); return v && v.readyState >= 2; })()`, 25000);
+    const segs1 = await checkSkipSegs();
+    check('после смены озвучки в плеере: метки OP/ED валидны', segs1.bad.length === 0, segs1);
+  }
+}
 const pos = await js(`document.querySelector('.player-overlay video').currentTime`);
 
 // «Назад» закрывает плеер: вертикаль, полосы на месте, на экране серий — «остановились на …»

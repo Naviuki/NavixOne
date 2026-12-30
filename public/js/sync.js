@@ -238,13 +238,29 @@ function schedule(ms) {
   clearTimeout(timer); timerAt = at;
   timer = setTimeout(() => { timer = null; flush(); }, ms);
 }
-let pushing = null; let again = false;
+let pushing = null; let again = false; let againKeepalive = false;
 export function flush(opts) {
-  if (pushing) { again = true; return pushing; }
+  if (pushing) {
+    again = true;
+    if (opts?.keepalive) {
+      againKeepalive = true;
+      return pushing.then(() => (again ? flush({ keepalive: true }) : undefined));
+    }
+    return pushing;
+  }
   pushing = push(opts).then(() => { fails = 0; }, () => {
     if (!enabled()) return;
     fails++; schedule(Math.min(T('retryMax'), T('retry') * 2 ** (fails - 1))); // сеть или сервер — позже, реже и реже
-  }).finally(() => { pushing = null; if (again) { again = false; schedule(T('quick')); } });
+  }).finally(() => {
+    pushing = null;
+    if (again) {
+      const ka = againKeepalive;
+      again = false;
+      againKeepalive = false;
+      if (ka) flush({ keepalive: true });
+      else schedule(T('quick'));
+    }
+  });
   return pushing;
 }
 async function push({ keepalive = false } = {}) {
@@ -291,6 +307,7 @@ async function push({ keepalive = false } = {}) {
     const releases = {};
     for (const p of batch) releases[p.r] = p.rec;
     await request('POST', '/v1/push', { pid, releases }, keepalive);
+    if (auth.profileId !== pid) return; // сменили аккаунт, пока шёл запрос
     remember(pid, releases);
     if (releases['0']) {
       lastUiSyncAt = Date.now();

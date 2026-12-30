@@ -65,6 +65,9 @@ final class WebViewController: UIViewController,
     let verStamp = "\(shortVer)-\(buildVer)"
 
     let srv = LocalServer(wwwRoot: wwwRoot, appVersion: verStamp)
+    srv.onExportFile = { [weak self] tempUrl in
+      self?.presentExportPicker(tempUrl: tempUrl)
+    }
     self.server = srv
 
     setupWebView(relayKey: srv.relayKey, nativeVersion: shortVer)
@@ -108,15 +111,20 @@ final class WebViewController: UIViewController,
     let keyLiteral = relayKey.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
     let verLiteral = nativeVersion.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "'", with: "\\'")
     let reduceTrans = UIAccessibility.isReduceTransparencyEnabled ? "true" : "false"
+    let storageJSON = readStorageInfoJSON()
     let bootstrapJS = """
       window.__ANIX_IOS_KEY__ = '\(keyLiteral)';
       window.__ANIX_IOS_VERSION__ = '\(verLiteral)';
       window.__ANIX_REDUCE_TRANSPARENCY__ = \(reduceTrans);
       window.__ANIX_SYSTEM_GLASS__ = !\(reduceTrans);
+      window.__anixIosStorageInfo = \(storageJSON);
       window.anixIOS = {
         relayKey: function() { return window.__ANIX_IOS_KEY__; },
         nativeVersion: function() { return window.__ANIX_IOS_VERSION__ || ''; },
         reduceTransparency: function() { return !!window.__ANIX_REDUCE_TRANSPARENCY__; },
+        refreshStorageInfo: function() {
+          try { window.webkit.messageHandlers.anixIOS.postMessage({ cmd: 'refreshStorageInfo', payload: {} }); } catch (_) {}
+        },
         post: function(cmd, payload) {
           try { window.webkit.messageHandlers.anixIOS.postMessage({ cmd: cmd, payload: payload || {} }); } catch (_) {}
         }
@@ -262,6 +270,7 @@ final class WebViewController: UIViewController,
           } else {
             settled = true
             self.recoveryRetries = 0
+            wv.evaluateJavaScript("window.__anixResume && window.__anixResume()", completionHandler: nil)
           }
         }
       }
@@ -412,6 +421,8 @@ final class WebViewController: UIViewController,
       saveFile(name: name, text: text)
     case "clearWebCache":
       clearWebCache()
+    case "refreshStorageInfo":
+      evalJS("window.__anixIosStorageInfo = \(readStorageInfoJSON());")
     case "socialAuth":
       let id = payload["id"] as? Int ?? 0
       let req = (payload["req"] as? [String: Any]) ?? [:]
@@ -500,29 +511,82 @@ final class WebViewController: UIViewController,
     present(ac, animated: true)
   }
 
+  private var exportQueue: [URL] = []
+
+  private func measureDirBytes(_ url: URL) -> Int64 {
+    let fm = FileManager.default
+    var total: Int64 = 0
+    guard let e = fm.enumerator(at: url, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey], options: [.skipsHiddenFiles]) else { return 0 }
+    for case let item as URL in e {
+      if let rv = try? item.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]), rv.isRegularFile == true {
+        total += Int64(max(0, rv.fileSize ?? 0))
+      }
+    }
+    return total
+  }
+
+  private func readStorageInfoJSON() -> String {
+    let homeURL = URL(fileURLWithPath: NSHomeDirectory(), isDirectory: true)
+    var freeBytes: Int64 = -1
+    var totalBytes: Int64 = -1
+    if let vals = try? homeURL.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeTotalCapacityKey]) {
+      if let avail = vals.volumeAvailableCapacityForImportantUsage { freeBytes = max(0, avail) }
+      if let cap = vals.volumeTotalCapacity { totalBytes = Int64(max(0, cap)) }
+    }
+    if freeBytes < 0 || totalBytes < 0 {
+      if let attrs = try? FileManager.default.attributesOfFileSystem(forPath: NSHomeDirectory()) {
+        if freeBytes < 0, let f = attrs[.systemFreeSize] as? NSNumber { freeBytes = max(0, f.int64Value) }
+        if totalBytes < 0, let t = attrs[.systemSize] as? NSNumber { totalBytes = max(0, t.int64Value) }
+      }
+    }
+    if freeBytes < 0 { return "null" }
+    let usedBytes = measureDirBytes(homeURL.appendingPathComponent("Library/WebKit", isDirectory: true))
+      + measureDirBytes(homeURL.appendingPathComponent("Library/Caches", isDirectory: true))
+    let totalPart = totalBytes > 0 ? "\(totalBytes)" : "null"
+    return "{\"free\":\(freeBytes),\"total\":\(totalPart),\"used\":\(usedBytes)}"
+  }
+
+  private func presentExportPicker(tempUrl: URL) {
+    if presentedViewController != nil || exportTempURL != nil {
+      exportQueue.append(tempUrl)
+      return
+    }
+    exportTempURL = tempUrl
+    let picker = UIDocumentPickerViewController(forExporting: [tempUrl], asCopy: true)
+    picker.delegate = self
+    present(picker, animated: true)
+  }
+
   private func saveFile(name: String, text: String) {
     let rawBase = (name.replacingOccurrences(of: "\\", with: "/") as NSString).lastPathComponent
-    let safeName = (rawBase.isEmpty || rawBase == "." || rawBase == "..") ? "anix-export.json" : rawBase
-    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(safeName)
+    let stem = (rawBase.isEmpty || rawBase == "." || rawBase == "..") ? "navix-export.json" : rawBase
+    let unique = "\(String(UUID().uuidString.prefix(8)))-\(stem)"
+    let tmp = FileManager.default.temporaryDirectory.appendingPathComponent(unique)
     do {
       try text.write(to: tmp, atomically: true, encoding: .utf8)
-      exportTempURL = tmp
-      let picker = UIDocumentPickerViewController(forExporting: [tmp], asCopy: true)
-      picker.delegate = self
-      present(picker, animated: true)
+      presentExportPicker(tempUrl: tmp)
     } catch {
+      try? FileManager.default.removeItem(at: tmp)
       evalJS("window.__anixSaved && window.__anixSaved(false)")
     }
+  }
+
+  private func flushNextExportIfNeeded() {
+    guard !exportQueue.isEmpty, presentedViewController == nil, exportTempURL == nil else { return }
+    let next = exportQueue.removeFirst()
+    presentExportPicker(tempUrl: next)
   }
 
   func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
     cleanupExportTemp()
     evalJS("window.__anixSaved && window.__anixSaved(true)")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.flushNextExportIfNeeded() }
   }
 
   func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
     cleanupExportTemp()
     evalJS("window.__anixSaved && window.__anixSaved(false)")
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in self?.flushNextExportIfNeeded() }
   }
 
   private func cleanupExportTemp() {

@@ -19,6 +19,7 @@ import { MODELS, LEVELS, TIERS, TIER_LABEL, SECOND, styled, tierOf, autoList, mo
 import { native, trtStatus, trtInstall, trtEnabled, trtUsable, gpuKey, benchDone, measuredMs, learn } from './bench.js';
 import { createNativeProbe } from './native.js';
 import { prefs } from '../store.js';
+import { computeVideoBox, applyCanvasBox } from '../video-geometry.js';
 
 export { TIERS, TIER_LABEL, MODELS, modelName } from './catalog.js';
 export { SHARPNESS, SHARP_LABEL } from './catalog.js';
@@ -143,26 +144,25 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     onChange: () => { if (!destroyed && mode !== 'off') onChange(status); }, // класс сменится — onFrame пересоберёт
   });
 
-  // --- Геометрия: прямоугольник картинки внутри stage (object-fit: contain) ---
-  let stageW = 0; let stageH = 0; let lastPlacedKey = '';
+  // --- Геометрия: прямоугольник картинки внутри stage (contain / cover / fill + DAR) ---
+  let stageW = 0; let stageH = 0; let cachedDar = 0; let lastPlacedKey = '';
   const syncStageSize = () => { stageW = stage.clientWidth; stageH = stage.clientHeight; lastPlacedKey = ''; };
   function layout() {
-    const sw = stageW || stage.clientWidth; const sh = stageH || stage.clientHeight;
-    const vw = video.videoWidth; const vh = video.videoHeight;
-    if (!sw || !sh || !vw || !vh) return null;
-    const k = Math.min(sw / vw, sh / vh);
-    const w = vw * k; const hh = vh * k;
-    const dpr = window.devicePixelRatio || 1;
-    return { left: (sw - w) / 2, top: (sh - hh) / 2, w, h: hh, pw: Math.round(w * dpr), ph: Math.round(hh * dpr) };
+    return computeVideoBox({
+      stageW: stageW || stage.clientWidth,
+      stageH: stageH || stage.clientHeight,
+      videoW: video.videoWidth,
+      videoH: video.videoHeight,
+      dar: cachedDar,
+      fit: video.style.objectFit || 'contain',
+      dpr: window.devicePixelRatio || 1,
+    });
   }
   function placeCanvas(l) {
-    const pk = `${Math.round(l.left)}:${Math.round(l.top)}:${Math.round(l.w)}:${Math.round(l.h)}:${l.pw}:${l.ph}`;
+    const pk = `${Math.round(l.left)}:${Math.round(l.top)}:${Math.round(l.w)}:${Math.round(l.h)}:${l.pw}:${l.ph}:${l.fit}:${l.dar.toFixed(3)}`;
     if (pk === lastPlacedKey) return;
     lastPlacedKey = pk;
-    canvas.style.left = `${l.left}px`;
-    canvas.style.top = `${l.top}px`;
-    canvas.style.width = `${l.w}px`;
-    canvas.style.height = `${l.h}px`;
+    applyCanvasBox(canvas, l, l.fit);
     if (canvas.width !== l.pw || canvas.height !== l.ph) { canvas.width = l.pw; canvas.height = l.ph; }
   }
 
@@ -597,7 +597,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
   }
 
   let roRaf = 0;
-  const ro = new ResizeObserver(() => {
+  const onGeoEvent = () => {
     if (roRaf || destroyed) return;
     roRaf = requestAnimationFrame(() => {
       roRaf = 0;
@@ -605,12 +605,17 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       syncStageSize();
       if (mode !== 'off') { if (!rvfc) startLoop(); renderNow(); }
     });
-  });
+  };
+  const ro = new ResizeObserver(onGeoEvent);
   ro.observe(stage);
+  window.addEventListener('resize', onGeoEvent, { passive: true });
+  window.addEventListener('orientationchange', onGeoEvent, { passive: true });
+  window.addEventListener('viewport-orientation-changed', onGeoEvent);
+  video.addEventListener('resize', onGeoEvent);
   syncStageSize();
   video.addEventListener('loadedmetadata', onSource);
   function resetCap() { autoCap = 0; capAt = 0; upAt = 0; checkAt = 0; backoff = UP_WAIT; clearTimeout(retryTimer); retryTimer = 0; }
-  function onSource() { samples = []; lastMedia = 0; resetCap(); if (mode !== 'off') update(); }
+  function onSource() { samples = []; lastMedia = 0; syncStageSize(); resetCap(); if (mode !== 'off') update(); }
   function onSeek(ev) {
     samples = []; overloadSince = 0; calmUntil = performance.now() + CALM;
     // Перемотка на паузе: перерисовываем новый кадр сразу (включая TensorRT, иначе в st.last остаётся прежний кадр)
@@ -684,7 +689,11 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     },
     // размер области сменился не от окна (мини-плеер свернули/развернули): слой ставим по новому размеру сразу,
     // до отрисовки — иначе до следующего кадра видео он мелькает в старом месте
-    relayout() { renderNow(); },
+    relayout(opts) {
+      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      syncStageSize();
+      renderNow();
+    },
     setHoldOriginal(v) { holdOriginal = v; if (v || !stages.length) canvas.hidden = true; else renderNow(); },
     // для меню: сколько уровень займёт при текущем исходнике. load: 'ok' — с запасом, 'heavy' — успевает, но
     // видеокарта почти без запаса, 'no' — не успеет (кадры будут пропадать), null — ещё не знаем
@@ -696,7 +705,12 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
       return { load: loadOf(ms), ms, model: modelName(id), cls: n.cls, srcH: n.srcH };
     },
     destroy() {
-      destroyed = true; stopLoop(); ro.disconnect(); video.removeEventListener('loadedmetadata', onSource);
+      destroyed = true; stopLoop(); ro.disconnect();
+      window.removeEventListener('resize', onGeoEvent);
+      window.removeEventListener('orientationchange', onGeoEvent);
+      window.removeEventListener('viewport-orientation-changed', onGeoEvent);
+      video.removeEventListener('resize', onGeoEvent);
+      video.removeEventListener('loadedmetadata', onSource);
       for (const ev of CALM_EVENTS) video.removeEventListener(ev, onSeek);
       clearStages(); probe.destroy(); clearTimeout(retryTimer); if (presenter) presenter.destroy(); canvas.remove();
     },

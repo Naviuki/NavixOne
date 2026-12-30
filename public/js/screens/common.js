@@ -5,6 +5,7 @@ import { A, auth, prefetchRelease, dropPrefetchedRelease, patchCachedRelease } f
 import { t, tp } from '../store.js';
 import { navigate, switchTab } from '../router.js';
 import { partyEntryButton } from '../party/ui.js';
+import { downloadsEntryButton } from '../downloads/ui.js';
 import { haptic, touch, APP_NAME } from '../platform.js';
 
 export function openExternal(url) {
@@ -411,6 +412,7 @@ export function mainToolbar({ hint = t('search_bar_text'), onSearch } = {}) {
     h('div', { class: 'grow' }),
     h('div', { class: 'actions' },
       partyEntryButton(), // «Смотреть вместе» (party/ui.js)
+      downloadsEntryButton(), // «Загрузки» (скрыта, пока нет активных или скачанных серий)
       notifButton(),
       iconButton('ic_settings', t('settings') !== 'settings' ? t('settings') : 'Настройки', () => navigate('settings')),
       headerAvatarButton()));

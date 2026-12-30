@@ -6,6 +6,7 @@
 //  /discord/* — статус «Смотрит …» в Discord (discord.js)
 //  остальное  — статический фронтенд из public/
 const http = require('http');
+const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const net = require('net');
@@ -17,7 +18,7 @@ const { URL } = require('url');
 try { dns.setDefaultResultOrder('ipv4first'); } catch (_) { /* старая версия Node */ }
 const { apiHeaders, setCodecProfile, syncServerTime, VERSION_CODE } = require('./sign');
 const { parse } = require('./parsers');
-const { findFallbackEpisodes, lookupExternalSkipMarksDetailed } = require('./parsers/fallback');
+const { findFallbackEpisodes, lookupExternalSkipMarksDetailed, setLibriaRequest } = require('./parsers/fallback');
 const social = require('./social');
 const config = require('./config');
 const ai = require('./ai');
@@ -127,7 +128,11 @@ function isPrivateOrReservedIp(ipRaw) {
   return false;
 }
 
-async function validateOutboundUrl(raw) {
+const DNS_CACHE_TTL_MS = 30000;
+const DNS_CACHE_MAX = 256;
+const dnsValidationCache = new Map(); // host -> { ok: boolean, ts: number }
+
+async function validateOutboundUrl(raw, allowPrivate = false) {
   let u;
   try { u = new URL(String(raw || '').trim()); } catch {
     throw Object.assign(new Error('Invalid URL'), { statusCode: 400 });
@@ -139,34 +144,52 @@ async function validateOutboundUrl(raw) {
     throw Object.assign(new Error('URL credentials are not allowed'), { statusCode: 400 });
   }
   const host = (u.hostname || '').toLowerCase().replace(/^\[|\]$/g, '').replace(/\.$/, '');
-  if (!host || METADATA_HOSTS.has(host) || host.endsWith('.localhost') || host.endsWith('.internal')) {
+  if (!host || (!allowPrivate && (METADATA_HOSTS.has(host) || host.endsWith('.localhost') || host.endsWith('.internal')))) {
     throw Object.assign(new Error('Forbidden target host'), { statusCode: 403 });
   }
   if (net.isIP(host)) {
-    if (isPrivateOrReservedIp(host)) {
+    if (!allowPrivate && isPrivateOrReservedIp(host)) {
       throw Object.assign(new Error('Forbidden private or reserved IP'), { statusCode: 403 });
+    }
+    return u;
+  }
+  if (allowPrivate) return u;
+  const now = Date.now();
+  const cached = dnsValidationCache.get(host);
+  if (cached && now - cached.ts < DNS_CACHE_TTL_MS) {
+    if (!cached.ok) {
+      throw Object.assign(new Error('Target resolves to private or reserved IP'), { statusCode: 403 });
     }
     return u;
   }
   const addrs = await dns.promises.lookup(host, { all: true }).catch(() => []);
   if (!addrs.length) return u;
+  let ok = true;
   for (const a of addrs) {
     if (isPrivateOrReservedIp(a.address)) {
-      throw Object.assign(new Error('Target resolves to private or reserved IP'), { statusCode: 403 });
+      ok = false;
+      break;
     }
+  }
+  if (dnsValidationCache.size >= DNS_CACHE_MAX) {
+    dnsValidationCache.delete(dnsValidationCache.keys().next().value);
+  }
+  dnsValidationCache.set(host, { ok, ts: now });
+  if (!ok) {
+    throw Object.assign(new Error('Target resolves to private or reserved IP'), { statusCode: 403 });
   }
   return u;
 }
 
-async function fetchSafe(rawUrl, init = {}, maxRedirects = 5) {
-  let cur = (await validateOutboundUrl(rawUrl)).toString();
+async function fetchSafe(rawUrl, init = {}, maxRedirects = 5, allowPrivate = false) {
+  let cur = (await validateOutboundUrl(rawUrl, allowPrivate)).toString();
   for (let hop = 0; hop <= maxRedirects; hop++) {
     const r = await fetch(cur, { ...init, redirect: 'manual' });
     if (r.status >= 300 && r.status < 400) {
       const loc = r.headers.get('location');
       try { await r.body?.cancel(); } catch { /* ignore */ }
       if (!loc || hop === maxRedirects) return r;
-      cur = (await validateOutboundUrl(new URL(loc, cur).toString())).toString();
+      cur = (await validateOutboundUrl(new URL(loc, cur).toString(), allowPrivate)).toString();
       continue;
     }
     return r;
@@ -435,11 +458,76 @@ async function handleProbe(req, res, url) {
   }
 }
 
+function fetchPreferIPv6(urlStr, opts = {}, redirectsLeft = 3) {
+  const headers = {
+    'User-Agent': opts.ua || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'application/json, text/html, */*',
+    'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+    'Accept-Encoding': 'identity',
+    ...(opts.headers || {}),
+  };
+  return new Promise((resolve, reject) => {
+    let u;
+    try { u = new URL(urlStr); } catch (e) { return reject(e); }
+    const req = https.request({
+      hostname: u.hostname,
+      port: u.port || 443,
+      path: u.pathname + u.search,
+      family: 6,
+      method: 'GET',
+      timeout: 8000,
+      headers: { ...headers, Connection: 'close' },
+    }, (resp) => {
+      const st = resp.statusCode || 0;
+      const loc = resp.headers.location;
+      if (loc && (st === 301 || st === 302 || st === 303 || st === 307 || st === 308) && redirectsLeft > 0) {
+        resp.resume();
+        let nextUrl;
+        try { nextUrl = new URL(loc, u).toString(); } catch (e) { return reject(e); }
+        return resolve(fetchPreferIPv6(nextUrl, opts, redirectsLeft - 1));
+      }
+      const chunks = [];
+      resp.on('data', (c) => chunks.push(c));
+      resp.on('end', () => {
+        const bodyText = Buffer.concat(chunks).toString('utf8');
+        resolve({
+          ok: st >= 200 && st < 300,
+          status: st,
+          text: async () => bodyText,
+          json: async () => JSON.parse(bodyText),
+        });
+      });
+    });
+    req.on('error', reject);
+    req.on('timeout', () => req.destroy(new Error('Timeout')));
+    req.end();
+  });
+}
+
+async function libriaRequest(urlStr, opts = {}) {
+  try {
+    const r6 = await fetchPreferIPv6(urlStr, opts);
+    if (r6.ok) return r6;
+    if (r6.status !== 418 && r6.status !== 429 && r6.status < 500) return r6;
+  } catch { /* IPv6 unavailable on this host — fall back to default fetch */ }
+  const headers = {
+    'User-Agent': opts.ua || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+    Accept: 'application/json, text/html, */*',
+    'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
+    ...(opts.headers || {}),
+  };
+  return fetch(urlStr, { headers, signal: AbortSignal.timeout(10000) });
+}
+setLibriaRequest(libriaRequest);
+
 async function handleParse(req, res, url) {
   const target = url.searchParams.get('url');
   if (!target) return sendJson(res, 400, { error: 'url required' });
   try {
-    const result = await parse(target, { sibnetUserAgent: url.searchParams.get('sibnet_ua') || '' });
+    const result = await parse(target, {
+      sibnetUserAgent: url.searchParams.get('sibnet_ua') || '',
+      libriaRequest,
+    });
     sendJson(res, 200, result);
   } catch (e) {
     sendJson(res, 200, { error: String(e && e.message || e), playback: {}, download: {} });
@@ -462,6 +550,14 @@ async function handleFallbackEpisodes(req, res, url) {
 
 async function handleSkipMarks(req, res, url) {
   try {
+    let otherDubs = [];
+    const rawPeers = url.searchParams.get('peer_skips');
+    if (rawPeers && rawPeers.length <= 4096) {
+      try {
+        const parsed = JSON.parse(rawPeers);
+        if (Array.isArray(parsed)) otherDubs = parsed.slice(0, 6);
+      } catch { otherDubs = []; }
+    }
     const data = await lookupExternalSkipMarksDetailed({
       title: url.searchParams.get('title') || '',
       orig: url.searchParams.get('orig') || '',
@@ -485,6 +581,7 @@ async function handleSkipMarks(req, res, url) {
       audioOpEnd: url.searchParams.get('audio_op_end'),
       audioEdStart: url.searchParams.get('audio_ed_start'),
       audioEdEnd: url.searchParams.get('audio_ed_end'),
+      otherDubs,
     });
     sendJson(res, 200, data);
   } catch (e) {
@@ -504,6 +601,13 @@ function streamUrl(u, p) {
   return s;
 }
 
+const STREAM_CORS_HEADERS = Object.freeze({
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Expose-Headers': 'Content-Range, Content-Length, Accept-Ranges, ETag, Last-Modified',
+});
+const STREAM_FORWARD_HEADERS = ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag'];
+const M3U8_PATH_RE = /\.m3u8(\?|$)/i;
+
 function rewritePlaylist(text, base, p) {
   const abs = (u) => new URL(u, base).toString();
   return text.split(/\r?\n/).map((line) => {
@@ -516,11 +620,11 @@ function rewritePlaylist(text, base, p) {
   }).join('\n');
 }
 
-async function handleStream(req, res, url) {
+async function handleStream(req, res, url, allowPrivate = false) {
   const target = url.searchParams.get('url');
   if (!target) return send(res, 400, 'url required');
   let valid;
-  try { valid = await validateOutboundUrl(target); } catch (e) {
+  try { valid = await validateOutboundUrl(target, allowPrivate); } catch (e) {
     return send(res, e.statusCode || 400, e.message || 'invalid url');
   }
   const safeTarget = valid.toString();
@@ -533,20 +637,29 @@ async function handleStream(req, res, url) {
   const headers = { 'User-Agent': p.ua || PLAYER_UA };
   if (p.referer) headers.Referer = p.referer;
   if (p.cookie) headers.Cookie = p.cookie;
-  if (req.headers.range) headers.Range = cleanHeaderVal(req.headers.range);
+  const targetIsM3u8 = /\.m3u8(\?|$)/i.test(valid.pathname + valid.search);
+  if (req.headers.range && !targetIsM3u8) headers.Range = cleanHeaderVal(req.headers.range);
+  if (req.headers['if-range'] && !targetIsM3u8) headers['If-Range'] = cleanHeaderVal(req.headers['if-range']);
   headers['Accept-Encoding'] = 'identity'; // fetch иначе распакует gzip и content-length разойдётся с телом
   // Узлы CDN (Kodik — p12/p13.solodcdn.com…) временами подвисают посреди сегмента: без своего таймаута hls.js ждал
   // до 120 с (maxLoadTimeMs), и видео стояло. Тишина дольше STREAM_IDLE_MS — обрываем, клиент повторит запрос
   const ac = new AbortController();
   let timer = null;
+  let retryTimer = null;
+  let cancelRetry = null;
   const idle = () => { clearTimeout(timer); timer = setTimeout(() => ac.abort(new Error('upstream idle')), STREAM_IDLE_MS); };
-  res.on('close', () => { clearTimeout(timer); ac.abort(); }); // ответ отдан или клиент ушёл
+  res.on('close', () => {
+    clearTimeout(timer);
+    clearTimeout(retryTimer);
+    if (cancelRetry) { cancelRetry(); cancelRetry = null; }
+    ac.abort();
+  }); // ответ отдан или клиент ушёл
   let r;
   for (let attempt = 0; ; attempt++) {
     const last = attempt >= RETRY_DELAYS.length;
     idle();
     try {
-      r = await fetchSafe(safeTarget, { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers, signal: ac.signal });
+      r = await fetchSafe(safeTarget, { method: req.method === 'HEAD' ? 'HEAD' : 'GET', headers, signal: ac.signal }, 5, allowPrivate);
       if (last || r.status < 500) break;
       logError({ path: '/stream', host: valid.host, status: r.status, retry: attempt + 1 });
       r.body?.cancel().catch(() => {});
@@ -559,34 +672,50 @@ async function handleStream(req, res, url) {
       if (last) throw e;
       logError({ path: '/stream', host: valid.host, error: String(e && e.message || e), cause: String(e && e.cause && e.cause.code || ''), retry: attempt + 1 });
     }
-    await new Promise((ok) => setTimeout(ok, RETRY_DELAYS[attempt]));
+    if (res.destroyed) return;
+    await new Promise((ok) => {
+      cancelRetry = ok;
+      retryTimer = setTimeout(() => { cancelRetry = null; ok(); }, RETRY_DELAYS[attempt]);
+    });
+    if (res.destroyed) return;
   }
   const ctype = r.headers.get('content-type') || '';
   const finalUrl = r.url || safeTarget;
+  const corsHeaders = STREAM_CORS_HEADERS;
   if (req.method === 'HEAD') {
-    const out = {};
-    for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+    const out = { ...corsHeaders };
+    for (const h of STREAM_FORWARD_HEADERS) {
       const v = r.headers.get(h);
       if (v) out[h] = v;
     }
+    if (r.headers.get('content-encoding')) delete out['content-length'];
     clearTimeout(timer);
     r.body?.cancel().catch(() => {});
     res.writeHead(r.status, out);
     return res.end();
   }
   // Kodik отдаёт «…:hls:manifest.m3u8» с Content-Type video/MP2T, поэтому смотрим и на путь
-  if (/mpegurl/i.test(ctype) || /\.m3u8(\?|$)/i.test(new URL(finalUrl).pathname + new URL(finalUrl).search)) {
+  let finalIsM3u8 = false;
+  if (!/mpegurl/i.test(ctype)) {
+    try {
+      const fu = new URL(finalUrl);
+      finalIsM3u8 = M3U8_PATH_RE.test(fu.pathname + fu.search);
+    } catch { finalIsM3u8 = false; }
+  }
+  if (/mpegurl/i.test(ctype) || finalIsM3u8) {
     const text = (await r.text()).replace(/^\uFEFF/, '');
     clearTimeout(timer);
+    const plStatus = r.status === 206 ? 200 : r.status;
     if (text.startsWith('#EXTM3U')) {
-      return send(res, r.status, rewritePlaylist(text, finalUrl, p), {
+      return send(res, plStatus, rewritePlaylist(text, finalUrl, p), {
+        ...corsHeaders,
         'Content-Type': 'application/vnd.apple.mpegurl',
       });
     }
-    return send(res, r.status, text, { 'Content-Type': ctype || 'text/plain' });
+    return send(res, plStatus, text, { ...corsHeaders, 'Content-Type': ctype || 'text/plain' });
   }
-  const out = {};
-  for (const h of ['content-type', 'content-length', 'content-range', 'accept-ranges', 'last-modified', 'etag']) {
+  const out = { ...corsHeaders };
+  for (const h of STREAM_FORWARD_HEADERS) {
     const v = r.headers.get(h);
     if (v) out[h] = v;
   }
@@ -600,7 +729,7 @@ async function handleStream(req, res, url) {
       const { done, value } = await reader.read();
       clearTimeout(timer);
       if (done) break;
-      if (!res.write(Buffer.from(value))) {
+      if (!res.write(Buffer.from(value.buffer, value.byteOffset, value.byteLength))) {
         await new Promise((ok) => {
           const fin = () => { res.off('drain', fin); res.off('close', fin); ok(); };
           res.once('drain', fin);
@@ -796,7 +925,7 @@ async function handleSocial(req, res, url) {
 const staticCache = new Map();
 const GZIPPABLE_EXT = new Set(['.html', '.js', '.mjs', '.css', '.json', '.svg', '.webmanifest']);
 const IMMUTABLE_PREFIXES = ['/fonts/', '/icons/', '/vendor/', '/lottie/'];
-const STAT_FRESH_MS = process.env.ANIX_PACKAGED ? 60000 : 1000;
+const STAT_FRESH_MS = (process.env.NAVIX_PACKAGED || process.env.ANIX_PACKAGED) ? 60000 : 1000;
 
 function cacheControlFor(p) {
   if (IMMUTABLE_PREFIXES.some((pre) => p.startsWith(pre)) || p === '/icon.png') return 'public, max-age=31536000, immutable';
@@ -858,7 +987,7 @@ function handleStatic(req, res, url) {
         } catch { /* fallback */ }
         if (typeof zlib.brotliCompressSync === 'function') {
           try {
-            const compBr = zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } });
+            const compBr = zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } });
             if (compBr.length < data.length) br = compBr;
           } catch { /* fallback */ }
         }
@@ -891,7 +1020,7 @@ function prewarmStaticAssets() {
         if (GZIPPABLE_EXT.has(ext) && data.length >= 512) {
           try { const c = zlib.gzipSync(data, { level: 6 }); if (c.length < data.length) gz = c; } catch { /* ignore */ }
           if (typeof zlib.brotliCompressSync === 'function') {
-            try { const c = zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }); if (c.length < data.length) br = c; } catch { /* ignore */ }
+            try { const c = zlib.brotliCompressSync(data, { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 4 } }); if (c.length < data.length) br = c; } catch { /* ignore */ }
           }
         }
         staticCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, checkedAt: Date.now(), etag, mime, raw: data, gz, br });
@@ -989,7 +1118,8 @@ function handleIconsDownload(res, pathname) {
   });
 }
 
-function createServer() {
+function createServer(opts = {}) {
+  const allowPrivate = !!opts.allowPrivateForTest;
   return http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     try {
@@ -1013,7 +1143,7 @@ function createServer() {
       if (url.pathname === '/fallback/episodes') return await handleFallbackEpisodes(req, res, url);
       if (url.pathname === '/skip-marks') return await handleSkipMarks(req, res, url);
       if (url.pathname === '/probe') return await handleProbe(req, res, url);
-      if (url.pathname === '/stream') return await handleStream(req, res, url);
+      if (url.pathname === '/stream') return await handleStream(req, res, url, allowPrivate);
       if (url.pathname === '/external' && req.method === 'POST') return await handleExternal(req, res);
       if (url.pathname === '/external/status') { const s = extSessions.get(url.searchParams.get('id')); return sendJson(res, s ? 200 : 404, s || { done: true }); }
       if (url.pathname.startsWith('/social/')) return await handleSocial(req, res, url);
@@ -1046,10 +1176,10 @@ function createServer() {
   });
 }
 
-async function start(port = Number(process.env.PORT) || 8371, host = '127.0.0.1') {
+async function start(port = Number(process.env.PORT) || 8371, host = '127.0.0.1', opts = {}) {
   // Выбор быстрого зеркала в фоне: сервер поднимается за миллисекунды, не ожидая сетевого зонда
   resolveApiBase().catch(() => {});
-  const server = createServer();
+  const server = createServer(opts);
   server.keepAliveTimeout = 65000;
   server.headersTimeout = 66000;
   server.on('connection', (sock) => { try { sock.setNoDelay(true); } catch { /* ignore */ } });

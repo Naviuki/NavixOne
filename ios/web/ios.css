@@ -91,10 +91,13 @@ html {
   padding: 34px calc(16px + var(--safe-r)) calc(10px + var(--safe-b)) calc(16px + var(--safe-l));
 }
 .ios .player-overlay:not(.mini)[data-p-bottom="mobile"] .player-controls { padding-top: 12px; }
+.ios .player-overlay:not(.mini)[data-p-preset="mobile"] .player-top { padding: calc(6px + var(--safe-t)) calc(12px + var(--safe-r)) 6px calc(12px + var(--safe-l)); }
+.ios .player-overlay:not(.mini)[data-p-preset="mobile"] .player-controls { padding: 6px calc(12px + var(--safe-r)) calc(6px + var(--safe-b)) calc(12px + var(--safe-l)); gap: 2px; }
 .ios .player-overlay:not(.mini) .skip-row { margin-right: calc(20px + var(--safe-r)); margin-left: calc(20px + var(--safe-l)); }
 .ios .seek-ind.left { left: calc(48px + var(--safe-l)); }
 .ios .seek-ind.right { right: calc(48px + var(--safe-r)); }
-.ios .player-overlay:not(.mini) .player-stage { touch-action: none; }
+.ios .player-overlay:not(.mini) .player-stage { touch-action: none; position: relative; inset: 0; width: 100%; height: 100%; margin: 0; padding: 0; overflow: hidden; }
+.ios .player-overlay:not(.mini) .player-stage > video { max-width: none; max-height: none; margin: 0; padding: 0; }
 .ios .player-overlay:not(.mini) .seek::before { content: ''; position: absolute; left: 0; right: 0; top: -12px; bottom: -12px; }
 
 /* Скрытие шапки при прокрутке */
@@ -157,4 +160,15 @@ html {
   bottom: var(--safe-b, 0px);
 }
 
-
+/* Режим «Картинка в картинке» на iOS (webkitpresentationmodechanged / __anixPip) */
+.ios-pip #app > :not(.player-overlay),
+.ios-pip .player-overlay > :not(.player-stage) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+.ios-pip .player-overlay {
+  inset: 0 !important;
+  width: 100% !important;
+  height: 100% !important;
+  background: #000 !important;
+}

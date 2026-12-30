@@ -9,6 +9,7 @@ const path = require('path');
 const ROOT = path.join(__dirname, '..');
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'anix-trt-install-'));
 app.setPath('userData', dir);
+delete process.env.NAVIX_TRT_DLLS;
 delete process.env.ANIX_TRT_DLLS; // библиотеки — только те, что поставит кнопка
 const { start } = require('../server');
 require('../electron/trt').register(ipcMain);

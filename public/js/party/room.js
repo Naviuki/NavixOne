@@ -433,7 +433,9 @@ export function bindPlayer(ctl) {
     },
     seekLive(s) { p.seek(expected(s) + lead * (s.rate || 1)); },
     rate(r) {
-      const rr = Math.max(0.25, Math.min(4, Number(r) || 1));
+      const requested = Math.max(0.25, Math.min(4, Number(r) || 1));
+      const isIos = document.documentElement.classList.contains('ios');
+      const rr = isIos ? Math.min(2, requested) : requested;
       rateSet = rr;
       if (Math.abs(v.defaultPlaybackRate - rr) > 0.001) v.defaultPlaybackRate = rr;
       if (Math.abs(v.playbackRate - rr) > 0.001) v.playbackRate = rr;
@@ -486,8 +488,12 @@ export function bindPlayer(ctl) {
       if (Math.abs(v.currentTime - expected(s)) > 0.35) act({ pos: v.currentTime });
     })],
     ['ratechange', userAct((s) => {
-      if (Math.abs(v.playbackRate - rateSet) > 0.002 && Math.abs(v.playbackRate - (s.rate || 1)) > 0.002) {
+      const isIos = document.documentElement.classList.contains('ios');
+      const roomRate = s.rate || 1;
+      const effectiveRoomRate = isIos ? Math.min(2, roomRate) : roomRate;
+      if (Math.abs(v.playbackRate - rateSet) > 0.002 && Math.abs(v.playbackRate - effectiveRoomRate) > 0.002) {
         rateSet = v.playbackRate;
+        if (nextWhy && /^skip-/.test(nextWhy.why)) nextWhy = null;
         act({ rate: v.playbackRate, pos: v.currentTime });
       }
     })],

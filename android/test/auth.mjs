@@ -1,6 +1,6 @@
 // Вход: экран входа с клавиатурой, ошибки логина и пароля от бекенда, кнопки соцсетей; вход через ВКонтакте, Telegram
 // и Яндекс — в окне приложения (страница провайдера, «Назад» отменяет), Google — в системном браузере с ожиданием в
-// приложении. Настоящий вход и выход — если заданы ANIX_TEST_LOGIN и ANIX_TEST_PASSWORD
+// приложении. Настоящий вход и выход — если заданы NAVIX_TEST_LOGIN и NAVIX_TEST_PASSWORD
 import { ensureDevice, install, launch, js, until, waitFor, check, skip, done, tap, back, sleep, sh, PKG, topActivity, windowState, screenshot, typeText, pageErrors, devtools } from './_device.mjs';
 
 const pages = async () => (await (await fetch(`${devtools()}/json`)).json()).map((t) => t.url);
@@ -13,12 +13,16 @@ if ((await js(`fetch('/api/config/toggles').then((r) => r.status)`)) >= 500) { s
 await tap('#bottomnav .nav-item[data-tab="profile"]', { after: 900 });
 check('профиль без входа — «Войдите в аккаунт»', !!(await until(`/Вы не вошли/.test(document.body.textContent)`, 8000)));
 await tap('.center-gate .btn', { after: 1200 });
-check('экран входа', !!(await until(`!!document.querySelector('input[autocomplete="current-password"]')`, 8000)));
+await until(`!!document.querySelector('.auth-mode-btn, input[autocomplete="current-password"]')`, 8000);
+if (await js(`!!document.querySelector('.auth-mode-btn')`)) {
+  await tap('.auth-mode-btn', { text: 'Логин и пароль', after: 600 });
+}
+check('экран входа', !!(await until(`(() => { const u = document.querySelector('input[autocomplete="username"]'); const p = document.querySelector('input[autocomplete="current-password"]'); return !!(u && p && u.getClientRects().length && p.getClientRects().length); })()`, 8000)));
 screenshot('auth-screen');
 
 // Неверные данные — ошибка под полем
 await tap('input[autocomplete="username"]', { after: 700 });
-await typeText('anix_no_such_user_7731');
+await typeText('navix_no_such_user_7731');
 await tap('input[autocomplete="current-password"]', { after: 500 });
 await typeText('wrongpass123');
 const w = await windowState();
@@ -33,7 +37,7 @@ const social = await js(`[...document.querySelectorAll('.auth-wrap button[title^
 const feats = await js(`fetch('/__features').then((r) => r.json()).then((f) => f.social)`);
 const want = Object.entries({ 'Яндекс': feats.yandex, 'ВКонтакте': feats.vk, 'Telegram': feats.telegram, 'Google': feats.google }).filter(([, on]) => on).map(([n]) => n);
 check('кнопки соцсетей — все, для которых есть ключи', JSON.stringify(social) === JSON.stringify(want), social);
-check('нет подписи «только в Anix для Windows»', !/для Windows/.test(await js(`document.querySelector('.auth-wrap').textContent`)));
+check('нет подписи «только в NavixOne для Windows»', !/для Windows/.test(await js(`document.querySelector('.auth-wrap').textContent`)));
 
 // ВКонтакте, Telegram, Яндекс — окно приложения со страницей провайдера; «Назад» — отмена без ошибки
 const HOSTS = { 'ВКонтакте': /id\.vk\.(ru|com)|vk\.com/, Telegram: /oauth\.telegram\.org/, 'Яндекс': /oauth\.yandex\.ru|passport\.yandex/ };
@@ -104,8 +108,8 @@ if (social.includes('Google')) {
 }
 
 // Настоящий вход и выход
-const L = process.env.ANIX_TEST_LOGIN; const P = process.env.ANIX_TEST_PASSWORD;
-if (!L || !P) skip('настоящий вход', 'не заданы ANIX_TEST_LOGIN и ANIX_TEST_PASSWORD');
+const L = process.env.NAVIX_TEST_LOGIN || process.env.ANIX_TEST_LOGIN; const P = process.env.NAVIX_TEST_PASSWORD || process.env.ANIX_TEST_PASSWORD;
+if (!L || !P) skip('настоящий вход', 'не заданы NAVIX_TEST_LOGIN и NAVIX_TEST_PASSWORD');
 else {
   await js(`(document.querySelector('input[autocomplete="username"]').value = ${JSON.stringify(L)}, document.querySelector('input[autocomplete="current-password"]').value = ${JSON.stringify(P)}, 1)`);
   await tap('.auth-wrap .btn-primary', { after: 2500 });

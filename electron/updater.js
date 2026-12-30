@@ -4,12 +4,12 @@
 // Скачивается только с согласия (autoDownload выключен). Для обновления в релизе лежат latest.yml, установщик и
 // его .blockmap (их выкладывает .github/workflows/release.yml): по blockmap докачиваются только изменённые части.
 // На неподписанном macOS и Linux без AppImage (deb/rpm/pacman) отдаём прямую ссылку на свежий DMG / релиз GitHub.
-// Тесты: ANIX_UPDATE_FEED — свой сервер вместо GitHub (generic: latest.yml, установщик, release.json с полем body).
+// Тесты: NAVIX_UPDATE_FEED — свой сервер вместо GitHub (generic: latest.yml, установщик, release.json с полем body).
 const { app, net } = require('electron');
 const { autoUpdater, CancellationToken } = require('electron-updater');
 
 const REPO = 'Naviuki/navixone';
-const FEED = process.env.ANIX_UPDATE_FEED || null;
+const FEED = process.env.NAVIX_UPDATE_FEED || process.env.ANIX_UPDATE_FEED || null;
 const MANIFEST = process.platform === 'darwin' ? 'latest-mac.yml' : process.platform === 'linux' ? 'latest-linux.yml' : 'latest.yml';
 const IS_MAC = process.platform === 'darwin';
 const IS_LINUX_NON_APPIMAGE = process.platform === 'linux' && !process.env.APPIMAGE;
@@ -144,7 +144,7 @@ function register(ipcMain) {
       const { version } = r.updateInfo;
       const body = (rel && relVer === version && relNotes) ? relNotes : await notes(version);
       return { supported: true, current, version, notes: body, releaseUrl: rel?.html_url || '' };
-    } catch {
+    } catch (err) {
       if (rel && relVer && cmpVer(relVer, current) > 0) {
         return {
           supported: true,
@@ -157,7 +157,7 @@ function register(ipcMain) {
           releaseUrl: rel.html_url,
         };
       }
-      return { supported: true, current };
+      return { supported: true, current, error: String(err && err.message || err || 'network') };
     }
   });
   ipcMain.handle('update-notes', (_e, version) => notes(version || app.getVersion()));

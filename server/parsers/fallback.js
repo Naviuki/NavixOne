@@ -13,13 +13,21 @@ const {
   fuzzySimilarity,
   fuzzyRangeScore,
   classifyDubProfile,
+  resolveSkipMarksCascade,
 } = require('./skip-marks');
 
-const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
-const SHIKI_UA = 'NavixOne/1.3.0';
+const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+const SHIKI_UA = 'NavixOne/1.3.1';
+const LIBRIA_HOSTS = ['https://anilibria.top', 'https://aniliberty.top'];
+
+let customLibriaRequest = null;
+function setLibriaRequest(fn) {
+  customLibriaRequest = typeof fn === 'function' ? fn : null;
+}
 
 const fallbackCache = new Map(); // key -> { at, data }
 const rawSkipCache = new Map(); // key -> { at, data: { aniSkip, libria, malId } }
+const aniSkipLenCache = new Map(); // malId:ep:roundedLen -> { at, results }
 const malCache = new Map(); // key -> { at, id }
 const libriaReleaseCache = new Map(); // key -> { at, rel }
 
@@ -289,6 +297,22 @@ async function fetchJson(url, opts = {}, timeoutMs = 4500) {
   }
 }
 
+async function fetchLibriaJson(apiPath, timeoutMs = 4500) {
+  for (const host of LIBRIA_HOSTS) {
+    const url = `${host}${apiPath}`;
+    try {
+      if (customLibriaRequest) {
+        const r = await customLibriaRequest(url, { ua: UA, headers: { Accept: 'application/json', Referer: `${host}/` } });
+        if (!r || !r.ok) continue;
+        return await r.json();
+      }
+      const data = await fetchJson(url, { headers: { Referer: `${host}/` } }, timeoutMs);
+      if (data) return data;
+    } catch { /* try next AniLibria mirror */ }
+  }
+  return null;
+}
+
 async function searchLibriaRelease({ title, orig, alt, year, episodesTotal = 0 }, minScore = 0.72) {
   const queries = buildQueryList({ title, orig, alt });
   if (!queries.length) return null;
@@ -326,14 +350,14 @@ async function searchLibriaRelease({ title, orig, alt, year, episodesTotal = 0 }
     // Запрашиваем первые 2 термина параллельно (русское название + оригинал) — вдвое быстрее
     const primary = searchTerms.slice(0, 2);
     const settled = await Promise.allSettled(
-      primary.map((q) => fetchJson(`https://anilibria.top/api/v1/app/search/releases?query=${encodeURIComponent(q)}`, {}, 4200)),
+      primary.map((q) => fetchLibriaJson(`/api/v1/app/search/releases?query=${encodeURIComponent(q)}`, 4200)),
     );
     for (const s of settled) if (s.status === 'fulfilled') evalList(s.value);
 
     // Если уверенного совпадения нет — пробуем укороченный/альтернативный запрос
     if (bestScore < Math.max(minScore, 0.82) && searchTerms[2]) {
       try {
-        const list = await fetchJson(`https://anilibria.top/api/v1/app/search/releases?query=${encodeURIComponent(searchTerms[2])}`, {}, 4000);
+        const list = await fetchLibriaJson(`/api/v1/app/search/releases?query=${encodeURIComponent(searchTerms[2])}`, 4000);
         evalList(list);
       } catch { /* сеть */ }
     }
@@ -341,7 +365,7 @@ async function searchLibriaRelease({ title, orig, alt, year, episodesTotal = 0 }
     let rel = null;
     if (bestItem && bestScore >= minScore) {
       try {
-        rel = await fetchJson(`https://anilibria.top/api/v1/anime/releases/${bestItem.id}`, {}, 4500);
+        rel = await fetchLibriaJson(`/api/v1/anime/releases/${bestItem.id}`, 4500);
       } catch { rel = null; }
     }
     libriaReleaseCache.set(cacheKey, { at: Date.now(), rel });
@@ -680,9 +704,35 @@ async function fetchAniSkipNeighbors(malId, episode) {
   };
 }
 
-// Загружаем «сырые» данные AniSkip и AniLibria ПАРАЛЛЕЛЬНО (с дедупликацией и кэшем)
-async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId, episodesTotal = 0 }) {
-  const key = `${Number(malId) || norm(orig || title)}|${Number(year) || 0}|${episode}`;
+// Загружаем «сырые» данные AniSkip (с кэшем по mal_id:ep:roundedLen) и AniLibria ПАРАЛЛЕЛЬНО (с дедупликацией и кэшем)
+async function fetchAniSkipByLength(id, episode, episodeLength = 0) {
+  const roundedLen = Number(episodeLength) > 60 ? Math.round(Number(episodeLength)) : 0;
+  const cacheKey = `${id}:${episode}:${roundedLen}`;
+  const cached = aniSkipLenCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < TTL * 2) return cached.results;
+
+  const query = async (len) => {
+    const j = await fetchJson(
+      `https://api.aniskip.com/v2/skip-times/${id}/${episode}?types[]=op&types[]=mixed-op&types[]=ed&types[]=mixed-ed&episodeLength=${len}`,
+      {},
+      4200,
+    );
+    return j && j.found && Array.isArray(j.results) && j.results.length ? j.results : null;
+  };
+
+  let results = await query(roundedLen);
+  if (!results && roundedLen > 0) {
+    // Если жёсткий фильтр по длительности отбросил записи из-за бампера студии — fallback на episodeLength=0
+    results = await query(0);
+  }
+  aniSkipLenCache.set(cacheKey, { at: Date.now(), results });
+  pruneMap(aniSkipLenCache, MAX_SKIP_CACHE);
+  return results;
+}
+
+async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId, episodesTotal = 0, duration = 0 }) {
+  const roundedLen = Number(duration) > 60 ? Math.round(Number(duration)) : 0;
+  const key = `${Number(malId) || norm(orig || title)}|${Number(year) || 0}|${episode}|${roundedLen}`;
   const cached = rawSkipCache.get(key);
   if (cached && Date.now() - cached.at < TTL * 2) return cached.data;
   if (inflightRawSkip.has(key)) return inflightRawSkip.get(key);
@@ -692,12 +742,7 @@ async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId, ep
       try {
         const id = Number(malId) || await resolveMalId({ title, orig, alt, year, episodesTotal });
         if (!id) return { aniSkip: null, malId: null };
-        const j = await fetchJson(
-          `https://api.aniskip.com/v2/skip-times/${id}/${episode}?types[]=op&types[]=mixed-op&types[]=ed&types[]=mixed-ed&episodeLength=0`,
-          {},
-          4200,
-        );
-        const results = j && j.found && Array.isArray(j.results) && j.results.length ? j.results : null;
+        const results = await fetchAniSkipByLength(id, episode, roundedLen);
         return { aniSkip: results, malId: id };
       } catch {
         return { aniSkip: null, malId: Number(malId) || null };
@@ -739,7 +784,7 @@ async function fetchRawExternalSkip({ title, orig, alt, episode, year, malId, ep
     const data = { aniSkip: aniObj.aniSkip, libria, aniInferred, malId: aniObj.malId };
     rawSkipCache.set(key, { at: Date.now(), data });
     if (aniObj.malId && !malId) {
-      rawSkipCache.set(`${aniObj.malId}|${Number(year) || 0}|${episode}`, { at: Date.now(), data });
+      rawSkipCache.set(`${aniObj.malId}|${Number(year) || 0}|${episode}|${roundedLen}`, { at: Date.now(), data });
     }
     pruneMap(rawSkipCache, MAX_SKIP_CACHE);
     return data;
@@ -971,10 +1016,11 @@ async function lookupExternalSkipMarksDetailed({
   opStart = null, opEnd = null, edStart = null, edEnd = null,
   subOpStart = null, subOpEnd = null, subEdStart = null, subEdEnd = null,
   audioOpStart = null, audioOpEnd = null, audioEdStart = null, audioEdEnd = null,
+  otherDubs = [],
 } = {}) {
   const epNum = Number(episode);
   if (!Number.isFinite(epNum) || epNum <= 0) {
-    return { skip: null, malId: Number(malId) || null, source: null, sources: [], verified: false, confidence: null, checksum: null, agreement: { opening: 0, ending: 0, shiftedBy: 0, fuzzyScore: 0, dubKind: classifyDubProfile(dub, source).kind } };
+    return { skip: null, malId: Number(malId) || null, source: null, sources: [], verified: false, confidence: null, checksum: null, level: null, agreement: { opening: 0, ending: 0, shiftedBy: 0, fuzzyScore: 0, dubKind: classifyDubProfile(dub, source).kind } };
   }
   const dur = Number(duration) || 0;
   const numOrNull = (v) => (v !== null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
@@ -1000,7 +1046,7 @@ async function lookupExternalSkipMarksDetailed({
   const anchorOp = knownOp ?? subOp?.start ?? audOp?.start ?? null;
   const anchorEd = knownEd ?? subEd?.start ?? audEd?.start ?? null;
 
-  const raw = await fetchRawExternalSkip({ title, orig, alt, episode: epNum, year, malId, episodesTotal });
+  const raw = await fetchRawExternalSkip({ title, orig, alt, episode: epNum, year, malId, episodesTotal, duration: dur });
 
   // Кандидат от AniSkip
   let aniCandidate = null;
@@ -1036,22 +1082,66 @@ async function lookupExternalSkipMarksDetailed({
   }
 
   const isLibriaStream = /(libria|liberty|анилибр)/i.test(`${dub} ${source}`);
+  const inferredOpening = raw.libria?.inferredOpening || raw.aniInferred?.inferredOpening || null;
+  const inferredEnding = raw.libria?.inferredEnding || raw.aniInferred?.inferredEnding || null;
   const verifiedRes = crossVerifySkipMarks({
     native,
     subtitleCandidate,
     audioCandidate,
     aniCandidate,
     libCandidate,
-    inferredOpening: raw.libria?.inferredOpening || raw.aniInferred?.inferredOpening || null,
-    inferredEnding: raw.libria?.inferredEnding || raw.aniInferred?.inferredEnding || null,
+    inferredOpening,
+    inferredEnding,
     duration: dur,
     isLibriaStream,
     dub,
     source,
   });
 
+  // L1 -> L2 (cross-dub с проверкой дельты длительности и интро-бампера) -> L3 (внешний резерв AniSkip / AniLibria / inferred)
+  const cascade = resolveSkipMarksCascade({
+    native,
+    otherDubs,
+    external: verifiedRes.skip ? { opening: verifiedRes.skip.opening, ending: verifiedRes.skip.ending, source: verifiedRes.source || 'aniskip', duration: dur } : (aniCandidate || libCandidate),
+    inferredOpening,
+    inferredEnding,
+    duration: dur,
+    dub,
+    source,
+  });
+
+  let finalSkip = verifiedRes.skip;
+  let finalSources = verifiedRes.sources || [];
+  let finalSource = verifiedRes.source;
+  let finalConfidence = verifiedRes.confidence;
+  let finalChecksum = verifiedRes.checksum;
+  if (cascade.skip) {
+    const mergedOp = (verifiedRes.verified && verifiedRes.skip?.opening)
+      ? verifiedRes.skip.opening
+      : (cascade.skip.opening || verifiedRes.skip?.opening || null);
+    const mergedEd = (verifiedRes.verified && verifiedRes.skip?.ending)
+      ? verifiedRes.skip.ending
+      : (cascade.skip.ending || verifiedRes.skip?.ending || null);
+    const merged = sanitizeSkipMarks({ opening: mergedOp, ending: mergedEd }, dur);
+    if (merged) {
+      finalSkip = merged;
+      if (cascade.sources.opening === 'cross-dub' || cascade.sources.ending === 'cross-dub') {
+        if (!finalSources.includes('cross-dub')) finalSources = [...finalSources, 'cross-dub'];
+        if (!finalSource) finalSource = 'cross-dub';
+        if (!finalConfidence) finalConfidence = 'medium';
+      }
+      if (!finalChecksum) finalChecksum = computeSkipChecksum(finalSkip, dur).checksum;
+    }
+  }
+
   return {
     ...verifiedRes,
+    skip: finalSkip,
+    source: finalSource,
+    sources: finalSources,
+    confidence: finalConfidence,
+    checksum: finalChecksum,
+    level: cascade.level,
     malId: raw.malId || Number(malId) || null,
   };
 }
@@ -1072,4 +1162,5 @@ module.exports = {
   computeDelta,
   crossVerifySkipMarks,
   buildAniNeighborEpisodes,
+  setLibriaRequest,
 };

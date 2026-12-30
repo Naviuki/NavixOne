@@ -96,6 +96,17 @@ function mergeIntroWithOpening(intro, opening) {
   return usableRange(Math.min(intro.start, opening.start), opening.end);
 }
 
+// Строгая проверка одного интервала OP/ED: неотрицательное начало, end > start, не выходит за duration + 2 с
+function isValidSkipInterval(r, duration = 0) {
+  if (!r || typeof r !== 'object') return false;
+  const a = Number(r.start ?? r.from ?? r.begin ?? r.startTime ?? r.start_time);
+  const b = Number(r.stop ?? r.end ?? r.to ?? r.finish ?? r.endTime ?? r.end_time);
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b <= a || b - a < 2) return false;
+  const d = Number(duration);
+  if (Number.isFinite(d) && d > 60 && b > d + 2) return false;
+  return true;
+}
+
 // Проверка адекватности итоговых меток OP и ED относительно длительности серии
 function sanitizeSkipMarks(skip, duration = 0) {
   if (!skip || typeof skip !== 'object') return null;
@@ -105,7 +116,7 @@ function sanitizeSkipMarks(skip, duration = 0) {
   const opMin = shortEp ? 14 : OP_MIN_DURATION;
   const edMin = shortEp ? 14 : ED_MIN_DURATION;
 
-  let opening = rangeFromUnknown(skip.opening);
+  let opening = isValidSkipInterval(skip.opening, hasDur ? d : 0) ? rangeFromUnknown(skip.opening) : null;
   if (opening) {
     if (hasDur) {
       opening = { start: Math.max(0, opening.start), end: Math.min(d, opening.end) };
@@ -118,7 +129,7 @@ function sanitizeSkipMarks(skip, duration = 0) {
     }
   }
 
-  let ending = rangeFromUnknown(skip.ending);
+  let ending = isValidSkipInterval(skip.ending, hasDur ? d : 0) ? rangeFromUnknown(skip.ending) : null;
   if (ending) {
     if (hasDur) {
       ending = { start: Math.max(0, ending.start), end: Math.min(d, ending.end) };
@@ -663,12 +674,190 @@ function parseSubtitlesSkipMarks(text, duration = 0) {
   };
 }
 
+// Каскадное определение OP/ED для любой озвучки:
+// L1 — нативные метки текущей озвучки/источника;
+// L2 — перекрёстный подбор недостающих OP или ED из других озвучек той же серии (с проверкой дельты длительности и интро-бампера студии);
+// L3 — внешний резерв (AniSkip / AniLibria / вывод из соседних серий).
+function shiftIfValid(range, delta, duration) {
+  if (!range) return null;
+  const s = Math.round((range.start + delta) * 10) / 10;
+  const e = Math.round((range.end + delta) * 10) / 10;
+  if (!Number.isFinite(s) || !Number.isFinite(e) || s < 0 || e <= s) return null;
+  const d = Number(duration) || 0;
+  if (d > 60 && e > d + 2) return null;
+  return { start: s, end: d > 60 ? Math.min(d, e) : e };
+}
+
+function estimateStudioShift(nativeSkip, peer, duration) {
+  // 1. Общая пара OP+ED — самый точный якорь через verifySpanOffset
+  if (nativeSkip?.opening && nativeSkip?.ending && peer?.opening && peer?.ending) {
+    const span = verifySpanOffset(peer, nativeSkip);
+    if (span != null) return span;
+  }
+  // 2. Если есть общий второй маркер (например, в обеих озвучках есть ED, но в текущей нет OP)
+  if (nativeSkip?.ending && peer?.ending) {
+    const dEd = nativeSkip.ending.start - peer.ending.start;
+    if (Math.abs(rangeDuration(nativeSkip.ending) - rangeDuration(peer.ending)) <= 4 && dEd >= -15 && dEd <= 48) {
+      return Math.round(dEd * 10) / 10;
+    }
+  }
+  if (nativeSkip?.opening && peer?.opening) {
+    const dOp = nativeSkip.opening.start - peer.opening.start;
+    if (Math.abs(rangeDuration(nativeSkip.opening) - rangeDuration(peer.opening)) <= 4 && dOp >= -15 && dOp <= 48) {
+      return Math.round(dOp * 10) / 10;
+    }
+  }
+  // 3. Дельта длительности (типичный бампер/интро русской студии в начале серии)
+  const dur = Number(duration) || 0;
+  const peerDur = Number(peer?.duration) || 0;
+  if (dur > 60 && peerDur > 60) {
+    const diff = dur - peerDur;
+    if (Math.abs(diff) <= 1.2) return 0;
+    if (diff > 1.2 && diff <= 42) {
+      if (peer.ending && peer.ending.end + diff > dur + 3) return 0;
+      return Math.round(diff * 10) / 10;
+    }
+    if (diff < -1.2 && diff >= -12) return Math.round(diff * 10) / 10;
+  }
+  return 0;
+}
+
+function resolveSkipMarksCascade({
+  native = null,
+  otherDubs = [],
+  external = null,
+  inferredOpening = null,
+  inferredEnding = null,
+  duration = 0,
+  dub = '',
+  source = '',
+} = {}) {
+  const dur = Number(duration) || 0;
+  const hasDur = Number.isFinite(dur) && dur > 60;
+  const targetProf = classifyDubProfile(dub, source);
+
+  // L1: нативные метки текущей озвучки
+  const l1 = sanitizeSkipMarks(native, hasDur ? dur : 0) || {};
+  let opening = l1.opening || null;
+  let ending = l1.ending || null;
+  const sources = { opening: opening ? 'native' : null, ending: ending ? 'native' : null };
+  const shiftedBy = { opening: 0, ending: 0 };
+
+  // L2: перекрёстный подбор недостающих OP/ED по другим озвучкам этой же серии
+  const validPeers = [];
+  if ((!opening || !ending) && Array.isArray(otherDubs) && otherDubs.length) {
+    for (const rawPeer of otherDubs) {
+      if (!rawPeer || typeof rawPeer !== 'object') continue;
+      const peerDur = Number(rawPeer.duration) || 0;
+      if (hasDur && peerDur > 60 && Math.abs(dur - peerDur) > 65) continue; // другая нарезка / спэшл
+      const peerClean = sanitizeSkipMarks({ opening: rawPeer.opening, ending: rawPeer.ending }, peerDur > 60 ? peerDur : 0);
+      if (!peerClean) continue;
+      const delta = estimateStudioShift({ opening, ending }, { ...peerClean, duration: peerDur }, dur);
+      const prof = classifyDubProfile(rawPeer.dub || '', rawPeer.source || '');
+      const durDiff = hasDur && peerDur > 60 ? Math.abs(dur - peerDur) : 999;
+      const bumperDist = Math.abs((prof.expectedBumper[1] || 0) - (targetProf.expectedBumper[1] || 0));
+      const sameDub = rawPeer.dub && dub && normalizeFuzzy(rawPeer.dub) === normalizeFuzzy(dub);
+      validPeers.push({
+        dub: rawPeer.dub || '',
+        source: rawPeer.source || '',
+        opening: peerClean.opening,
+        ending: peerClean.ending,
+        duration: peerDur,
+        delta,
+        score: (sameDub ? 10 : 0) + (durDiff <= 2 ? 4 : durDiff <= 15 ? 2 : 0) - durDiff * 0.05 - bumperDist * 0.03 + prof.weight,
+      });
+    }
+    validPeers.sort((a, b) => b.score - a.score);
+
+    const pickFromPeers = (field) => {
+      for (const p of validPeers) {
+        if (!p[field]) continue;
+        // Проверяем, что предполагаемый сдвиг правдоподобен относительно профиля целевой озвучки
+        const shifted = shiftIfValid(p[field], p.delta, dur);
+        if (!shifted) continue;
+        const checked = sanitizeSkipMarks({ [field]: shifted }, hasDur ? dur : 0);
+        if (checked?.[field]) {
+          return { range: checked[field], delta: p.delta, src: 'cross-dub' };
+        }
+      }
+      return null;
+    };
+
+    if (!opening) {
+      const m = pickFromPeers('opening');
+      if (m) { opening = m.range; shiftedBy.opening = m.delta; sources.opening = m.src; }
+    }
+    if (!ending) {
+      const m = pickFromPeers('ending');
+      if (m) { ending = m.range; shiftedBy.ending = m.delta; sources.ending = m.src; }
+    }
+  }
+
+  // L3: внешний резерв (AniSkip / AniLibria / inferred)
+  if ((!opening || !ending) && external && typeof external === 'object') {
+    const extDur = Number(external.duration || external.refLen) || 0;
+    const extCompatible = !(hasDur && extDur > 60 && Math.abs(dur - extDur) > 65);
+    if (extCompatible) {
+      const extClean = sanitizeSkipMarks({ opening: external.opening, ending: external.ending }, extDur > 60 ? extDur : 0);
+      if (extClean) {
+        const delta = estimateStudioShift({ opening, ending }, { ...extClean, duration: extDur }, dur);
+        const extSrc = external.source || 'aniskip';
+        if (!opening && extClean.opening) {
+          const shifted = shiftIfValid(extClean.opening, delta, dur);
+          const checked = shifted ? sanitizeSkipMarks({ opening: shifted }, hasDur ? dur : 0) : null;
+          if (checked?.opening) { opening = checked.opening; shiftedBy.opening = delta; sources.opening = extSrc; }
+        }
+        if (!ending && extClean.ending) {
+          const shifted = shiftIfValid(extClean.ending, delta, dur);
+          const checked = shifted ? sanitizeSkipMarks({ ending: shifted }, hasDur ? dur : 0) : null;
+          if (checked?.ending) { ending = checked.ending; shiftedBy.ending = delta; sources.ending = extSrc; }
+        }
+      }
+    }
+  }
+
+  if (!opening && inferredOpening && hasDur && dur > 180 && Math.abs(dur - inferredOpening.duration) <= 6) {
+    const s = Math.max(0, Math.round(inferredOpening.start * 10) / 10);
+    const e = Math.min(dur, Math.round((s + inferredOpening.len) * 10) / 10);
+    const checked = sanitizeSkipMarks({ opening: { start: s, end: e } }, dur);
+    if (checked?.opening) { opening = checked.opening; sources.opening = 'inferred'; }
+  }
+  if (!ending && inferredEnding && hasDur && dur > 180 && Math.abs(dur - inferredEnding.duration) <= 65) {
+    const s = Math.max(0, Math.round((dur - inferredEnding.fromEnd) * 10) / 10);
+    const e = Math.min(dur, Math.round((s + inferredEnding.len) * 10) / 10);
+    const checked = sanitizeSkipMarks({ ending: { start: s, end: e } }, dur);
+    if (checked?.ending) { ending = checked.ending; sources.ending = 'inferred'; }
+  }
+
+  const finalSkip = sanitizeSkipMarks({ opening, ending }, hasDur ? dur : 0);
+  if (!finalSkip) {
+    return { skip: null, sources: { opening: null, ending: null }, shiftedBy: { opening: 0, ending: 0 }, level: null };
+  }
+  const usedSrcs = [finalSkip.opening ? sources.opening : null, finalSkip.ending ? sources.ending : null].filter(Boolean);
+  let level = 'L1';
+  if (usedSrcs.some((s) => s === 'aniskip' || s === 'anilibria' || s === 'inferred' || s === 'external')) level = 'L3';
+  else if (usedSrcs.includes('cross-dub')) level = 'L2';
+  return {
+    skip: finalSkip,
+    sources: {
+      opening: finalSkip.opening ? sources.opening : null,
+      ending: finalSkip.ending ? sources.ending : null,
+    },
+    shiftedBy: {
+      opening: finalSkip.opening ? shiftedBy.opening : 0,
+      ending: finalSkip.ending ? shiftedBy.ending : 0,
+    },
+    level,
+  };
+}
+
 module.exports = {
   parseKodikSkipButton,
   skipFromLibriaEpisode,
   classifySkipRanges,
   isVoiceoverIntro,
   mergeIntroWithOpening,
+  isValidSkipInterval,
   sanitizeSkipMarks,
   inferConsistentEnding,
   inferConsistentOpening,
@@ -681,5 +870,5 @@ module.exports = {
   classifyDubProfile,
   parseSubtitleCues,
   parseSubtitlesSkipMarks,
+  resolveSkipMarksCascade,
 };
-

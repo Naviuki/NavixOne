@@ -7,6 +7,8 @@
 // Так выполняется любой шейдер Anime4K и цепочки (Restore -> Upscale) без своего кода под каждый. Поверх результата —
 // лёгкая резкость AMD CAS: Anime4K восстанавливает линии, а резкость глаз замечает сразу. Холст — над видео с тем же
 // object-fit (как sharpen.js); кадры — по requestVideoFrameCallback. Нет WebGL2 / рендера в RGBA16F — выключается
+import { computeVideoBox, applyCanvasBox } from './video-geometry.js';
+
 const DIR = '/models/upscale/';
 // цепочки от лучшей к лёгкой (Restore — сначала убирает размытие и следы сжатия, потом увеличение, как режим A у
 // Anime4K; по снимкам настоящих серий — чище всех). Замеры Snapdragon 8+ Gen 1 (fp16, пачкой кадров), 480p / 720p:
@@ -195,14 +197,22 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
   canvas.className = 'sharpen-canvas anime4k-canvas';
   canvas.hidden = true;
   let gl = null; let passes = null; let casProg = null; let casLoc = null; let mainTex = null; let mainBuf = null; let ready = null;
-  let on = false; let failed = false; let frameReq = 0; let rafReq = 0; let shown = false;
+  let on = false; let failed = false; let disposed = false; let frameReq = 0; let rafReq = 0; let shown = false;
   let sw = 0; let shh = 0; let mainW = 0; let mainH = 0; let lastMediaTime = -1; let lastPresented = -1;
-  let cachedRectW = 0; let cachedRectH = 0; let cachedFit = '';
+  let cachedRectW = 0; let cachedRectH = 0; let cachedFit = ''; let cachedDar = 0; let lastBoxKey = '';
   const outs = []; // по проходу: { tex, fb, w, h }
 
+  const getContainer = () => canvas.parentElement || video.parentElement || video;
   const updateRect = () => {
-    const r = video.getBoundingClientRect();
-    cachedRectW = r.width; cachedRectH = r.height;
+    const el = getContainer();
+    const w = el?.clientWidth || 0;
+    const h = el?.clientHeight || 0;
+    if (w > 0 && h > 0) { cachedRectW = w; cachedRectH = h; }
+    else {
+      const r = video.getBoundingClientRect();
+      cachedRectW = r.width; cachedRectH = r.height;
+    }
+    lastBoxKey = '';
   };
   const rectRo = !offscreen && typeof ResizeObserver === 'function' ? new ResizeObserver(updateRect) : null;
   if (rectRo) rectRo.observe(video);
@@ -213,8 +223,24 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     window.__anixLog?.(`anime4k: выключено — ${why}`);
     if (onFail) onFail(why);
   };
-  const onCtxLost = (e) => { e.preventDefault(); fail('контекст WebGL потерян'); };
+  const onCtxLost = (e) => {
+    if (disposed) return;
+    e.preventDefault();
+    stop();
+    canvas.hidden = true;
+    gl = null; passes = null; casProg = null; casLoc = null; mainTex = null; mainBuf = null; ready = null;
+    outs.length = 0; sw = 0; shh = 0; mainW = 0; mainH = 0; shown = false;
+    window.__anixLog?.('anime4k: контекст WebGL потерян — ожидание восстановления');
+  };
+  const onCtxRestored = async () => {
+    if (disposed || failed || !on) return;
+    try { await (ready ??= init()); } catch (e) { fail(String(e && e.message || e)); return; }
+    if (disposed || failed || !on) return;
+    lastMediaTime = -1; lastPresented = -1; lastBoxKey = '';
+    updateRect(); draw(); loop();
+  };
   canvas.addEventListener('webglcontextlost', onCtxLost);
+  canvas.addEventListener('webglcontextrestored', onCtxRestored);
 
   function compile(fs) {
     const sh = (type, src) => {
@@ -345,13 +371,32 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     gl.uniform1f(casLoc.amt, sharp);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
+  function syncCanvasPlacement() {
+    if (offscreen) return;
+    const fit = video.style.objectFit || 'contain';
+    const box = computeVideoBox({
+      stageW: cachedRectW || getContainer()?.clientWidth || 0,
+      stageH: cachedRectH || getContainer()?.clientHeight || 0,
+      videoW: video.videoWidth,
+      videoH: video.videoHeight,
+      dar: cachedDar,
+      fit,
+      dpr: window.devicePixelRatio || 1,
+    });
+    if (!box) return;
+    const bk = `${Math.round(box.left)}:${Math.round(box.top)}:${Math.round(box.w)}:${Math.round(box.h)}:${fit}:${box.dar.toFixed(3)}`;
+    if (bk !== lastBoxKey || cachedFit !== fit) {
+      lastBoxKey = bk;
+      cachedFit = fit;
+      applyCanvasBox(canvas, box, fit);
+    }
+  }
   function draw() {
     if (!wanted() || !passes || video.readyState < 2) { canvas.hidden = true; return; }
     try {
       const t0 = performance.now();
       renderFrom(video, video.videoWidth, video.videoHeight);
-      const fit = video.style.objectFit || 'contain';
-      if (cachedFit !== fit) { cachedFit = fit; canvas.style.objectFit = fit; }
+      syncCanvasPlacement();
       if (canvas.hidden) canvas.hidden = false;
       if (!shown) { shown = true; window.__anixLog?.(`anime4k: работает, ${video.videoWidth}x${video.videoHeight} → ${canvas.width}x${canvas.height}`); }
       if (onFrame) onFrame(performance.now() - t0);
@@ -393,21 +438,35 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
   const onPlayResume = () => { if (on && !failed && !frameReq && !rafReq) loop(); };
   video.addEventListener('seeked', onStaticDraw);
   video.addEventListener('loadeddata', onStaticDraw);
+  video.addEventListener('loadedmetadata', onStaticDraw);
   video.addEventListener('resize', onStaticDraw);
   video.addEventListener('play', onPlayResume);
   video.addEventListener('playing', onPlayResume);
+  if (!offscreen) {
+    window.addEventListener('resize', onStaticDraw, { passive: true });
+    window.addEventListener('orientationchange', onStaticDraw, { passive: true });
+    window.addEventListener('viewport-orientation-changed', onStaticDraw);
+  }
 
   return {
     canvas,
     stats: () => ({ frames: stat.frames, missed: stat.missed }),
     async setOn(v) {
-      on = !!v; stop(); stat.last = 0; lastMediaTime = -1; lastPresented = -1;
+      on = !!v; stop(); stat.last = 0; lastMediaTime = -1; lastPresented = -1; lastBoxKey = '';
       if (!on || failed) { canvas.hidden = true; return; }
       try { await (ready ??= init()); } catch (e) { fail(String(e && e.message || e)); return; }
       updateRect();
       if (on) { draw(); loop(); }
     },
-    redraw: () => { if (on && !failed && passes) { updateRect(); draw(); } },
+    redraw(opts) {
+      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      if (on && !failed && passes) { updateRect(); draw(); }
+    },
+    relayout(opts) {
+      if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      updateRect();
+      if (on && !failed && !canvas.hidden) syncCanvasPlacement();
+    },
     active: () => !canvas.hidden,
     // для проверок: произвольный кадр (холст) -> холст
     async render(source, w, h) { await (ready ??= init()); renderFrom(source, w, h); },
@@ -433,14 +492,21 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
       }
     },
     dispose() {
-      stop(); on = false; failed = true;
+      disposed = true; stop(); on = false; failed = true;
       rectRo?.disconnect();
       video.removeEventListener('seeked', onStaticDraw);
       video.removeEventListener('loadeddata', onStaticDraw);
+      video.removeEventListener('loadedmetadata', onStaticDraw);
       video.removeEventListener('resize', onStaticDraw);
       video.removeEventListener('play', onPlayResume);
       video.removeEventListener('playing', onPlayResume);
+      if (!offscreen) {
+        window.removeEventListener('resize', onStaticDraw);
+        window.removeEventListener('orientationchange', onStaticDraw);
+        window.removeEventListener('viewport-orientation-changed', onStaticDraw);
+      }
       canvas.removeEventListener('webglcontextlost', onCtxLost);
+      canvas.removeEventListener('webglcontextrestored', onCtxRestored);
       const curGl = gl;
       gl = null;
       if (curGl) {

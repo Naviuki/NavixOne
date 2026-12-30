@@ -12,14 +12,15 @@ function needKey(name, value) {
   return value;
 }
 
-const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/86.0.4240.198 Safari/537.36';
+const DEFAULT_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 const ACCEPT = 'text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.9';
+const ACCEPT_LANG = 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7';
 
 const KODIK = ['kodik.cc', 'kodik.info', 'aniqit.com', 'kodikplayer.com'];
 const STUDIOMIR = ['studiomir.club', 'api.studiomir.club'];
 const MYVI = ['www.myvi.top', 'myvi.top'];
 const ALLVIDEO = ['secvideo1.online', 'csst.online', 'sstrge.online'];
-const ANILIBRIA = ['anilibria.tv', 'new.anilib.one', 'anixart.libria.fun', 'anilibria.top'];
+const ANILIBRIA = ['anilibria.tv', 'new.anilib.one', 'anixart.libria.fun', 'anilibria.top', 'aniliberty.top'];
 const VKVIDEO = ['vkvideo.ru', 'vk.com'];
 const RUTUBE = ['rutube.ru'];
 const OKRU = ['ok.ru', 'm.ok.ru'];
@@ -38,7 +39,7 @@ function timeoutSignal(ms) {
 
 // Запрос: новый клиент, таймаут 20 с, UA по умолчанию, тело возвращается при любом статусе.
 async function request(url, { follow = true, headers = {}, form = null, ua = '' } = {}) {
-  const h = { 'User-Agent': ua || DEFAULT_UA, Accept: ACCEPT, ...headers };
+  const h = { 'User-Agent': ua || DEFAULT_UA, Accept: ACCEPT, 'Accept-Language': ACCEPT_LANG, ...headers };
   const opts = { headers: h, redirect: follow ? 'follow' : 'manual', signal: timeoutSignal(20000) };
   if (form && Object.keys(form).length) {
     opts.method = 'POST';
@@ -86,10 +87,21 @@ async function kodikFtor(r, page, htmlP) {
     info = { type: v('type'), id: v('id'), hash: v('hash') };
     if (!info.type || !info.id || !info.hash) return;
   }
-  const resp = await request(`https://kodikplayer.com/ftor?${new URLSearchParams(info)}`, {
-    ua: KODIK_UA, headers: { Referer: page, Accept: 'application/json' },
-  });
-  if (!resp.ok) return;
+  const ftorHosts = ['https://kodikplayer.com'];
+  try {
+    const pageHost = new URL(page).origin;
+    if (pageHost && pageHost !== 'https://kodikplayer.com') ftorHosts.push(pageHost);
+  } catch { /* ignore */ }
+  let resp = null;
+  for (const origin of ftorHosts) {
+    try {
+      const r0 = await request(`${origin}/ftor?${new URLSearchParams(info)}`, {
+        ua: KODIK_UA, headers: { Referer: page, Accept: 'application/json' },
+      });
+      if (r0.ok) { resp = r0; break; }
+    } catch { /* try next origin */ }
+  }
+  if (!resp || !resp.ok) return;
   const links = (await resp.json()).links || {};
   for (const q of ['360', '480', '720', '1080']) {
     let s = links[q] && links[q][0] && links[q][0].src;
@@ -253,22 +265,53 @@ const libriaByIdCache = new Map(); // id -> { at, data }
 const LIBRIA_ID_TTL = 5 * 60 * 1000;
 const LIBRIA_ID_MAX = 120;
 
+const LIBRIA_API_HOSTS = ['https://anilibria.top', 'https://aniliberty.top'];
+
+function delayMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function fetchLibriaRelease(id, ua = '', reqFn = request) {
+  const cached = libriaByIdCache.get(id);
+  if (cached && Date.now() - cached.at < LIBRIA_ID_TTL) return cached.data;
+  for (let pass = 0; pass < 2; pass++) {
+    let sawRetryable = false;
+    for (const host of LIBRIA_API_HOSTS) {
+      try {
+        const resp = await reqFn(`${host}/api/v1/anime/releases/${id}`, {
+          ua: ua || DEFAULT_UA,
+          headers: { Accept: 'application/json, text/plain, */*', Referer: `${host}/` },
+        });
+        if (resp.status === 418 || resp.status === 429 || resp.status >= 500) {
+          sawRetryable = true;
+          continue;
+        }
+        if (!resp.ok) continue;
+        const j = await resp.json();
+        if (j && Array.isArray(j.episodes)) {
+          libriaByIdCache.delete(id);
+          libriaByIdCache.set(id, { at: Date.now(), data: j });
+          while (libriaByIdCache.size > LIBRIA_ID_MAX) libriaByIdCache.delete(libriaByIdCache.keys().next().value);
+          return j;
+        }
+      } catch {
+        sawRetryable = true;
+      }
+    }
+    if (pass === 0 && sawRetryable) await delayMs(450);
+    else break;
+  }
+  return null;
+}
+
 async function anilibria(r, ctx) {
+  const reqFn = typeof ctx.libriaRequest === 'function' ? ctx.libriaRequest : request;
   const m = /id=(\d+)&ep=(\d+)/.exec(r.input);
   if (!m) return;
   const [, id, ep] = m;
   try {
-    const cached = libriaByIdCache.get(id);
-    let j = cached && Date.now() - cached.at < LIBRIA_ID_TTL ? cached.data : null;
-    if (!j) {
-      j = JSON.parse(await getText(`https://anilibria.top/api/v1/anime/releases/${id}`));
-      if (j && Array.isArray(j.episodes)) {
-        libriaByIdCache.delete(id);
-        libriaByIdCache.set(id, { at: Date.now(), data: j });
-        while (libriaByIdCache.size > LIBRIA_ID_MAX) libriaByIdCache.delete(libriaByIdCache.keys().next().value);
-      }
-    }
-    const eps = j.episodes || [];
+    const j = await fetchLibriaRelease(id, ctx.sibnetUserAgent, reqFn);
+    const eps = j?.episodes || [];
     const e = eps.find((o) => String(o.ordinal) === String(ep));
     if (e) {
       let skip = skipFromLibriaEpisode(e);
@@ -290,9 +333,20 @@ async function anilibria(r, ctx) {
     }
   } catch { /* fallback ниже */ }
   if (Object.keys(r.playback).length) return;
-  const html = await getText(r.input, { ua: ctx.sibnetUserAgent });
-  const fm = new RegExp(`"s${ep}".*?"file":"(.*?)"`).exec(html);
-  if (fm && !splitQualities(r, fm[1], true)) r.put('Default', fm[1]);
+  const iframeUrls = [`https://new.anilib.one/public/iframe.php?id=${id}&ep=${ep}`];
+  if (!/anixart\.libria\.fun/i.test(r.input)) iframeUrls.push(r.input);
+  for (const iframeUrl of iframeUrls) {
+    try {
+      const resp = await reqFn(iframeUrl, { ua: ctx.sibnetUserAgent, headers: { Referer: 'https://anilibria.top/' } });
+      if (!resp.ok) continue;
+      const html = await resp.text();
+      const fm = new RegExp(`"s${ep}".*?"file":"(.*?)"`).exec(html);
+      if (fm && (splitQualities(r, fm[1], true) || fm[1])) {
+        if (!Object.keys(r.playback).length) r.put('Default', replaceAll(fm[1], '\\/', '/'));
+        return;
+      }
+    } catch { /* try next iframe */ }
+  }
 }
 
 // ---------------- StudioMir ----------------
@@ -411,7 +465,7 @@ function pickParser(url) {
 async function parse(url, ctx = {}) {
   const fn = pickParser(url);
   const r = new Result(url);
-  await fn(r, { sibnetUserAgent: ctx.sibnetUserAgent || '' });
+  await fn(r, { sibnetUserAgent: ctx.sibnetUserAgent || '', libriaRequest: ctx.libriaRequest || null });
   return r.toJSON();
 }
 

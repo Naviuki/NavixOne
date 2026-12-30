@@ -17,7 +17,7 @@ const srv = http.createServer((req, res) => {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify([
       { tag_name: 'v99.1.0', body: 'Только для Windows.\nПлатформы: windows', assets: [{ name: 'latest.yml', browser_download_url: 'x' }] },
-      { tag_name: 'v99.0.0', body: 'Тестовая версия.\nПлатформы: windows, android\n\n## Что нового\n- Проверка обновления на Android\n- Вторая строка\n\n**Windows**\n- Только про Windows\n\n**Android**\n- Только про Android', assets: [{ name: 'Anix-99.0.0.apk', browser_download_url: `http://127.0.0.1:${PORT_T}/apk` }] },
+      { tag_name: 'v99.0.0', body: 'Тестовая версия.\nПлатформы: windows, android\n\n## Что нового\n- Проверка обновления на Android\n- Вторая строка\n\n**Windows**\n- Только про Windows\n\n**Android**\n- Только про Android', assets: [{ name: 'NavixOne-99.0.0.apk', browser_download_url: `http://127.0.0.1:${PORT_T}/apk` }] },
     ]));
     return;
   }
@@ -35,7 +35,7 @@ await new Promise((ok) => srv.listen(0, '127.0.0.1', ok));
 const PORT_T = srv.address().port;
 const FEED = `http://127.0.0.1:${PORT_T}/releases`;
 const dialogText = () => js(`document.querySelector('.update-dialog')?.textContent || ''`);
-const installerOnTop = () => /packageinstaller|PackageInstaller/i.test(topActivity());
+const installerOnTop = () => /packageinstaller|PackageInstaller|com\.android\.settings\/\.spa\.SpaActivity/i.test(topActivity());
 // кнопка системного окна установщика по тексту (uiautomator) — нажать как пальцем. Только узлы установщика:
 // uiautomator видит и кнопки страницы в WebView («Установить» в окне приложения)
 function tapSystem(re) {
@@ -60,7 +60,7 @@ try {
 
   check('при запуске — «Вышла новая версия»', !!(await until(`/Вышла новая версия/.test(document.querySelector('.update-dialog')?.textContent || '')`, 20000)));
   const txt = await dialogText();
-  check('в окне — версия и «Что нового» из релиза: последний с APK, а не последний (только для Windows)', /Anix 99\.0\.0/.test(txt) && /Проверка обновления на Android/.test(txt) && !/Anix Desktop/.test(txt), txt.slice(0, 160));
+  check('в окне — версия и «Что нового» из релиза: последний с APK, а не последний (только для Windows)', /NavixOne 99\.0\.0/.test(txt) && /Проверка обновления на Android/.test(txt) && !/NavixOne Desktop/.test(txt), txt.slice(0, 160));
   check('«Что нового» — общее и раздел Android, без раздела Windows и строки «Платформы»', /Только про Android/.test(txt) && !/Только про Windows/.test(txt) && !/Платформы/.test(txt), txt.slice(0, 300));
   screenshot('update-offer');
 
@@ -74,7 +74,7 @@ try {
   sh('input keyevent 4'); // отказ
   await sleep(2500);
   if (!topActivity().startsWith(PKG)) sh(`am start -W -n ${PKG}/.MainActivity`);
-  check('отказались — «Обновление не установлено: установку отменили» и «Установить»', !!(await until(`/Обновление не установлено: установку отменили/.test(document.querySelector('.update-dialog')?.textContent || '') && [...document.querySelectorAll('.update-dialog button')].some((b) => b.textContent === 'Установить')`, 15000)), await dialogText());
+  check('отказались — «Обновление не установлено» (отмена или запрос разрешения) и «Установить»', !!(await until(`/(Обновление не установлено: установку отменили|разрешите установку приложений из NavixOne)/.test(document.querySelector('.update-dialog')?.textContent || '') && [...document.querySelectorAll('.update-dialog button')].some((b) => b.textContent === 'Установить')`, 15000)), await dialogText());
   check('APK скачан один раз', hits === 1, hits);
 
   // «Установить» → согласиться: приложение ставится поверх, данные на месте. Разрешение «ставить приложения из этого

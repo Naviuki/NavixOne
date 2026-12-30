@@ -671,6 +671,14 @@
   }
   async function skipMarksRoute(url) {
     try {
+      let otherDubs = [];
+      const rawPeers = url.searchParams.get('peer_skips');
+      if (rawPeers && rawPeers.length <= 4096) {
+        try {
+          const parsed = JSON.parse(rawPeers);
+          if (Array.isArray(parsed)) otherDubs = parsed.slice(0, 6);
+        } catch { otherDubs = []; }
+      }
       const data = await lookupExternalSkipMarksDetailed({
         title: url.searchParams.get('title') || '',
         orig: url.searchParams.get('orig') || '',
@@ -694,6 +702,7 @@
         audioOpEnd: url.searchParams.get('audio_op_end'),
         audioEdStart: url.searchParams.get('audio_ed_start'),
         audioEdEnd: url.searchParams.get('audio_ed_end'),
+        otherDubs,
       });
       return json(data);
     } catch (e) {
@@ -914,6 +923,31 @@
   if (document.body) attachBodyObserver();
   else document.addEventListener('DOMContentLoaded', attachBodyObserver, { once: true });
   for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) document.addEventListener(ev, scheduleSync, true);
+  document.addEventListener('visibilitychange', scheduleSync);
+  window.__anixPip = (on) => { document.documentElement.classList.toggle('ios-pip', !!on); scheduleSync(); };
+  document.addEventListener('webkitpresentationmodechanged', (e) => {
+    const v = e.target;
+    if (v && v.tagName === 'VIDEO' && typeof v.webkitPresentationMode === 'string') {
+      window.__anixPip(v.webkitPresentationMode === 'picture-in-picture');
+    }
+  }, true);
+  window.__anixPause = () => {
+    const v = (watchedOverlay && watchedOverlay.isConnected ? watchedOverlay.querySelector('video') : document.querySelector('.player-overlay video'));
+    if (v && !v.paused) v.pause();
+  };
+  if (window.anixartNative && typeof window.anixartNative.enterPip !== 'function') {
+    window.anixartNative.enterPip = () => {
+      const v = (watchedOverlay && watchedOverlay.isConnected ? watchedOverlay.querySelector('video') : document.querySelector('.player-overlay video'));
+      if (v && typeof v.webkitSetPresentationMode === 'function') {
+        try {
+          const next = v.webkitPresentationMode === 'picture-in-picture' ? 'inline' : 'picture-in-picture';
+          v.webkitSetPresentationMode(next);
+          return true;
+        } catch (_) { /* ignore */ }
+      }
+      return false;
+    };
+  }
 
   // Цвет статус-бара по теме приложения
   const syncTheme = () => post('setTheme', { dark: document.documentElement.dataset.theme !== 'light' });

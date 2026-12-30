@@ -11,6 +11,7 @@ import { SPEEDS, speedName } from '../player.js';
 import { trtStatus, trtInstall, benchRunDialog, benchResultsDialog, benchInfo, SHARPNESS, SHARP_LABEL } from '../upscale/index.js';
 import { FG_MODES, FG_MODE_LABEL, FG_SMOOTH, FG_SMOOTH_LABEL } from '../framegen.js';
 import { AUDIO_OPTS } from '../audio.js';
+import { downloadsSection } from '../downloads/ui.js';
 import { clearPresence, discordStatus } from '../discord.js';
 import { canUpdate, checkUpdate, lastCheck, updateDialog, whatsNewDialog, releaseNotes } from '../update.js';
 import { has, APP_NAME, touch, MOBILE, allowedNavLayouts } from '../platform.js';
@@ -1480,6 +1481,7 @@ function playerUiCard(onCleanup) {
     paintSync();
 
     // Обновляем живой предпросмотр
+    preview.dataset.preset = cfg.preset;
     preview.dataset.top = cfg.topStyle;
     preview.dataset.chips = cfg.chipsPos;
     preview.dataset.bottom = cfg.bottomLayout;
@@ -1809,6 +1811,7 @@ function aboutSection() {
 const SECTIONS = [
   { id: 'look', icon: 'ic_preference_appearance', title: 'Интерфейс', render: lookSection },
   { id: 'playback', icon: 'ic_play_circle', title: 'Воспроизведение', render: playbackSection },
+  { id: 'downloads', icon: 'ic_download', title: 'Загрузки', render: downloadsSection },
   has.upscale || has.sharpen || has.framegen ? { id: 'picture', icon: 'ic_upscale', title: 'Картинка и звук', render: pictureSection }
     : { id: 'picture', icon: 'ic_audio', title: 'Звук', render: pictureSection },
   has.ai ? { id: 'ai', icon: 'ic_ai', title: 'AI-помощник', render: aiSection } : null,
@@ -2006,7 +2009,7 @@ function updateItems() {
     busy = false;
     // итог — и тостом: подпись под пунктом меняется незаметно, нажатие выглядело как «ничего не произошло»
     const say = (text, o) => { sub.textContent = text; toast(text, o); };
-    if (!r) { say('Не удалось проверить — нет связи с GitHub'); return; }
+    if (!r || r.error) { say('Не удалось проверить — нет связи с GitHub'); return; }
     if (!r.supported) { say('Обновляется только установленное приложение'); return; }
     if (!r.version) { say(`Установлена последняя версия — ${r.current}`, { ok: true }); return; }
     sub.textContent = `Вышла версия ${r.version} — нажмите, чтобы обновить`;

@@ -31,7 +31,7 @@ await tap('#bottomnav .nav-item[data-tab="home"]', { after: 700 });
 await tap('[title="Настройки"]', { after: 900 });
 check('настройки — экран поверх главной', await depth() === 2);
 await tap('.settings-tab[data-section="look"]');
-await tap('.settings-body .menu-item', { text: 'Тёмная тема', after: 700 });
+await tap('.settings-body .menu-item', { text: 'Тема оформления', after: 700 });
 check('нижний лист выбора открыт', await sheetOpen());
 await back();
 check('«Назад» закрыл лист, экран остался', !(await sheetOpen()) && await depth() === 2);
@@ -39,6 +39,7 @@ await back();
 check('«Назад» — на главную', await depth() === 1 && await tab() === 'home');
 
 // Поиск: поле с клавиатурой, «Назад» сначала прячет клавиатуру, потом закрывает экран
+const fullRootHeight = (await windowState()).rootHeight;
 await tap('.searchbar', { after: 1200 });
 check('экран поиска', await depth() === 2);
 const focused = await until(`document.activeElement && document.activeElement.tagName === 'INPUT'`, 3000);
@@ -46,7 +47,7 @@ if (!focused) await tap('input', { after: 800 });
 await typeText('naruto');
 check('текст набирается в поле поиска', /naruto/i.test(await js(`document.activeElement?.value || ''`)));
 const ws = await windowState();
-check('клавиатура показана, страница ужалась над ней', ws.imeVisible && ws.webHeight < ws.rootHeight * 0.75, ws);
+check('клавиатура показана, страница ужалась над ней', ws.imeVisible && ws.webHeight < fullRootHeight * 0.75, { ...ws, fullRootHeight });
 check('поле поиска видно над клавиатурой', await js(`(() => { const r = document.activeElement.getBoundingClientRect(); return r.bottom > 0 && r.bottom <= innerHeight; })()`));
 if (apiOk) check('результаты поиска пришли', !!(await until(`${REAL('.release-row, .release-card')} > 0`, 20000)));
 screenshot('nav-search');
@@ -61,7 +62,7 @@ if (!apiOk) { skip('страница аниме, «Ещё», веб-плеер',
 // Страница аниме из поиска: аниме, у которого больше 6 озвучек (тогда в меню озвучек есть поле поиска) — по API,
 // потом тем же запросом в поиске приложения, и жмём его строку по названию
 const pick = await js(`(async () => {
-  for (const q of ['Sora wa Akai Kawa', 'Jujutsu Kaisen', 'One Piece', 'Solo Leveling', 'Shingeki no Kyojin']) {
+  for (const q of ['One Piece', 'Jujutsu Kaisen', 'Solo Leveling', 'Shingeki no Kyojin', 'Naruto']) {
     const r = await (await fetch('/api/search/releases/0', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Api-Version': 'v2' }, body: JSON.stringify({ query: q, searchBy: 0 }) })).json();
     for (const rel of (r.releases || []).slice(0, 4)) {
       const t = await (await fetch('/api/episode/' + rel.id)).json();
@@ -70,12 +71,19 @@ const pick = await js(`(async () => {
   }
   return { q: 'naruto', title: null };
 })()`);
+const SEARCH_ROW = '#viewport .screen:last-child .release-row, #viewport .screen:last-child .release-card';
 await tap('.searchbar', { after: 1200 });
+const searchFocused = await until(`document.activeElement && document.activeElement.tagName === 'INPUT'`, 3000);
+if (!searchFocused) await tap('#viewport .screen:last-child input', { after: 600 });
 await typeText(pick.q);
-await until(`${REAL('.release-row, .release-card')} > 0`, 20000);
+await until(`${REAL(SEARCH_ROW)} > 0`, 20000);
 await back(); // спрятать клавиатуру
-await tap('.release-row, .release-card', pick.title ? { text: pick.title, after: 1200 } : { index: 0, after: 1200 });
-check('страница аниме открылась', await depth() === 3 && !!(await until(`${REAL('.btn-watch')}`, 20000)));
+await sleep(500);
+const hasTitle = pick.title && await js(`[...document.querySelectorAll(${JSON.stringify(SEARCH_ROW)})].some((e) => e.getClientRects().length && !e.closest('.skeleton, .sk-root') && e.textContent.includes(${JSON.stringify(pick.title)}))`);
+await tap(SEARCH_ROW, hasTitle ? { text: pick.title, after: 700 } : { index: 0, after: 700 });
+const d3 = await until(`Number(document.body.dataset.depth || 1) === 3`, 8000);
+const hasWatch = d3 ? !!(await until(`${REAL('.btn-watch')}`, 20000)) : false;
+check('страница аниме открылась', !!d3 && hasWatch, `d=${await depth()} q=${pick.q} title=${pick.title || '-'} hasTitle=${!!hasTitle}`);
 await tap('.appbar [title="Ещё"]', { after: 700 });
 check('«Ещё» — нижний лист', await sheetOpen());
 await back();

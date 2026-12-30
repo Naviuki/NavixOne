@@ -12,7 +12,7 @@ const settled = () => until(`(() => {
   const t = ${TABS}; if (!t) return false;
   const body = t.querySelector('.tabbody'); const page = body.firstElementChild;
   const tab = t.querySelector('.tabbar .tab.active'); const ink = t.querySelector('.tab-ink');
-  const inkX = Number(/translateX\\(([-\\d.]+)px\\)/.exec(ink.style.transform)?.[1]);
+  const inkX = Number(/(?:translateX|translate3d)\\(([-\\d.]+)px/.exec(ink.style.transform)?.[1]);
   return !body.classList.contains('swiping') && body.children.length === 1 && !page.style.transform && !page.getAnimations().length
     && Math.abs(inkX - tab.offsetLeft) < 1 && Math.abs(parseFloat(ink.style.width) - tab.offsetWidth) < 1 && !ink.getAnimations().length;
 })()`, 4000, 100);
@@ -20,12 +20,16 @@ const settled = () => until(`(() => {
 // below — по пустому месту ниже содержимого (над нижним меню): возвращает, правда ли палец был ниже
 async function swipe(from, to, ms = 300, page = `${TABS}.querySelector('.tabbody')`, { below = false } = {}) {
   const p = await js(`(() => {
-    const r = ${page}.getBoundingClientRect();
+    const el = ${page};
+    const r = el.getBoundingClientRect();
+    const contentBottom = [...el.querySelectorAll('.menu-item, .settings-cat, .scale-control, .card')]
+      .filter((c) => c.getClientRects().length)
+      .reduce((m, c) => Math.max(m, c.getBoundingClientRect().bottom), r.top);
     const [ox, oy] = anixAndroid.webOrigin().split(',').map(Number);
     const top = Math.max(r.top, 0); const bottom = Math.min(r.bottom, innerHeight - 90);
     const navTop = document.getElementById('bottomnav')?.getBoundingClientRect().top ?? innerHeight;
     const y = ${below} ? navTop - 40 : top + (bottom - top) * 0.6;
-    return { y: Math.round(oy + y * devicePixelRatio), w: Math.round(innerWidth * devicePixelRatio), ox, under: y > r.bottom + 20 };
+    return { y: Math.round(oy + y * devicePixelRatio), w: Math.round(innerWidth * devicePixelRatio), ox, under: y > Math.min(r.bottom, contentBottom) + 8 };
   })()`);
   sh(`input swipe ${p.ox + Math.round(p.w * from)} ${p.y} ${p.ox + Math.round(p.w * to)} ${p.y} ${ms}`);
   await sleep(150);
@@ -123,13 +127,16 @@ screenshot('touch-popular');
 // 7. Настройки: разделы («Вид», «Плеер», …) — тоже свайпом
 sh('input keyevent 4'); await sleep(900);
 await tap('#bottomnav .nav-item[data-tab="home"]', { after: 800 });
+await until(`!!document.querySelector('[title="Настройки"]')`, 5000);
 await tap('[title="Настройки"]', { after: 1200 });
+if (!(await until(`!!document.querySelector('.settings-tab.active')`, 5000))) await tap('[title="Настройки"]', { after: 1200 });
 const SET = `document.querySelector('.settings-body')`;
 const sections = () => js(`[...document.querySelectorAll('.settings-tab')].map((b) => b.dataset.section)`);
 const section = () => js(`document.querySelector('.settings-tab.active')?.dataset.section`);
+await until(`!!${SET}?.firstElementChild && !!document.querySelector('.settings-tab.active')`, 8000);
 const list = await sections();
 const s0 = await section(); const i0 = list.indexOf(s0);
-check('настройки открыты', !!(await until(`!!${SET}?.firstElementChild`, 8000)) && i0 >= 0, s0);
+check('настройки открыты', i0 >= 0 && list.length > 1, s0);
 // по пустому месту ниже пунктов раздела (на телефоне это полэкрана): свайп там не делал ничего
 const under = await swipe(0.85, 0.15, 300, SET, { below: true });
 check('настройки: палец ниже пунктов раздела', under);

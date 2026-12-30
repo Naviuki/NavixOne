@@ -93,3 +93,15 @@ contextBridge.exposeInMainWorld('anixartNative', {
     },
   } : null,
 });
+
+contextBridge.exposeInMainWorld('anixDownloads', {
+  storageInfo: (dir) => ipcRenderer.invoke('downloads-storage-info', dir),
+  saveBlob: (payload) => ipcRenderer.invoke('downloads-save-blob', payload),
+  startExport: (payload) => ipcRenderer.invoke('downloads-export-start', payload),
+  writeExportChunk: (payload) => ipcRenderer.invoke('downloads-export-chunk', payload),
+  finishExport: (payload) => ipcRenderer.invoke('downloads-export-finish', payload),
+  cancelExport: (payload) => ipcRenderer.invoke('downloads-export-cancel', payload),
+  clearAll: () => ipcRenderer.invoke('downloads-clear-all'),
+  chooseDir: () => ipcRenderer.invoke('downloads-choose-dir'),
+  openDir: (dir) => ipcRenderer.invoke('downloads-open-dir', dir),
+});

@@ -7,10 +7,10 @@ import { ensureDevice, install, launch, js, until, check, skip, done, sleep, scr
 const MIN_TAP = 32; // CSS px: меньше — промахиваешься пальцем (Material: 48 dp с полями, сама кнопка — от 32)
 const ONLY = process.argv.slice(2);
 
-// ANIX_FONT_SCALE=1.3 — крупный шрифт в настройках Android (WebView увеличивает текст вслед за ним)
-const FONT = process.env.ANIX_FONT_SCALE || '';
-// ANIX_LANDSCAPE=1 — телефон повёрнут горизонтально (вне плеера): ширина больше 720 px — раскладка с боковым меню
-const LAND = process.env.ANIX_LANDSCAPE === '1';
+// NAVIX_FONT_SCALE=1.3 — крупный шрифт в настройках Android (WebView увеличивает текст вслед за ним)
+const FONT = process.env.NAVIX_FONT_SCALE || process.env.ANIX_FONT_SCALE || '';
+// NAVIX_LANDSCAPE=1 — телефон повёрнут горизонтально (вне плеера): ширина больше 720 px — раскладка с боковым меню
+const LAND = (process.env.NAVIX_LANDSCAPE || process.env.ANIX_LANDSCAPE) === '1';
 await ensureDevice();
 install();
 await launch({ fresh: true });
@@ -29,7 +29,7 @@ const rid = await js(`import('/js/api.js').then((m) => m.A.releaseCollections ? 
 const cid = await js(`import('/js/api.js').then((m) => m.A.releaseCollections(40, 0, 1)).then((r) => r.content?.[0]?.id ?? null).catch(() => null)`);
 const P1 = '{ profile: { id: 1 } }';
 const SCREENS = [
-  ...['home', 'discover', 'bookmarks', 'feed', 'profile'].map((t) => [`tab:${t}`, null]),
+  ...['home', 'discover', 'bookmarks', 'feed', 'ai', 'profile'].map((t) => [`tab:${t}`, null]),
   ['release', `{ id: ${rid} }`], ['episodes', `{ release: { id: ${rid} } }`], ['search', '{ query: "Мастер Муси" }'], ['profile', '{ id: 1 }'],
   ['profile-lists', `{ profile: { id: 1 }, status: 1 }`], ['profile-comments', P1], ['profile-votes', P1], ['friends', P1],
   ['profile-collections', '{ profileId: 1 }'], ['collections', '{}'], ['top', '{}'], ['watching', '{}'], ['recommendations', '{}'],
@@ -91,7 +91,7 @@ for (const theme of ['dark', 'light']) {
   check(`${theme}: значки системных полос в цвет темы`, w.darkBars === (theme === 'dark'), w);
   // все вкладки меню (нижнего или бокового) — целиком на экране: до каждой можно дотянуться
   const navs = await js(`[...document.querySelectorAll('#rail .nav-item, #bottomnav .nav-item')].filter((b) => b.getClientRects().length).map((b) => { const r = b.getBoundingClientRect(); return { tab: b.dataset.tab, ok: r.top >= 0 && r.bottom <= innerHeight + 1 && r.left >= 0 && r.right <= innerWidth + 1 }; })`);
-  check(`${theme}: все ${navs.length} вкладки меню видны целиком`, navs.length === 5 && navs.every((n) => n.ok), navs.filter((n) => !n.ok).map((n) => n.tab));
+  check(`${theme}: все ${navs.length} вкладки меню видны целиком`, navs.length === 6 && navs.every((n) => n.ok), navs.filter((n) => !n.ok).map((n) => n.tab));
   for (const [n, p] of SCREENS) {
     // переход — не дожидаясь обещания import() в вызове DevTools: на телефоне боком оно изредка оставалось ждать, и
     // DevTools отвечал «Promise was collected»; экран дожидаемся по его имени (router.js — body.dataset.screen)
@@ -114,6 +114,20 @@ for (const theme of ['dark', 'light']) {
   }
 }
 await js(`import('/js/store.js').then((m) => (m.setTheme('dark'), 1))`);
+if (LAND) {
+  const geo = await js(`import('/js/video-geometry.js').then((m) => {
+    const sw = innerWidth; const sh = innerHeight;
+    const dar16 = m.resolveDisplayAspect({ videoWidth: 1280, videoHeight: 720 });
+    const box16 = m.computeVideoBox({ stageW: sw, stageH: sh, videoW: 1280, videoH: 720, dar: dar16, fit: 'contain' });
+    const darAna = m.resolveDisplayAspect({ videoWidth: 720, videoHeight: 576 }, { width: 1024, height: 576 });
+    const boxAna = m.computeVideoBox({ stageW: sw, stageH: sh, videoW: 720, videoH: 576, dar: darAna, fit: 'contain' });
+    const centerErr = Math.abs((box16.left + box16.w / 2) - sw / 2);
+    const ratioErr = Math.abs((box16.w / box16.h) - dar16) / dar16;
+    const anaErr = Math.abs((boxAna.w / boxAna.h) - 16 / 9) / (16 / 9);
+    return { sw, sh, centerErr, ratioErr, anaErr, clipped: box16.left < -1 || box16.left + box16.w > sw + 1 || box16.top < -1 || box16.top + box16.h > sh + 1 };
+  })`);
+  check('альбомная ориентация: расчёт кадра 16:9 и DAR по центру без обрезки (≤ 2%)', geo.centerErr <= 2 && geo.ratioErr <= 0.02 && geo.anaErr <= 0.02 && !geo.clipped, geo);
+}
 check('на странице нет необработанных ошибок', pageErrors.length === 0, pageErrors.slice(0, 3).join(' | '));
 done('layout');
 

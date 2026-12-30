@@ -31,8 +31,8 @@ const MODELS_DIR = (() => {
 })();
 const exePath = () => (app.isPackaged ? path.join(process.resourcesPath, 'anix-trt.exe') : path.join(__dirname, '..', 'trt', 'bin', 'anix-trt.exe'));
 const baseDir = () => path.join(app.getPath('userData'), 'trt-rtx', TRT.version);
-const dllDir = () => process.env.ANIX_TRT_DLLS || path.join(baseDir(), 'tensorrt_rtx_libs');
-const cacheDir = () => process.env.ANIX_TRT_CACHE || path.join(app.getPath('userData'), 'trt-cache'); // кэш движков (тесты — общий)
+const dllDir = () => process.env.NAVIX_TRT_DLLS || process.env.ANIX_TRT_DLLS || path.join(baseDir(), 'tensorrt_rtx_libs');
+const cacheDir = () => process.env.NAVIX_TRT_CACHE || process.env.ANIX_TRT_CACHE || path.join(app.getPath('userData'), 'trt-cache'); // кэш движков (тесты — общий)
 const installed = () => TRT.dlls.every((f) => fs.existsSync(path.join(dllDir(), f)));
 
 // ---------- программа anix-trt.exe: запросы по очереди, ответы — строки JSON ----------
@@ -88,13 +88,14 @@ function request(h, type, json, bin) {
 
 // ---------- состояние для окна ----------
 let probe = null; // Promise<{ gpu, cc } | null>
-const PROBE_MS = Number(process.env.ANIX_TRT_PROBE_MS) || 10000;
+const PROBE_MS = Number(process.env.NAVIX_TRT_PROBE_MS || process.env.ANIX_TRT_PROBE_MS) || 10000;
 let install = null; // { received, total, error, promise }
-// для тестов (test/upscale-fallback.js): ANIX_TRT_PROBE — ответ проверки видеокарты вместо запуска anix-trt
-// (JSON: {"error": "..."} или {"gpu": "...", "cc": 6.1}; "hang" — не отвечает), ANIX_GPU_NVIDIA=0/1 — есть ли
-// видеокарта NVIDIA, ANIX_TRT_PROBE_MS — сколько ждать ответа
+// для тестов (test/upscale-fallback.js): NAVIX_TRT_PROBE — ответ проверки видеокарты вместо запуска anix-trt
+// (JSON: {"error": "..."} или {"gpu": "...", "cc": 6.1}; "hang" — не отвечает), NAVIX_GPU_NVIDIA=0/1 — есть ли
+// видеокарта NVIDIA, NAVIX_TRT_PROBE_MS — сколько ждать ответа (поддерживаются и старые ANIX_*)
 async function hasNvidia() {
-  if (process.env.ANIX_GPU_NVIDIA) return process.env.ANIX_GPU_NVIDIA === '1';
+  const nv = process.env.NAVIX_GPU_NVIDIA ?? process.env.ANIX_GPU_NVIDIA;
+  if (nv) return nv === '1';
   try { const g = await app.getGPUInfo('basic'); return (g.gpuDevice || []).some((d) => d.vendorId === 0x10de); } catch { return false; }
 }
 async function status() {
@@ -107,7 +108,7 @@ async function status() {
   if (!probe) {
     // проверка видеокарты — запуском anix-trt; не ответила за PROBE_MS (зависла на чужой видеокарте или драйвере) —
     // TensorRT считается недоступным, а улучшение работает на WebGPU, а не ждёт вечно
-    const fake = process.env.ANIX_TRT_PROBE;
+    const fake = process.env.NAVIX_TRT_PROBE || process.env.ANIX_TRT_PROBE;
     const h = fake ? null : startHelper();
     const ready = fake === 'hang' ? new Promise(() => {}) : fake ? Promise.resolve(JSON.parse(fake)) : h.ready.then((i) => i, (e) => ({ error: String(e.message || e) }));
     let timer;

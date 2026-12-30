@@ -147,6 +147,14 @@ const DEFAULTS = {
   SIBNET_RAND_USER_AGENT: false,
   SIBNET_USER_AGENT: '',
   THIRD_PARTY_PLAYER_PATH: '',
+  // Загрузки оффлайн-серий (downloads/manager.js, downloads/ui.js)
+  DOWNLOAD_METHOD: 'ask', // 'ask' | 'builtin' | 'system' | 'external' | 'both'
+  DOWNLOAD_QUALITY: 'highest', // 'lowest' | 'highest' | '360p' | '480p' | '720p' | '1080p' | '1440p' | '2160p'
+  DOWNLOAD_ASK_QUALITY: true,
+  DOWNLOAD_CONCURRENCY: 2, // 1..3
+  DOWNLOAD_RAYS: 'auto', // 'auto' | 4 | 8 | 12 | 16 (потоков на одну серию)
+  DOWNLOAD_ADAPTIVE_HOST: true, // адаптивное снижение потоков при 429/503/сбоях хоста
+  DOWNLOAD_EXPORT_DIR: '',
 };
 
 const prefCache = new Map();

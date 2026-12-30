@@ -10,6 +10,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { start } = require('../server');
+const { readFixtureSegment, assertValidMpegTs } = require('./fixtures/_hls');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'hls-aac-lc');
 const TONE = 1000;
@@ -18,10 +19,16 @@ app.whenReady().then(async () => {
   const srv = await start(0);
   // плейлист и сегменты — со своего сервера, как поток с другого адреса
   const media = http.createServer((req, res) => {
-    const file = path.join(FIXTURE, path.basename(req.url.split('?')[0]));
-    if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
-    res.writeHead(200, { 'Access-Control-Allow-Origin': '*', 'Content-Type': file.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t' });
-    fs.createReadStream(file).pipe(res);
+    const name = path.basename(req.url.split('?')[0]);
+    const buf = readFixtureSegment(FIXTURE, name);
+    if (!buf) { res.writeHead(404); res.end(); return; }
+    if (name.endsWith('.ts')) assertValidMpegTs(buf, `hls-aac-lc/${name}`);
+    res.writeHead(200, {
+      'Access-Control-Allow-Origin': '*',
+      'Content-Type': name.endsWith('.m3u8') ? 'application/vnd.apple.mpegurl' : 'video/mp2t',
+      'Content-Length': buf.length,
+    });
+    res.end(buf);
   });
   await new Promise((r) => media.listen(0, '127.0.0.1', r));
   const src = `http://127.0.0.1:${media.address().port}/index.m3u8`;
@@ -34,14 +41,25 @@ app.whenReady().then(async () => {
   const check = (ok, text) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`); if (!ok) bad++; };
 
   const r = await js(`(async () => {
+    if (!window.Hls) {
+      await new Promise((ok, no) => {
+        const s = document.createElement('script');
+        s.src = '/vendor/hls.min.js';
+        s.onload = ok;
+        s.onerror = () => no(new Error('не загрузился /vendor/hls.min.js'));
+        document.head.appendChild(s);
+      });
+    }
     const video = document.createElement('video'); document.body.append(video);
     const hls = new Hls({ enableWorker: true });
     let codec = '';
     hls.on(Hls.Events.BUFFER_CODECS, (_e, d) => { codec = d.audio?.codec || d.audiovideo?.codec || ''; });
-    let fatal = '';
-    hls.on(Hls.Events.ERROR, (_e, d) => { if (d.fatal) fatal = d.details; });
+    const errs = [];
+    hls.on(Hls.Events.ERROR, (_e, d) => {
+      if (d.fatal || d.details === 'fragParsingError') errs.push(d.type + '/' + d.details + (d.reason ? ': ' + d.reason : ''));
+    });
     hls.loadSource(${JSON.stringify(src)}); hls.attachMedia(video);
-    await new Promise((ok, no) => { video.addEventListener('canplay', ok, { once: true }); setTimeout(() => no(new Error('поток не загрузился: ' + fatal)), 10000); });
+    await new Promise((ok, no) => { video.addEventListener('canplay', ok, { once: true }); setTimeout(() => no(new Error('поток не загрузился: ' + (errs.join('; ') || 'timeout'))), 10000); });
     // слышимый звук — то, что выходит из <video> после декодера
     const ctx = new AudioContext();
     const stream = video.captureStream();

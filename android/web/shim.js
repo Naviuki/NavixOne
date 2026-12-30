@@ -686,6 +686,14 @@
   }
   async function skipMarksRoute(url) {
     try {
+      let otherDubs = [];
+      const rawPeers = url.searchParams.get('peer_skips');
+      if (rawPeers && rawPeers.length <= 4096) {
+        try {
+          const parsed = JSON.parse(rawPeers);
+          if (Array.isArray(parsed)) otherDubs = parsed.slice(0, 6);
+        } catch { otherDubs = []; }
+      }
       const data = await lookupExternalSkipMarksDetailed({
         title: url.searchParams.get('title') || '',
         orig: url.searchParams.get('orig') || '',
@@ -709,6 +717,7 @@
         audioOpEnd: url.searchParams.get('audio_op_end'),
         audioEdStart: url.searchParams.get('audio_ed_start'),
         audioEdEnd: url.searchParams.get('audio_ed_end'),
+        otherDubs,
       });
       return json(data);
     } catch (e) {
@@ -840,6 +849,9 @@
       request: () => new Promise((ok) => { notifyWait = ok; bridge.requestNotifyPermission(); }),
       set: (on) => bridge.setNotify(!!on),
       openSettings: () => bridge.openNotifySettings(),
+    },
+    setDownloadForeground: (active, text) => {
+      try { bridge.setDownloadForeground && bridge.setDownloadForeground(!!active, String(text || '')); } catch (_) {}
     },
   };
   try {
@@ -981,6 +993,7 @@
   if (document.body) attachBodyObserver();
   else document.addEventListener('DOMContentLoaded', attachBodyObserver, { once: true });
   for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) document.addEventListener(ev, scheduleSync, true);
+  document.addEventListener('visibilitychange', scheduleSync);
   window.__anixPip = (on) => { document.documentElement.classList.toggle('android-pip', !!on); };
   // приложение скрыто (ушли без PiP, закрыли окно PiP, погас экран — MainActivity.onStop): вход в PiP onStop не вызывает
   window.__anixPause = () => { const v = playerVideo(); if (v && !v.paused) v.pause(); };

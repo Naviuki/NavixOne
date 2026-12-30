@@ -1,7 +1,7 @@
 'use strict';
 // Ключи сторонних сервисов (Kodik, StudioMir, VK Видео, соцвход) в репозитории не хранятся.
 // Они читаются из первого найденного файла:
-//   1. путь из переменной ANIX_CONFIG
+//   1. путь из переменной NAVIX_CONFIG (или ANIX_CONFIG)
 //   2. config.local.json в корне приложения (попадает в сборку через build.files)
 //   3. ~/.anixart-desktop/config.json
 // Формат — config.example.json. Без ключа соответствующий источник или способ входа недоступен.
@@ -11,7 +11,7 @@ const path = require('path');
 
 function load() {
   const candidates = [
-    process.env.ANIX_CONFIG,
+    process.env.NAVIX_CONFIG || process.env.ANIX_CONFIG,
     path.join(__dirname, '..', 'config.local.json'),
     path.join(os.homedir(), '.anixart-desktop', 'config.json'),
   ].filter(Boolean);

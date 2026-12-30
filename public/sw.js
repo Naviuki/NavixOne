@@ -12,7 +12,8 @@ const POSTER_CACHE = `navix-posters-${VERSION}`;
 const API_CACHE = `navix-api-${VERSION}`;
 const HLS_PLAYLIST_CACHE = `navix-hls-pl-${VERSION}`;
 const HLS_CACHE = `navix-hls-${VERSION}`;
-const ACTIVE_CACHES = new Set([STATIC_CACHE, POSTER_CACHE, API_CACHE, HLS_PLAYLIST_CACHE, HLS_CACHE]);
+const OFFLINE_CACHE_NAME = 'navix-offline-media-v1';
+const ACTIVE_CACHES = new Set([STATIC_CACHE, POSTER_CACHE, API_CACHE, HLS_PLAYLIST_CACHE, HLS_CACHE, OFFLINE_CACHE_NAME]);
 
 const MAX_POSTERS = 600;
 const MAX_API_ENTRIES = 200;
@@ -220,7 +221,12 @@ self.addEventListener('message', (event) => {
     hlsSizes.clear();
     hlsHits = 0;
     hlsMisses = 0;
-    event.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k.startsWith('navix-')).map((k) => caches.delete(k)))));
+    const includeOffline = !!data.includeOffline;
+    event.waitUntil(caches.keys().then((keys) => Promise.all(
+      keys
+        .filter((k) => k.startsWith('navix-') && (includeOffline || k !== OFFLINE_CACHE_NAME))
+        .map((k) => caches.delete(k)),
+    )));
   } else if (type === 'GET_CACHE_STATS') {
     event.waitUntil(getCacheStats().then((stats) => replyMessage(event, stats)));
   } else if (type === 'PREFETCH_URLS') {
@@ -256,7 +262,19 @@ async function trimHlsCache(force = false) {
     const cache = await caches.open(HLS_CACHE);
     const keys = await cache.keys();
     let total = 0;
-    for (const k of keys) total += hlsSizes.get(k.url) || 0;
+    for (const k of keys) {
+      let sz = hlsSizes.get(k.url);
+      if (sz === undefined) {
+        try {
+          const hit = await cache.match(k);
+          sz = Number(hit?.headers?.get('content-length') || 0) || (1024 * 1024);
+        } catch {
+          sz = 1024 * 1024;
+        }
+        hlsSizes.set(k.url, sz);
+      }
+      total += sz;
+    }
     let i = 0;
     while (i < keys.length && (keys.length - i > MAX_HLS_ENTRIES || total > MAX_HLS_BYTES)) {
       const k = keys[i++];
@@ -496,16 +514,75 @@ async function hlsSegmentStrategy(req) {
   return res;
 }
 
+async function serveOfflineAsset(req, url) {
+  const cache = await caches.open(OFFLINE_CACHE_NAME);
+  const hit = await cache.match(url.pathname);
+  if (!hit) {
+    return new Response('Offline asset not found', { status: 404, headers: { 'Content-Type': 'text/plain; charset=utf-8' } });
+  }
+  const rangeHeader = req.headers.get('range');
+  const contentType = hit.headers.get('content-type') || (url.pathname.endsWith('.m3u8')
+    ? 'application/vnd.apple.mpegurl'
+    : url.pathname.endsWith('.mp4')
+      ? 'video/mp4'
+      : url.pathname.endsWith('.ts')
+        ? 'video/mp2t'
+        : 'application/octet-stream');
+  if (!rangeHeader) {
+    return hit;
+  }
+  const m = /^bytes=(\d*)-(\d*)$/i.exec(rangeHeader.trim());
+  if (!m) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */*' } });
+  }
+  const blob = await hit.blob();
+  const total = blob.size;
+  let start = m[1] === '' ? null : Number(m[1]);
+  let end = m[2] === '' ? null : Number(m[2]);
+  if (start === null && end === null) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
+  }
+  if (start === null) {
+    const suffix = Math.max(0, end);
+    start = Math.max(0, total - suffix);
+    end = total - 1;
+  } else {
+    if (end === null || end >= total) end = total - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= total || start > end) {
+    return new Response(null, { status: 416, headers: { 'Content-Range': `bytes */${total}` } });
+  }
+  const chunk = blob.slice(start, end + 1, contentType);
+  return new Response(chunk, {
+    status: 206,
+    statusText: 'Partial Content',
+    headers: {
+      'Content-Type': contentType,
+      'Content-Length': String(chunk.size),
+      'Content-Range': `bytes ${start}-${end}/${total}`,
+      'Accept-Ranges': 'bytes',
+    },
+  });
+}
+
 self.addEventListener('fetch', (event) => {
   const req = event.request;
   if (req.method !== 'GET') return;
-  if (req.headers.has('range')) return;
 
   let url;
   try { url = new URL(req.url); } catch { return; }
   if (url.protocol !== 'http:' && url.protocol !== 'https:') return;
 
   const sameOrigin = url.origin === self.location.origin;
+
+  // Локально скачанные оффлайн-серии (с поддержкой HTTP Range для перемотки)
+  if (sameOrigin && url.pathname.startsWith('/__offline/')) {
+    event.respondWith(serveOfflineAsset(req, url));
+    return;
+  }
+
+  if (req.headers.has('range')) return;
+  if (req.headers.get('x-navix-bypass-sw') === '1') return;
 
   // Сторонние домены: кэшируем только постеры/изображения
   if (!sameOrigin) {

@@ -8,6 +8,7 @@ const {
   classifySkipRanges,
   isVoiceoverIntro,
   mergeIntroWithOpening,
+  isValidSkipInterval,
   sanitizeSkipMarks,
   inferConsistentEnding,
   inferConsistentOpening,
@@ -19,6 +20,7 @@ const {
   fuzzyRangeScore,
   classifyDubProfile,
   parseSubtitlesSkipMarks,
+  resolveSkipMarksCascade,
 } = require('../server/parsers/skip-marks');
 const {
   parseTitleMeta,
@@ -581,6 +583,128 @@ test('crossVerifySkipMarks: субтитры/аудио якорь, сдвиг �
   assert.strictEqual(subRes.verified, true);
   assert.strictEqual(subRes.agreement.dubKind, 'sub');
   assert.ok(subRes.agreement.fuzzyScore >= 0.9);
+});
+
+// --- 9. isValidSkipInterval и каскад resolveSkipMarksCascade (L1 → L2 → L3) ---
+test('isValidSkipInterval: отвергает отрицательные, инвертированные, NaN и выход за длительность + 2 с', () => {
+  assert.strictEqual(isValidSkipInterval({ start: 85, end: 175 }, 1420), true);
+  assert.strictEqual(isValidSkipInterval({ start: 1320, end: 1422 }, 1420), true); // допуск +2 с
+  assert.strictEqual(isValidSkipInterval({ start: 1320, end: 1422.5 }, 1420), false);
+  assert.strictEqual(isValidSkipInterval({ start: -1, end: 90 }, 1420), false);
+  assert.strictEqual(isValidSkipInterval({ start: 100, end: 100 }, 1420), false);
+  assert.strictEqual(isValidSkipInterval({ start: 100, end: 90 }, 1420), false);
+  assert.strictEqual(isValidSkipInterval({ start: NaN, end: 90 }, 1420), false);
+  assert.strictEqual(isValidSkipInterval({ start: 10, end: Infinity }, 1420), false);
+  assert.strictEqual(isValidSkipInterval(null, 1420), false);
+  assert.strictEqual(isValidSkipInterval({ start: 10, end: 90 }, 0), true); // без известной длительности
+});
+
+test('resolveSkipMarksCascade: L1 нативные метки возвращаются без сдвига', () => {
+  const res = resolveSkipMarksCascade({
+    native: { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 } },
+    otherDubs: [{ dub: 'Other', opening: { start: 100, end: 190 }, ending: { start: 1335, end: 1425 }, duration: 1435 }],
+    external: { opening: { start: 80, end: 170 }, ending: { start: 1315, end: 1405 }, duration: 1415, source: 'aniskip' },
+    duration: 1420,
+    dub: 'AniLiberty',
+  });
+  assert.strictEqual(res.level, 'L1');
+  assert.deepStrictEqual(res.sources, { opening: 'native', ending: 'native' });
+  assert.deepStrictEqual(res.shiftedBy, { opening: 0, ending: 0 });
+  assert.deepStrictEqual(res.skip, { opening: { start: 85, end: 175 }, ending: { start: 1320, end: 1410 } });
+});
+
+test('resolveSkipMarksCascade: L2 кросс-даб добирает OP по общему якорю ED со сдвигом интро-бампера', () => {
+  // В текущей озвучке (1430 с, бампер +10 с) есть только ED (1330..1420).
+  // В другой озвучке (1420 с) есть и OP (85..175), и ED (1320..1410).
+  const res = resolveSkipMarksCascade({
+    native: { ending: { start: 1330, end: 1420 } },
+    otherDubs: [
+      {
+        dub: 'AniLibria',
+        source: 'Libria',
+        duration: 1420,
+        opening: { start: 85, end: 175 },
+        ending: { start: 1320, end: 1410 },
+      },
+    ],
+    duration: 1430,
+    dub: 'NDA Studio',
+    source: 'Kodik',
+  });
+  assert.strictEqual(res.level, 'L2');
+  assert.deepStrictEqual(res.sources, { opening: 'cross-dub', ending: 'native' });
+  assert.strictEqual(res.shiftedBy.opening, 10);
+  assert.deepStrictEqual(res.skip.opening, { start: 95, end: 185 });
+  assert.deepStrictEqual(res.skip.ending, { start: 1330, end: 1420 });
+});
+
+test('resolveSkipMarksCascade: L2 отклоняет озвучку с другой нарезкой (|dur - peerDur| > 65)', () => {
+  const res = resolveSkipMarksCascade({
+    native: null,
+    otherDubs: [
+      {
+        dub: 'SpecialCut',
+        duration: 1520, // разница 100 с > 65
+        opening: { start: 85, end: 175 },
+        ending: { start: 1400, end: 1490 },
+      },
+    ],
+    duration: 1420,
+    dub: 'AniLiberty',
+  });
+  assert.strictEqual(res.level, null);
+  assert.strictEqual(res.skip, null);
+});
+
+test('resolveSkipMarksCascade: L3 внешний резерв AniSkip и вывод по соседним сериям', () => {
+  const extRes = resolveSkipMarksCascade({
+    native: { ending: { start: 1325, end: 1415 } },
+    otherDubs: [],
+    external: {
+      source: 'aniskip',
+      duration: 1420,
+      opening: { start: 85, end: 175 },
+      ending: { start: 1320, end: 1410 },
+    },
+    duration: 1425,
+    dub: 'AniLiberty',
+  });
+  assert.strictEqual(extRes.level, 'L3');
+  assert.deepStrictEqual(extRes.sources, { opening: 'aniskip', ending: 'native' });
+  assert.strictEqual(extRes.shiftedBy.opening, 5);
+  assert.deepStrictEqual(extRes.skip.opening, { start: 90, end: 180 });
+
+  const infRes = resolveSkipMarksCascade({
+    native: null,
+    otherDubs: [],
+    external: null,
+    inferredOpening: { start: 88, len: 90, duration: 1420 },
+    inferredEnding: { fromEnd: 100, len: 90, duration: 1420 },
+    duration: 1420,
+  });
+  assert.strictEqual(infRes.level, 'L3');
+  assert.deepStrictEqual(infRes.sources, { opening: 'inferred', ending: 'inferred' });
+  assert.deepStrictEqual(infRes.skip.opening, { start: 88, end: 178 });
+  assert.deepStrictEqual(infRes.skip.ending, { start: 1320, end: 1410 });
+});
+
+test('resolveSkipMarksCascade: пустые и битые входы не падают', () => {
+  const empty = resolveSkipMarksCascade({});
+  assert.deepStrictEqual(empty, {
+    skip: null,
+    sources: { opening: null, ending: null },
+    shiftedBy: { opening: 0, ending: 0 },
+    level: null,
+  });
+
+  const corrupt = resolveSkipMarksCascade({
+    native: { opening: { start: -10, end: 50 }, ending: { start: 1500, end: 1400 } },
+    otherDubs: [null, 'bad', { opening: { start: NaN, end: 100 } }],
+    external: { opening: { start: 200, end: 100 }, duration: 1420 },
+    duration: 1420,
+  });
+  assert.strictEqual(corrupt.skip, null);
+  assert.strictEqual(corrupt.level, null);
 });
 
 console.log(`ALL ${passed} SKIP-MARKS UNIT TESTS PASSED`);

@@ -12,7 +12,10 @@ export const PKG = 'com.arigandores.anix';
 export const PORT = 38371; // LocalServer: постоянный порт (localStorage привязан к адресу)
 const SDK = process.env.ANDROID_HOME || path.join(process.env.LOCALAPPDATA || '', 'Android', 'Sdk');
 export const ADB = fs.existsSync(path.join(SDK, 'platform-tools', 'adb.exe')) ? path.join(SDK, 'platform-tools', 'adb.exe') : 'adb';
-const AVD = process.env.ANIX_AVD || 'Anix_Test';
+const AVD_DIR = process.env.ANDROID_AVD_HOME || path.join(os.homedir(), '.android', 'avd');
+const AVD = process.env.NAVIX_AVD || process.env.ANIX_AVD
+  || (fs.existsSync(path.join(AVD_DIR, 'Navix_Test.ini')) ? 'Navix_Test'
+    : (fs.existsSync(path.join(AVD_DIR, 'Anix_Test.ini')) ? 'Anix_Test' : 'Navix_Test'));
 const APK = path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
 export const SHOTS = path.join(ROOT, 'android', 'test', 'shots');
 // последний аргумент { timeout } — сколько ждать (по умолчанию 2 мин: зависший adb — ошибка теста, а не вечное ожидание)
@@ -55,9 +58,9 @@ export async function waitFor(fn, ms, step = 500) {
   }
 }
 
-// Устройство: ANDROID_SERIAL или свой эмулятор ANIX_AVD (по умолчанию Anix_Test), разблокированное
+// Устройство: ANDROID_SERIAL или свой эмулятор NAVIX_AVD (по умолчанию Navix_Test), разблокированное
 export async function ensureDevice() {
-  // не сказано какое устройство (ANDROID_SERIAL) — свой эмулятор Anix_Test*, запущенный или новый. Не первый попавшийся:
+  // не сказано какое устройство (ANDROID_SERIAL) — свой эмулятор Navix_Test*, запущенный или новый. Не первый попавшийся:
   // на телефоне обычно release-сборка без DevTools, а чужие эмуляторы (Pixel_7 с PIN-кодом и т. п.) тесты не трогают
   if (!process.env.ANDROID_SERIAL) [process.env.ANDROID_SERIAL] = await startEmulators(1);
   if (!(await waitFor(() => sh('getprop sys.boot_completed').trim() === '1', 180000, 2000))) throw new Error('устройство не загрузилось');
@@ -65,10 +68,10 @@ export async function ensureDevice() {
     sh('input keyevent 224'); sh('wm dismiss-keyguard');
     if (!(await waitFor(() => /RUNNING_UNLOCKED/.test(sh('dumpsys user')), 10000))) throw new Error('устройство заблокировано (PIN) — нужен эмулятор без блокировки');
   }
-  // размер шрифта и поворот — как просит тест (ANIX_FONT_SCALE, ANIX_LANDSCAPE), иначе обычные. Смена шрифта пересоздаёт
+  // размер шрифта и поворот — как просит тест (NAVIX_FONT_SCALE, NAVIX_LANDSCAPE), иначе обычные. Смена шрифта пересоздаёт
   // окно приложения — ждём, пока применится, до запуска (иначе страница перезагрузится посреди теста)
   sh('settings put system accelerometer_rotation 0');
-  const want = { font_scale: process.env.ANIX_FONT_SCALE || '1.0', user_rotation: process.env.ANIX_LANDSCAPE === '1' ? '1' : '0' };
+  const want = { font_scale: process.env.NAVIX_FONT_SCALE || process.env.ANIX_FONT_SCALE || '1.0', user_rotation: (process.env.NAVIX_LANDSCAPE || process.env.ANIX_LANDSCAPE) === '1' ? '1' : '0' };
   let changed = false;
   for (const [k, v] of Object.entries(want)) if (sh(`settings get system ${k}`).trim() !== v) { sh(`settings put system ${k} ${v}`); changed = true; }
   // применилось — экран повёрнут как надо (а не «прошло 3 секунды»: медленный эмулятор не успевал). Настройка уже стоит,
@@ -86,7 +89,7 @@ export async function ensureDevice() {
   sh('settings put global window_animation_scale 0'); sh('settings put global transition_animation_scale 0');
 }
 
-// Эмуляторы для параллельных тестов: n штук, у каждого свой AVD (Anix_Test, Anix_Test_2, …; копии — config.ini
+// Эмуляторы для параллельных тестов: n штук, у каждого свой AVD (Navix_Test, Navix_Test_2, …; копии — config.ini
 // основного, данные создаются при первом запуске). Свои узнаются по имени AVD (emu avd name), а не по порту: порт
 // 5554 может занять эмулятор пользователя; новые — на свободных портах. Не -read-only одного AVD: так
 // несколько экземпляров стартуют, но adb shell у всех зависает. Без снимков (-no-snapshot): загрузка с нуля ~25–50 с,
@@ -229,7 +232,8 @@ export async function point(sel, { text = null, index = 0 } = {}) {
       .filter((e) => ${text == null ? 'true' : `e.textContent.includes(${JSON.stringify(text)})`});
     const el = all[${index}];
     if (!el) return null;
-    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r0 = el.getBoundingClientRect();
+    if (r0.top < 72 || r0.bottom > innerHeight - 80) el.scrollIntoView({ block: 'center', inline: 'nearest' });
     const r = el.getBoundingClientRect();
     const [ox, oy] = anixAndroid.webOrigin().split(',').map(Number);
     const x = Math.max(r.left, 0) + Math.min(r.width, innerWidth - Math.max(r.left, 0)) / 2;
@@ -263,7 +267,8 @@ export async function typeText(s) { sh(`input text ${JSON.stringify(s.replace(/ 
 // ---------- окно ----------
 export function screenshot(name) {
   fs.mkdirSync(SHOTS, { recursive: true });
-  const file = path.join(SHOTS, `${process.env.ANIX_SHOT_TAG ? `${process.env.ANIX_SHOT_TAG}-` : ''}${name}.png`);
+  const tag = process.env.NAVIX_SHOT_TAG || process.env.ANIX_SHOT_TAG || '';
+  const file = path.join(SHOTS, `${tag ? `${tag}-` : ''}${name}.png`);
   fs.writeFileSync(file, execFileSync(ADB, ['exec-out', 'screencap', '-p'], { maxBuffer: 64 * 1024 * 1024 }));
   return file;
 }

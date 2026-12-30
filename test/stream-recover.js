@@ -14,13 +14,14 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { start } = require('../server');
+const { readFixtureSegment, assertValidMpegTs } = require('./fixtures/_hls');
 
 const FIXTURE = path.join(__dirname, 'fixtures', 'hls-video');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (js, cond, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (await js(cond)) return true; await sleep(150); } return false; };
 
 app.whenReady().then(async () => {
-  const srv = await start(0);
+  const srv = await start(0, '127.0.0.1', { allowPrivateForTest: true });
   let bad = 0;
   const check = (ok, text) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${text}`); if (!ok) bad++; };
 
@@ -44,15 +45,16 @@ app.whenReady().then(async () => {
       return;
     }
     if ((name === 'seg3.ts' && gen === 0) || (name === 'seg6.ts' && gen <= 1)) { req.socket.destroy(); return; }
-    const file = path.join(FIXTURE, name);
-    if (!fs.existsSync(file)) { res.writeHead(404); res.end(); return; }
+    const buf = readFixtureSegment(FIXTURE, name);
+    if (!buf) { res.writeHead(404); res.end(); return; }
     if (name.endsWith('.m3u8')) {
-      const text = fs.readFileSync(file, 'utf8').replace(/^(seg\d+\.ts)$/gm, `$1?gen=${gen}`);
+      const text = buf.toString('utf8').replace(/^(seg\d+\.ts)$/gm, `$1?gen=${gen}`);
       res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl' }); res.end(text);
       return;
     }
-    res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': fs.statSync(file).size });
-    fs.createReadStream(file).pipe(res);
+    if (name.endsWith('.ts')) assertValidMpegTs(buf, `hls-video/${name}`);
+    res.writeHead(200, { 'Content-Type': 'video/mp2t', 'Content-Length': buf.length });
+    res.end(buf);
   });
   await new Promise((r) => media.listen(0, '127.0.0.1', r));
   const base = `http://127.0.0.1:${media.address().port}`;
@@ -75,7 +77,16 @@ app.whenReady().then(async () => {
   await until(js, '!!document.querySelector("#rail .nav-item")', 8000);
   // Ссылку серии отдаёт «парсер» (каждый раз новое поколение); hls.js — с быстрыми повторами, чтобы сбой узла
   // стал фатальным за доли секунды (по умолчанию — 6 повторов с паузами до 8 с), экземпляр — в window.__hls
-  await js(`(() => {
+  await js(`(async () => {
+    if (!window.Hls) {
+      await new Promise((ok, no) => {
+        const s = document.createElement('script');
+        s.src = '/vendor/hls.min.js';
+        s.onload = ok;
+        s.onerror = () => no(new Error('не загрузился /vendor/hls.min.js'));
+        document.head.appendChild(s);
+      });
+    }
     let gen = 0;
     const real = window.fetch;
     window.__parses = 0;

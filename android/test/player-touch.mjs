@@ -37,8 +37,25 @@ check('плеер: вырез камеры передан странице (--cu
 // Режим кадра: по умолчанию «Вписать», кнопка перебирает «Заполнить» → «Растянуть» → «Вписать», выбор запоминается
 check('режим кадра по умолчанию — вписать', await fitNow() === 'contain', await fitNow());
 // рамка видео — во весь плеер, а не по пропорциям ролика: иначе режим кадра ничего не меняет, а верх и низ обрезаны
-const vbox = await js(`(() => { const v = ${V}.getBoundingClientRect(); const s = document.querySelector('.player-stage').getBoundingClientRect(); return { v: [Math.round(v.width), Math.round(v.height)], s: [Math.round(s.width), Math.round(s.height)], ih: innerHeight }; })()`);
+const vbox = await js(`(() => {
+  const ve = ${V};
+  const v = ve.getBoundingClientRect();
+  const s = document.querySelector('.player-stage').getBoundingClientRect();
+  const vCenter = v.left + v.width / 2;
+  const sCenter = s.left + s.width / 2;
+  return {
+    v: [Math.round(v.width), Math.round(v.height)],
+    s: [Math.round(s.width), Math.round(s.height)],
+    ih: innerHeight,
+    centerErr: Math.abs(vCenter - sCenter),
+    playsInline: ve.playsInline || ve.hasAttribute('playsinline'),
+    vw: ve.videoWidth,
+    vh: ve.videoHeight,
+    clipped: v.left < -1 || v.right > innerWidth + 1 || v.top < -1 || v.bottom > innerHeight + 1,
+  };
+})()`);
 check('видео — ровно во всю область плеера (режим кадра виден)', Math.abs(vbox.v[0] - vbox.s[0]) <= 1 && Math.abs(vbox.v[1] - vbox.s[1]) <= 1 && vbox.v[1] <= vbox.ih + 1, vbox);
+check('видео: по центру без сдвига и обрезки, playsInline включён', vbox.centerErr <= 2 && !vbox.clipped && vbox.playsInline, vbox);
 check('кнопки «Кадр» и «Картинка в картинке» в панели', await js(`!!document.querySelector('.player-controls .fit-btn') && !!document.querySelector('.player-controls .pip-btn')`));
 await js(`document.querySelector('.fit-btn').click(), 1`);
 check('«Кадр» → заполнить, плашка «Заполнить»', await fitNow() === 'cover' && await js(`document.querySelector('.p-hint.show')?.textContent`) === 'Заполнить');
@@ -46,8 +63,11 @@ check('режим кадра запомнился', await js(`localStorage.getIt
 // Улучшение картинки (sharpen.js, как «720p +» в Anixart): холст над видео — с тем же режимом кадра; выключили — его нет
 const big = await js(`${V}.videoWidth * ${V}.videoHeight > 1280 * 960`); // 1080p — улучшение не включается, так и задумано
 await js(`(document.querySelector('.player-overlay').sharpen.setMode('soft'), ${V}.play().then(() => 1, () => 1))`);
-const shp = await until(`(() => { const c = document.querySelector('.sharpen-canvas'); return c && getComputedStyle(c).display !== 'none' ? { fit: c.style.objectFit, w: c.width, vw: ${V}.videoWidth } : null; })()`, 8000);
-if (big) check('улучшение картинки: у источника 1080p холста нет (и так чёткий)', !shp); else check('улучшение картинки: холст над видео, размер кадра и режим кадра — как у видео', !!shp && shp.fit === (await fitNow()) && shp.w === shp.vw, shp);
+const shp = await until(`(() => { const c = document.querySelector('.sharpen-canvas'); if (!c || getComputedStyle(c).display === 'none') return null; const r = c.getBoundingClientRect(); const s = document.querySelector('.player-stage').getBoundingClientRect(); const dar = ${V}.videoWidth / ${V}.videoHeight; return { fit: c.style.objectFit, w: c.width, vw: ${V}.videoWidth, aspectErr: r.height > 0 && dar > 0 ? Math.abs((r.width / r.height) - dar) / dar : 0, centerErr: Math.abs((r.left + r.width / 2) - (s.left + s.width / 2)) }; })()`, 8000);
+if (big) check('улучшение картинки: у источника 1080p холста нет (и так чёткий)', !shp); else {
+  check('улучшение картинки: холст над видео, размер кадра и режим кадра — как у видео', !!shp && shp.fit === (await fitNow()) && shp.w === shp.vw, shp);
+  check('улучшение картинки: холст по центру (≤ 2 px) без сжатия', !!shp && shp.centerErr <= 2, shp);
+}
 await js(`(document.querySelector('.player-overlay').sharpen.setMode('off'), ${V}.pause(), 1)`);
 check('улучшение выключено — холста не видно', await js(`getComputedStyle(document.querySelector('.sharpen-canvas')).display === 'none'`));
 

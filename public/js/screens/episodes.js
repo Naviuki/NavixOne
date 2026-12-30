@@ -12,6 +12,9 @@ import { party, canControl, fillersText, roomSkip } from '../party/room.js';
 import { partyPick, queueAdd, suggestMode, partyInfo } from '../party/ui.js';
 import { has, touch } from '../platform.js';
 import { syncPull } from '../sync.js';
+import { findDownloadForEpisode, getOfflinePlayback, initDownloads, pauseDownload, resumeDownload } from '../downloads/manager.js';
+import { circularProgressRing, requestEpisodeDownload } from '../downloads/ui.js';
+import { countLabel } from '../downloads/core.js';
 
 const epSort = () => (Number(localStorage.getItem('anixart.pref.EPISODES_SORT')) === 2 ? 2 : 1);
 const sortIcon = (sort) => (sort === 1 ? 'ic_sort_ascending' : 'ic_sort_descending');
@@ -261,15 +264,36 @@ export async function startEpisode({ release, type, source, episodes, index, sor
   if (player === 1) { openWebPlayer(ep, release, type.name); return; }
   busy?.(true);
   try {
-    const res = await resolveEpisode(ep);
+    let res = null;
+    if (player === 2) {
+      const off = await getOfflinePlayback(release.id, source.id, ep.position).catch(() => null);
+      if (off) {
+        const qKey = off.record.quality || 'Default';
+        res = {
+          url: off.url,
+          qualities: { [qKey]: off.url },
+          referer: '',
+          cookie: '',
+          download: {},
+          skip: off.record.skip || null,
+          _offline: true,
+          _offlineKind: off.kind,
+          _offlineRevoke: off.revoke || null,
+        };
+      }
+    }
+    if (!res) res = await resolveEpisode(ep);
     if (player === 2) openBuiltinPlayer({ release, episodes, index, sort, resolved: res, dub: type.name, typeId: type.id, startAt });
     else openThirdParty(ep, release, res, { start: startAt == null ? undefined : startAt / 1000 }); // без места — с сохранённого
   } catch (e) {
-    console.error('startEpisode:', e);
+    console.warn('startEpisode:', e);
     window.__anixLog?.(`player error: ${(e && (e.stack || e.message)) || e}`);
+    const detail = e && e.message ? String(e.message).trim() : '';
     dialog({
       title: t('error_cannot_launch_player'),
-      content: h('p', null, `${t('error_cannot_play_in_selected_player')}`),
+      content: detail
+        ? h('div', null, h('p', null, `${t('error_cannot_play_in_selected_player')}`), h('p', { class: 'muted small' }, detail))
+        : h('p', null, `${t('error_cannot_play_in_selected_player')}`),
       actions: [{ label: t('close') }, { label: t('player_web'), primary: true, onClick: () => openWebPlayer(ep, release, type.name) }],
     });
   } finally { busy?.(false); }
@@ -432,14 +456,156 @@ registerScreen('episodes', async (params, ctx) => {
     e.currentTarget.replaceWith(sortButton());
     loadEpisodes();
   });
+  let selectMode = false;
+  const selectedPositions = new Set();
+  const batchBar = h('div', { class: 'dl-batch-bar', hidden: true });
+
+  const makeDownloadItem = (ep) => ({
+    releaseId: rid,
+    releaseTitle: release.title_ru || release.title_original || 'Аниме',
+    poster: release.image || '',
+    typeId: type?.id ?? null,
+    typeName: type?.name || '',
+    sourceId: source?.id ?? 0,
+    sourceName: source?.name || '',
+    position: ep.position,
+    epName: ep.name || `${ep.position} серия`,
+    episodeUrl: ep.url || '',
+    fallbackUrl: ep._fallbackUrl || '',
+    skip: ep._skip || null,
+  });
+
+  const paintBatchBar = () => {
+    if (!selectMode) { batchBar.hidden = true; return; }
+    batchBar.hidden = false;
+    const count = selectedPositions.size;
+    const allSelected = episodes.length > 0 && count === episodes.length;
+    batchBar.replaceChildren(
+      h('span', { class: 'dl-batch-count' }, count ? `Выбрано: ${count}` : 'Выберите серии'),
+      h('button', {
+        type: 'button',
+        class: 'dl-batch-link',
+        onclick: () => {
+          if (allSelected) selectedPositions.clear();
+          else episodes.forEach((e) => selectedPositions.add(e.position));
+          paintBatchBar();
+          paint();
+        },
+      }, allSelected ? 'Снять все' : 'Выбрать все'),
+      h('button', {
+        type: 'button',
+        class: 'dl-batch-link',
+        onclick: () => { selectMode = false; selectedPositions.clear(); paintBatchBar(); paint(); },
+      }, 'Отмена'),
+      h('button', {
+        type: 'button',
+        class: 'btn btn-primary dl-batch-go',
+        disabled: count === 0,
+        onclick: async () => {
+          const picked = episodes.filter((e) => selectedPositions.has(e.position)).map(makeDownloadItem);
+          if (!picked.length) return;
+          selectMode = false;
+          selectedPositions.clear();
+          paintBatchBar();
+          paint();
+          await requestEpisodeDownload(picked);
+        },
+      }, count ? `Скачать (${count})` : 'Скачать'));
+  };
+
+  const paintRowDlBtn = (btn, ep) => {
+    if (!btn || !source) return;
+    const rec = findDownloadForEpisode(rid, source.id, ep.position);
+    if (!rec) {
+      if (btn.dataset.dlState === 'none') return;
+      btn.dataset.dlState = 'none';
+      btn.classList.remove('is-done', 'is-active', 'is-paused', 'is-error');
+      btn.title = 'Скачать серию';
+      btn.setAttribute('aria-label', 'Скачать серию');
+      btn.replaceChildren(icon('ic_download', 'sm'));
+      return;
+    }
+    if (rec.status === 'completed') {
+      if (btn.dataset.dlState === 'done') return;
+      btn.dataset.dlState = 'done';
+      btn.classList.remove('is-active', 'is-paused', 'is-error');
+      btn.classList.add('is-done');
+      btn.title = 'Скачано — открыть «Загрузки»';
+      btn.setAttribute('aria-label', 'Скачано — открыть Загрузки');
+      btn.replaceChildren(icon('ic_download', 'sm'));
+      return;
+    }
+    const isPaused = rec.status === 'paused';
+    const isError = rec.status === 'error';
+    const ratio = Math.max(0, Math.min(1, rec.kind === 'hls' && rec.segmentsTotal > 0
+      ? (rec.segmentsDone || 0) / rec.segmentsTotal
+      : rec.totalBytes > 0
+        ? (rec.downloadedBytes || 0) / rec.totalBytes
+        : 0));
+    const state = isError ? 'error' : isPaused ? 'paused' : 'active';
+    const title = isError ? 'Повторить загрузку' : isPaused ? 'Продолжить загрузку' : 'Поставить на паузу';
+    if (btn.dataset.dlState !== state) {
+      btn.dataset.dlState = state;
+      btn.classList.remove('is-done', 'is-active', 'is-paused', 'is-error');
+      btn.classList.add(`is-${state}`);
+      btn.title = title;
+      btn.setAttribute('aria-label', title);
+      btn.replaceChildren(
+        circularProgressRing(ratio, { paused: isPaused, error: isError, size: 28, stroke: 2.5 }),
+        icon(isError ? 'ic_preference_update' : isPaused ? 'ic_player_play' : 'ic_player_pause', 'xs dl-ep-mini-ic'),
+      );
+      return;
+    }
+    const arc = btn.querySelector('.dl-ring-arc');
+    if (arc) {
+      const c = parseFloat(arc.getAttribute('stroke-dasharray') || '0') || 0;
+      if (c > 0) arc.setAttribute('stroke-dashoffset', (c * (1 - ratio)).toFixed(2));
+    }
+  };
+
+  const makeRowDlBtn = (ep) => {
+    const btn = h('button', {
+      type: 'button',
+      class: 'icon-btn sm ep-dl-btn',
+      'data-pos': String(ep.position),
+      onclick: (e) => {
+        e.stopPropagation();
+        if (!source) return;
+        const rec = findDownloadForEpisode(rid, source.id, ep.position);
+        if (!rec) requestEpisodeDownload([makeDownloadItem(ep)]);
+        else if (rec.status === 'completed') navigate('downloads');
+        else if (rec.status === 'paused' || rec.status === 'error') resumeDownload(rec.id);
+        else pauseDownload(rec.id);
+      },
+    });
+    paintRowDlBtn(btn, ep);
+    return btn;
+  };
+
   const more = iconButton('ic_more', 'Ещё', () => sheet(null, [
+    {
+      label: `Скачать все серии${episodes.length ? ` (${countLabel(episodes.length, 'серия', 'серии', 'серий')})` : ''}`,
+      icon: 'ic_download',
+      onClick: () => { if (episodes.length && source) requestEpisodeDownload(episodes.map(makeDownloadItem)); },
+    },
+    {
+      label: 'Выбрать серии для загрузки',
+      icon: 'ic_checklist',
+      onClick: () => {
+        if (!episodes.length) return;
+        selectMode = true;
+        selectedPositions.clear();
+        paintBatchBar();
+        paint();
+      },
+    },
     { label: t('watch_marks_add') !== 'watch_marks_add' ? t('watch_marks_add') : 'Отметить все', icon: 'ic_done_all', onClick: () => markAll(true) },
     { label: t('watch_marks_remove') !== 'watch_marks_remove' ? t('watch_marks_remove') : 'Снять все отметки', icon: 'ic_remove_done', onClick: () => markAll(false) },
   ]));
   const actions = [sortButton(), more];
   const toolbar = backToolbar(release.title_ru || release.title_original || t('unnamed'), actions);
   const showActions = (on) => actions.forEach((a) => { a.hidden = !on; });
-  const root = h('div', null, toolbar, epContainer(chips, body));
+  const root = h('div', null, toolbar, epContainer(chips, body), batchBar);
 
   // --- Чипы ---
   function paintChips() {
@@ -567,13 +733,31 @@ registerScreen('episodes', async (params, ctx) => {
         : isW ? ['Просмотрена', pw?.toEnd ? 'до конца' : pw?.pos ? watchedLine(pw) : ''].filter(Boolean).join(' • ')
           : [source.name, ep.addedDate ? new Date(ep.addedDate * 1000).toLocaleDateString('ru-RU') : ''].filter(Boolean).join(' • ');
       const bar = p?.dur ? (p.pos / p.dur) * 100 : pw?.toEnd ? 100 : pw?.dur ? (pw.pos / pw.dur) * 100 : null;
-      const row = h('div', { class: `ep-row ${isW ? 'watched' : ''} ${cur ? 'current' : ''}`, 'data-pos': ep.position, onclick: () => onEpisode(i) },
-        h('div', { class: 'num' }, isW ? icon('ic_check', 'sm') : String(ep.position)),
-        h('div', { class: 'grow' },
-          h('div', { class: 'ep-title' }, ep.name || `${ep.position} серия`, ep.is_filler ? h('span', { class: 'badge', style: { marginLeft: '8px' } }, 'филлер') : null),
-          h('div', { class: 'ep-sub' }, sub),
-          bar != null ? h('div', { class: 'ep-progress' }, h('span', { style: { width: `${Math.min(100, bar).toFixed(1)}%` } })) : null),
-        iconButton(ep.is_watched ? 'ic_eye_off_outline' : 'ic_eye_outline', ep.is_watched ? 'Снять отметку' : 'Отметить просмотренной', (e) => { e.stopPropagation(); toggleWatched(ep); }, 'sm'));
+      const picked = selectMode && selectedPositions.has(ep.position);
+      const row = h('div', {
+        class: `ep-row ${isW ? 'watched' : ''} ${cur ? 'current' : ''} ${picked ? 'dl-picked' : ''}`,
+        'data-pos': ep.position,
+        onclick: () => {
+          if (selectMode) {
+            if (selectedPositions.has(ep.position)) selectedPositions.delete(ep.position);
+            else selectedPositions.add(ep.position);
+            paintBatchBar();
+            paint();
+            return;
+          }
+          onEpisode(i);
+        },
+      },
+      h('div', { class: 'num' },
+        selectMode
+          ? h('span', { class: `dl-sel-box${picked ? ' on' : ''}` }, picked ? icon('ic_check', 'xs') : null)
+          : isW ? icon('ic_check', 'sm') : String(ep.position)),
+      h('div', { class: 'grow' },
+        h('div', { class: 'ep-title' }, ep.name || `${ep.position} серия`, ep.is_filler ? h('span', { class: 'badge', style: { marginLeft: '8px' } }, 'филлер') : null),
+        h('div', { class: 'ep-sub' }, sub),
+        bar != null ? h('div', { class: 'ep-progress' }, h('span', { style: { width: `${Math.min(100, bar).toFixed(1)}%` } })) : null),
+      !selectMode ? makeRowDlBtn(ep) : null,
+      !selectMode ? iconButton(ep.is_watched ? 'ic_eye_off_outline' : 'ic_eye_outline', ep.is_watched ? 'Снять отметку' : 'Отметить просмотренной', (e) => { e.stopPropagation(); toggleWatched(ep); }, 'sm') : null);
       return first && !instant ? row : markAppeared(row);
     });
     listEl.replaceChildren(...rows);
@@ -689,8 +873,23 @@ registerScreen('episodes', async (params, ctx) => {
   };
   window.addEventListener('player-closed', onChange);
   window.addEventListener('watch-synced', onChange);
+  initDownloads().catch(() => {});
+  const onDownloadsChanged = () => {
+    if (!root.isConnected || !episodes.length || !source) return;
+    const byPos = new Map(episodes.map((x) => [String(x.position), x]));
+    listEl.querySelectorAll('.ep-dl-btn').forEach((btn) => {
+      const ep = byPos.get(btn.dataset.pos);
+      if (ep) paintRowDlBtn(btn, ep);
+    });
+  };
+  window.addEventListener('downloads-changed', onDownloadsChanged);
   const offParty = party.on((type) => { if (type === 'joined' || type === 'left') paintChips(); });
-  ctx.setDispose?.(() => { offParty(); window.removeEventListener('player-closed', onChange); window.removeEventListener('watch-synced', onChange); });
+  ctx.setDispose?.(() => {
+    offParty();
+    window.removeEventListener('player-closed', onChange);
+    window.removeEventListener('watch-synced', onChange);
+    window.removeEventListener('downloads-changed', onDownloadsChanged);
+  });
   ctx.setOnShow?.(({ returning } = {}) => { if (returning && episodes.length) { paintChips(); paint(); } }); // вернулись на экран
   return root;
 }, episodesSkeleton);

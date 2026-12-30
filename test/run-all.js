@@ -64,6 +64,9 @@ const SUITE = [
 
   ['smoke', 'smoke.js', 'node'],
   ['skip-marks', 'skip-marks.js', 'node'], // unit-тесты OP/ED, краевых случаев и контрольной суммы
+  ['player-watchdog', 'player-watchdog.js', 'node'], // unit-тесты watchdog зависания кадров (soft/hard recovery)
+  ['downloads', 'downloads.js', 'node'], // unit- и контрактные тесты загрузок оффлайн-серий и /__offline/ Range
+  ['cross-platform', 'cross-platform.js', 'node'], // unit-тесты кроссплатформенных инвариантов (iOS/Android/Desktop)
   // после остальных и один: два видеотеста одновременно делили бы видеокарту
   ['upscale-trt', 'upscale-trt.js', 'electron', true],
   ['upscale-mini', 'upscale-mini.js', 'electron', true], // «Развернуть» мини-плеер с апскейлом: слой не мелькает в старом месте
@@ -84,7 +87,7 @@ fs.mkdirSync(LOGS, { recursive: true });
 function run([name, file, engine]) {
   return new Promise((resolve) => {
     const t0 = Date.now();
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `anix-test-${name}-`));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), `navix-test-${name}-`));
     const cmd = engine === 'node' ? process.execPath : electron;
     const argv = engine === 'node' ? [path.join(__dirname, file)] : [path.join(__dirname, '_isolated.js'), dir, path.join(__dirname, file)];
     const p = spawn(cmd, argv, { cwd: ROOT, env: { ...process.env, ELECTRON_ENABLE_LOGGING: '' }, windowsHide: true });
