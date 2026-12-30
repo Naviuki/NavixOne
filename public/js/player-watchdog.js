@@ -17,6 +17,51 @@ export function readVideoFrameCount(video, fallbackFrames = 0) {
 }
 
 /**
+ * Суммирует приросты обоих счётчиков кадров (getVideoPlaybackQuality.totalVideoFrames и
+ * requestVideoFrameCallback): в некоторых WebView один из них может не расти, пока второй жив.
+ * Значение монотонно растёт и сбрасывается только при смене источника/сбросе базовых линий.
+ */
+export function createFrameCounter(readQuality) {
+  let lastQuality = null;
+  let lastRvfc = 0;
+  let total = 0;
+  function sample(rvfcFrames = 0) {
+    if (typeof readQuality === 'function') {
+      try {
+        const q = readQuality();
+        const tf = q && Number.isFinite(q.totalVideoFrames) && q.totalVideoFrames >= 0 ? q.totalVideoFrames : null;
+        if (tf != null) {
+          if (lastQuality == null) lastQuality = tf;
+          else if (tf > lastQuality) {
+            total += tf - lastQuality;
+            lastQuality = tf;
+          } else if (tf < lastQuality) {
+            lastQuality = tf;
+          }
+        }
+      } catch { /* ignore */ }
+    }
+    const rv = Number(rvfcFrames);
+    if (Number.isFinite(rv)) {
+      if (rv > lastRvfc) {
+        total += rv - lastRvfc;
+        lastRvfc = rv;
+      } else if (rv < lastRvfc) {
+        lastRvfc = rv;
+      }
+    }
+    return total;
+  }
+  return {
+    sample,
+    reset(rvfcFrames = 0) {
+      lastQuality = null;
+      lastRvfc = Number.isFinite(Number(rvfcFrames)) ? Number(rvfcFrames) : 0;
+    },
+  };
+}
+
+/**
  * Создаёт детерминированный детектор зависания кадров (удобен для юнит-тестов).
  */
 export function createFrameFreezeDetector({
@@ -169,14 +214,16 @@ export function attachFrameFreezeWatchdog(video, {
     rvfcId = 0;
   }
 
+  const counter = createFrameCounter(canUseQuality() ? () => video.getVideoPlaybackQuality() : null);
+
   const onPlay = () => startRvfc();
   const onReset = () => {
+    counter.reset(rvfcFrames);
     detector.reset(now(), video.currentTime || 0, getFrames());
   };
 
   function getFrames() {
-    if (canUseQuality()) return readVideoFrameCount(video, rvfcFrames);
-    return rvfcFrames;
+    return counter.sample(rvfcFrames);
   }
 
   video.addEventListener('play', onPlay);

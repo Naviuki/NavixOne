@@ -111,7 +111,7 @@ app.whenReady().then(async () => {
   check(ok, 'серия пошла');
   const msg = () => js(`(document.querySelector('.player-msg')?.innerText || '').trim()`);
   // ждём конца серии или надписи об ошибке
-  await until(js, `(() => { const v = document.querySelector('.player-overlay video'); return v.ended || v.currentTime > 19 || /Невозможно/.test(document.querySelector('.player-msg')?.innerText || ''); })()`, 40000);
+  await until(js, `(() => { const v = document.querySelector('.player-overlay video'); return v.ended || v.currentTime > 19.15 || /Невозможно/.test(document.querySelector('.player-msg')?.innerText || ''); })()`, 40000);
   let r = await js(`({ t: +document.querySelector('.player-overlay video').currentTime.toFixed(1), parses: window.__parses })`);
   let m = await msg();
   check(!/Невозможно/.test(m) && r.t > 19, `два узла упали по очереди в одной серии — доиграла до конца (позиция ${r.t} с, новых ссылок ${r.parses}${m ? `, надпись «${m}»` : ''})`);

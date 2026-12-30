@@ -253,7 +253,7 @@ export function openWebPlayer(ep, release, dub) {
   } catch { /* unsafe URL */ }
   if (!safeSrc) { toast('Небезопасная или некорректная ссылка плеера'); return; }
   const rp = webPresence({ release: release || {}, ep, dub }); // статус в Discord
-  const close = () => { if (active === me) active = null; rp.stop(); ov.remove(); document.removeEventListener('keydown', onKey); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
+  const close = () => { if (active === me) active = null; document.documentElement.classList.remove('player-full'); rp.stop(); ov.remove(); document.removeEventListener('keydown', onKey); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); };
   const me = { close }; active = me;
   const onKey = (e) => { if (e.key === 'Escape' && !document.fullscreenElement) close(); };
   const webFsIcon = fullscreenIcon(); // уголки разворачиваются внутрь в полноэкранном режиме и обратно
@@ -269,6 +269,7 @@ export function openWebPlayer(ep, release, dub) {
   document.addEventListener('keydown', onKey);
   const iframeEl = ov.querySelector('iframe');
   if (iframeEl) iframeEl.setAttribute('src', safeSrc);
+  document.documentElement.classList.add('player-full');
   document.body.append(ov);
 }
 
@@ -325,12 +326,9 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const video = h('video', { playsinline: '', 'webkit-playsinline': 'true', preload: 'auto' });
   video.playsInline = true;
   try { video.setAttribute('playsinline', ''); video.setAttribute('webkit-playsinline', 'true'); } catch { /* ignore */ }
-  const IOS_MAX_RATE = 2;
-  let iosRateWarned = false;
-  const effectiveRate = (r) => (IOS && r > IOS_MAX_RATE ? IOS_MAX_RATE : r);
   const speedBtn = h('button', { class: 'p-speed-btn', title: 'Скорость воспроизведения' }, '1x');
   function paintSpeedBtn() {
-    const r = pc ? (video.playbackRate || effectiveRate(desiredRate)) : effectiveRate(desiredRate);
+    const r = pc ? (video.playbackRate || desiredRate) : desiredRate;
     speedBtn.textContent = `${String(Number(r.toFixed(2))).replace('.', ',')}x`;
     speedBtn.classList.toggle('on', Math.abs(r - 1) > 0.01);
   }
@@ -338,21 +336,15 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     const r = Number(rate);
     if (!Number.isFinite(r) || r <= 0) return;
     desiredRate = r;
-    const eff = effectiveRate(r);
-    if (IOS && r > IOS_MAX_RATE && !iosRateWarned) {
-      iosRateWarned = true;
-      toast('На iOS скорость ограничена 2x, чтобы избежать зависания картинки');
-    }
-    video.defaultPlaybackRate = eff;
-    video.playbackRate = eff;
+    video.defaultPlaybackRate = r;
+    video.playbackRate = r;
     paintSpeedBtn();
     if (persistIdx != null && (!pc || canControl())) prefs.set('SELECTED_PLAYER_SPEED', persistIdx);
   }
   function syncSpeed() {
     if (holding || pc) return;
-    const eff = effectiveRate(desiredRate);
-    if (Math.abs(video.defaultPlaybackRate - eff) > 0.001) video.defaultPlaybackRate = eff;
-    if (Math.abs(video.playbackRate - eff) > 0.001) video.playbackRate = eff;
+    if (Math.abs(video.defaultPlaybackRate - desiredRate) > 0.001) video.defaultPlaybackRate = desiredRate;
+    if (Math.abs(video.playbackRate - desiredRate) > 0.001) video.playbackRate = desiredRate;
     paintSpeedBtn();
   }
   applySpeed(desiredRate);
@@ -451,6 +443,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   }
   function syncVideoGeometry(resetInline = false) {
     const fitName = FITS[fit]?.[0] || 'contain';
+    video.dataset.fit = fitName;
     if (resetInline || !video.videoWidth || !video.videoHeight) {
       clearVideoInlineGeometry(video);
     }
@@ -468,6 +461,11 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       });
       if (box) {
         video.style.inset = 'auto';
+        video.style.right = 'auto';
+        video.style.bottom = 'auto';
+        video.style.margin = '0';
+        video.style.maxWidth = 'none';
+        video.style.maxHeight = 'none';
         video.style.left = `${box.left.toFixed(2)}px`;
         video.style.top = `${box.top.toFixed(2)}px`;
         video.style.width = `${box.w.toFixed(2)}px`;
@@ -478,19 +476,22 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       clearVideoInlineGeometry(video);
       video.style.objectFit = fitName;
     }
-    sharpen?.relayout?.({ dar });
-    a4k?.relayout?.({ dar });
-    up?.relayout?.({ dar });
-    fg?.relayout?.({ dar });
+    sharpen?.relayout?.({ dar, fit: fitName });
+    a4k?.relayout?.({ dar, fit: fitName });
+    up?.relayout?.({ dar, fit: fitName });
+    fg?.relayout?.({ dar, fit: fitName });
     if (typeof placeSplit === 'function') placeSplit();
   }
   function setFit(i, say) {
     fit = i;
-    video.style.objectFit = FITS[i][0];
+    const fitName = FITS[i][0];
+    video.dataset.fit = fitName;
+    video.style.objectFit = fitName;
     syncVideoGeometry(true);
-    sharpen?.redraw({ dar: resolveDisplayAspect(video, currentHlsLevel()) });
-    a4k?.redraw({ dar: resolveDisplayAspect(video, currentHlsLevel()) });
-    prefs.set('PLAYER_FIT', FITS[i][0]);
+    const dar = resolveDisplayAspect(video, currentHlsLevel());
+    sharpen?.redraw({ dar, fit: fitName });
+    a4k?.redraw({ dar, fit: fitName });
+    prefs.set('PLAYER_FIT', fitName);
     if (say) hint(FITS[i][1]);
   }
   const seekBar = h('div', { class: 'p-seek-bar' }, seek);
@@ -854,6 +855,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (on === isMini()) return;
     if (on) { closeMenu(); pop?.close(); if (document.fullscreenElement) document.exitFullscreen().catch(() => {}); }
     ov.classList.toggle('mini', on);
+    document.documentElement.classList.toggle('player-full', !on);
+    syncVideoGeometry(true);
     up.relayout(); // слой апскейла — сразу по новому размеру, без мелькания в старом месте
     fg.relayout();
     miniTitle.textContent = `${ttlB.textContent} · ${ttlS.textContent}`;
@@ -1082,7 +1085,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (splitRaf) return;
     splitRaf = requestAnimationFrame(() => {
       splitRaf = 0;
-      if (ov.isConnected) placeSplit();
+      if (ov.isConnected) { syncVideoGeometry(false); placeSplit(); }
     });
   };
   const splitRo = new ResizeObserver(onSplitResize);
@@ -1103,20 +1106,33 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   splitEl.addEventListener('click', (e) => e.stopPropagation());
   window.addEventListener('resize', placeSplit);
 
+  let msgHasText = false; let msgHasSpinner = false;
   function showMsg(text, spinner = false) {
+    const wasSpinnerOnly = msgHasSpinner && !msgHasText;
+    msgHasText = !!text;
+    msgHasSpinner = !!spinner;
     msg.replaceChildren(...[spinner ? h('div', { class: 'spinner' }) : null, text ? h('div', { style: { marginTop: '12px', whiteSpace: 'pre-line' } }, text) : null].filter(Boolean));
     msg.style.display = text || spinner ? 'grid' : 'none';
+    msg.style.pointerEvents = text ? 'auto' : 'none';
+    msg.classList.toggle('is-spinner-only', !!spinner && !text);
     if (text) exitPip('full'); // ошибку в окне PiP не показать — плеер обратно в приложение
+    // Буферизация: пока идёт загрузка/ожидание потока, кнопки плеера не прячутся в idle — иначе в середине
+    // остаётся один спиннер, а ±10 с/пауза и нижние кнопки пропадают (возвращаем их сразу, как только началась загрузка)
+    const spinnerOnly = msgHasSpinner && !msgHasText;
+    if (spinnerOnly) { ov.classList.remove('idle'); poke(); }
+    else if (wasSpinnerOnly) poke();
     paintCenter();
   }
   // «Продолжить» (pause-only) и центральный сенсорный блок управления (play/transport/seek/full)
   function paintCenter() {
-    const blocked = !!msg.firstChild || ov.classList.contains('mini') || inPip() || !splitEl.hidden || locked;
+    const blockedDesktop = msgHasText || msgHasSpinner || ov.classList.contains('mini') || inPip() || !splitEl.hidden || locked;
+    const blockedCluster = msgHasText || ov.classList.contains('mini') || inPip() || !splitEl.hidden || locked;
     const cm = uiCfg.centerMode;
-    const onPauseBtn = cm === 'pause-only' && video.paused && !video.ended && video.readyState >= 2 && !blocked;
+    const onPauseBtn = cm === 'pause-only' && video.paused && !video.ended && video.readyState >= 2 && !blockedDesktop;
     centerPlay.classList.toggle('show', onPauseBtn);
     const useCluster = cm === 'play' || cm === 'transport' || cm === 'seek' || cm === 'full';
-    centerHud.classList.toggle('blocked', !useCluster || blocked);
+    centerHud.classList.toggle('blocked', !useCluster || blockedCluster);
+    centerHud.classList.toggle('is-buffering', useCluster && !blockedCluster && msgHasSpinner && !msgHasText);
   }
 
   // Серию начали заново («⏭», «Смотреть N серию», «Начать с начала»): прежняя позиция больше не верна. Позиция
@@ -1177,13 +1193,24 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     } catch { /* ignore */ }
   }
 
-  function attach(src, { kind = '' } = {}) {
+  let usingNativeHls = false; let nativeHlsFallback = false; let lastAttachSrc = ''; let lastAttachKind = '';
+  function attach(src, { kind = '', isFallback = false } = {}) {
     teardownMedia();
+    usingNativeHls = false;
+    if (!isFallback) nativeHlsFallback = false;
+    lastAttachSrc = src; lastAttachKind = kind;
     syncVideoGeometry(true);
     freezeWatchdog?.reset?.();
     let decodedSrc = src;
     try { decodedSrc = decodeURIComponent(src); } catch { /* leave raw src */ }
     const isHls = kind === 'hls' || /\.m3u8|:hls:/i.test(decodedSrc);
+    const canNativeHls = isHls && IOS && !nativeHlsFallback && !!video.canPlayType('application/vnd.apple.mpegurl');
+    if (canNativeHls) {
+      usingNativeHls = true;
+      video.src = src;
+      syncSpeed();
+      return;
+    }
     if (isHls && (window.Hls || window.MediaSource || window.ManagedMediaSource)) {
       const seq = loadSeq;
       const startHls = (HlsCtor) => {
@@ -1196,7 +1223,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
             maxBufferSize: MOBILE ? 30 * 1024 * 1024 : 60 * 1024 * 1024,
             backBufferLength: MOBILE ? 20 : 45,
             startFragPrefetch: true,
-            enableWorker: true,
+            enableWorker: !IOS,
+            preferManagedMediaSource: !IOS,
             fragLoadingMaxRetry: 4,
             manifestLoadingMaxRetry: 4,
             levelLoadingMaxRetry: 4,
@@ -1307,7 +1335,15 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     onSoftRecover: (nextPos) => {
       if (!ov.isConnected || !cur || video.paused || video.ended) return;
       window.__anixLog?.(`player: frame freeze soft recover → ${nextPos.toFixed(2)}s`);
-      try { video.currentTime = nextPos; } catch { /* ignore */ }
+      try {
+        if (IOS) {
+          video.pause();
+          video.currentTime = nextPos;
+          video.play().catch(() => {});
+        } else {
+          video.currentTime = nextPos;
+        }
+      } catch { /* ignore */ }
     },
     onHardRecover: (pos) => {
       if (!ov.isConnected || !cur || recovering || loading) return;
@@ -1318,6 +1354,21 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
           hls.startLoad(pos);
           return;
         } catch { /* fallback ниже */ }
+      }
+      // Нативный HLS на iOS (hls === null): перезагружаем поток с сохранением позиции и скорости
+      if (usingNativeHls && lastAttachSrc) {
+        const wasPlaying = !video.paused;
+        const rate = video.playbackRate || desiredRate;
+        const seq = loadSeq;
+        attach(lastAttachSrc, { kind: lastAttachKind });
+        onNextMetadata(() => {
+          if (seq !== loadSeq || !ov.isConnected) return;
+          try { video.currentTime = pos; } catch { /* ignore */ }
+          try { video.defaultPlaybackRate = rate; video.playbackRate = rate; } catch { /* ignore */ }
+          syncSpeed();
+          if (wasPlaying) video.play().catch(() => {});
+        });
+        return;
       }
       onFatal(window.Hls ? { type: window.Hls.ErrorTypes.MEDIA_ERROR } : null);
     },
@@ -1371,7 +1422,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
       video.style.transform = '';
       return;
     }
-    const useShift = (!upCanvas || upCanvas.hidden) && (!fg || fg.mode === 'off');
+    const useShift = !IOS && (!upCanvas || upCanvas.hidden) && (!fg || fg.mode === 'off');
     const shift = useShift && d ? d * 10 : 0;
     const startScale = useShift ? 0.992 : 1;
     try {
@@ -2244,11 +2295,38 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   // После нажатия «плей» или автозапуска интерфейс прячется быстрее: смотреть, а не на кнопки
   video.addEventListener('play', () => { playIcon.set(true); miniPlayIcon.set(true); cPlayIcon.set(true); resetStall(); poke(uiCfg.hideDelay === 0 ? 0 : Math.min(PLAY_HIDE_MS, uiCfg.hideDelay || PLAY_HIDE_MS)); paintCenter(); });
   video.addEventListener('pause', () => { playIcon.set(false); miniPlayIcon.set(false); cPlayIcon.set(false); resetStall(); savePosition(true); poke(); paintCenter(); });
-  video.addEventListener('seeked', () => { resetStall(); savePosition(true); });
+  const clearSpinnerIfReady = () => {
+    if (msgHasSpinner && !msgHasText && !loading && !recovering) {
+      netStalled = false;
+      showMsg('');
+      paintNetInd(true);
+    }
+  };
+  video.addEventListener('seeked', () => { resetStall(); savePosition(true); clearSpinnerIfReady(); });
+  video.addEventListener('canplay', clearSpinnerIfReady);
+  video.addEventListener('canplaythrough', clearSpinnerIfReady);
   video.addEventListener('waiting', () => { netStalled = true; paintNetInd(true); showMsg('', true); });
   video.addEventListener('playing', () => { netStalled = false; revealEpFrame(); showMsg(''); resetStall(); fails = 0; mediaFixes = 0; paintNetInd(true); });
   for (const ev of ['loadeddata', 'ended', 'emptied', 'enterpictureinpicture', 'leavepictureinpicture']) video.addEventListener(ev, paintCenter);
-  video.addEventListener('error', () => { if (!hls) onFatal(); });
+  video.addEventListener('error', () => {
+    if (usingNativeHls && !nativeHlsFallback && lastAttachSrc && (window.Hls || window.MediaSource || window.ManagedMediaSource)) {
+      nativeHlsFallback = true;
+      usingNativeHls = false;
+      const resumePos = video.currentTime || 0;
+      const seq = loadSeq;
+      attach(lastAttachSrc, { kind: lastAttachKind, isFallback: true });
+      if (resumePos > 1) {
+        onNextMetadata(() => {
+          if (seq !== loadSeq || !ov.isConnected) return;
+          try { video.currentTime = resumePos; } catch { /* ignore */ }
+          syncSpeed();
+          video.play().catch(() => {});
+        });
+      }
+      return;
+    }
+    if (!hls) onFatal();
+  });
   video.addEventListener('volumechange', paintVolume);
   video.addEventListener('timeupdate', paintTime);
   // место — и во время просмотра, раз в 5 с: быстрая и точная синхронизация между устройствами
@@ -2556,7 +2634,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     holdTimer = setTimeout(() => {
       holding = true;
       prevRate = desiredRate;
-      const f = effectiveRate(prevRate * 2);
+      const f = prevRate * 2;
       video.playbackRate = f;
       speedText.textContent = fmtSpeed(f);
       speedInd.classList.add('show');
@@ -2565,9 +2643,8 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const endHold = () => {
     clearTimeout(holdTimer);
     if (holding) {
-      const eff = effectiveRate(prevRate);
-      video.defaultPlaybackRate = eff;
-      video.playbackRate = eff;
+      video.defaultPlaybackRate = prevRate;
+      video.playbackRate = prevRate;
       speedInd.classList.remove('show');
       setTimeout(() => { holding = false; }, 350);
     }
@@ -2633,7 +2710,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (ms === 0) return; // режим «Не скрывать автоматически» (скрывается только вручную по тапу)
     const delay = typeof ms === 'number' && ms > 0 ? ms : 2500;
     const hovered = () => matchMedia('(hover: hover)').matches && Date.now() - lastTouchAt > 800 && (controls.matches(':hover') || top.matches(':hover'));
-    idleTimer = setTimeout(() => { if (!video.paused && !menu && !pop && !hovered()) ov.classList.add('idle'); }, delay);
+    idleTimer = setTimeout(() => { if (!video.paused && !menu && !pop && !hovered() && !(msgHasSpinner && !msgHasText)) ov.classList.add('idle'); }, delay);
   }
   let lastPt = '';
   ov.addEventListener('pointermove', (e) => {
@@ -2855,6 +2932,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
     if (fitRaf) { cancelAnimationFrame(fitRaf); fitRaf = 0; }
     if (splitRaf) { cancelAnimationFrame(splitRaf); splitRaf = 0; }
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+    document.documentElement.classList.remove('player-full');
     ov.remove();
     window.dispatchEvent(new CustomEvent('player-closed', { detail: { releaseId: release.id } }));
   }
@@ -2889,6 +2967,7 @@ export function openBuiltinPlayer({ release, episodes, index, sort = 1, resolved
   const onAppLeaving = () => savePosition(true);
   window.addEventListener('app-leaving', onAppLeaving); // закрывают окно, свернули приложение (sync.js) — место сейчас
   applyPlayerUi(uiCfg);
+  if (!keepMini) document.documentElement.classList.add('player-full');
   document.body.append(ov);
   ov.focus();
   poke();

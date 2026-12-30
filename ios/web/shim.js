@@ -923,6 +923,7 @@
   if (document.body) attachBodyObserver();
   else document.addEventListener('DOMContentLoaded', attachBodyObserver, { once: true });
   for (const ev of ['play', 'playing', 'pause', 'ended', 'emptied']) document.addEventListener(ev, scheduleSync, true);
+  window.addEventListener('player-closed', () => syncPlayer());
   document.addEventListener('visibilitychange', scheduleSync);
   window.__anixPip = (on) => { document.documentElement.classList.toggle('ios-pip', !!on); scheduleSync(); };
   document.addEventListener('webkitpresentationmodechanged', (e) => {

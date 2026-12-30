@@ -18,8 +18,9 @@ export function resolveDisplayAspect(video, hlsLevel = null) {
     const lw = Number(hlsLevel.width || 0);
     const lh = Number(hlsLevel.height || 0);
     if (lw > 0 && lh > 0) {
+      const sameLines = Math.abs(lh - vh) <= Math.max(4, vh * 0.02);
       const manifestDar = lw / lh;
-      if (Number.isFinite(manifestDar) && manifestDar >= 0.4 && manifestDar <= 4.0) {
+      if (sameLines && Number.isFinite(manifestDar) && manifestDar >= 0.4 && manifestDar <= 4.0) {
         if (Math.abs(manifestDar - coded) / manifestDar > ANAMORPHIC_DIFF_RATIO) return manifestDar;
       }
     }

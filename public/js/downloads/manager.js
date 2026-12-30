@@ -15,6 +15,7 @@ import {
   normalizeStreamKind,
   parseHlsPlaylist,
   pickDownloadQuality,
+  pickHlsVariant,
   proxiedStreamUrl,
   pushSpeedSample,
   recordHostOutcome,
@@ -389,7 +390,8 @@ async function downloadHls(rec, picked, signal) {
   let parsed = parseHlsPlaylist(plText, manifestUrl);
   if (!parsed.valid) throw new Error('Некорректный HLS-плейлист');
   if (parsed.type === 'master') {
-    const v = parsed.variants[0];
+    const pref = rec.quality || prefs.get('DOWNLOAD_QUALITY') || 'highest';
+    const v = pickHlsVariant(parsed.variants, pref);
     if (!v || !v.uri) throw new Error('Не найден поток внутри плейлиста');
     manifestUrl = v.uri;
     plRes = await fetchWithRetry(proxiedStreamUrl(v.uri, picked.referer, picked.cookie), { signal, headers: DL_FETCH_HEADERS, timeoutMs: 18000 });
@@ -976,7 +978,15 @@ async function runJob(rec) {
     emit(true);
 
     if (rec.exportMode === 'system' || rec.exportMode === 'both') {
-      const exp = await exportEpisode(rec.id).catch(() => ({ ok: false }));
+      let exp;
+      try {
+        exp = await exportEpisode(rec.id);
+      } catch (e) {
+        exp = { ok: false, error: String(e?.message || e) };
+        rec.exportError = exp.error;
+        rec.updatedAt = Date.now();
+        saveMeta(rec);
+      }
       if (rec.exportMode === 'system' && exp?.ok) {
         await deleteAssetsById(rec.id);
         await deleteRecord(rec.id);
@@ -1193,7 +1203,24 @@ export async function exportEpisode(id) {
   const built = await assembleExportBlob(rec);
   if (!built) return { ok: false, error: 'Файлы серии повреждены или не найдены в хранилище' };
   const filename = buildEpisodeFileName(rec.releaseTitle, rec.position, rec.quality, built.ext);
-  return exportBlobToDevice(built.blob, filename, { exportDir: prefs.get('DOWNLOAD_EXPORT_DIR') || '' });
+  const res = await exportBlobToDevice(built.blob, filename, { exportDir: prefs.get('DOWNLOAD_EXPORT_DIR') || '' });
+  if (res?.ok) {
+    if (rec.exportError) {
+      rec.exportError = '';
+      rec.updatedAt = Date.now();
+      saveMeta(rec);
+      emit(false);
+    }
+  } else if (!res?.canceled) {
+    const err = String(res?.error || 'Не удалось сохранить файл');
+    if (rec.exportError !== err) {
+      rec.exportError = err;
+      rec.updatedAt = Date.now();
+      saveMeta(rec);
+      emit(false);
+    }
+  }
+  return res;
 }
 
 export async function getOfflineAssetText(id, name) {

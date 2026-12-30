@@ -145,16 +145,16 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
   });
 
   // --- Геометрия: прямоугольник картинки внутри stage (contain / cover / fill + DAR) ---
-  let stageW = 0; let stageH = 0; let cachedDar = 0; let lastPlacedKey = '';
+  let stageW = 0; let stageH = 0; let cachedDar = 0; let cachedFit = ''; let lastPlacedKey = '';
   const syncStageSize = () => { stageW = stage.clientWidth; stageH = stage.clientHeight; lastPlacedKey = ''; };
   function layout() {
     return computeVideoBox({
-      stageW: stageW || stage.clientWidth,
-      stageH: stageH || stage.clientHeight,
+      stageW: stage.clientWidth || stageW,
+      stageH: stage.clientHeight || stageH,
       videoW: video.videoWidth,
       videoH: video.videoHeight,
       dar: cachedDar,
-      fit: video.style.objectFit || 'contain',
+      fit: cachedFit || video.dataset?.fit || video.style.objectFit || 'contain',
       dpr: window.devicePixelRatio || 1,
     });
   }
@@ -691,6 +691,7 @@ export function createUpscale({ video, stage, onChange = () => {}, onNotice = ()
     // до отрисовки — иначе до следующего кадра видео он мелькает в старом месте
     relayout(opts) {
       if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastPlacedKey = ''; }
       syncStageSize();
       renderNow();
     },

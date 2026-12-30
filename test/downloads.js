@@ -118,6 +118,15 @@ async function check(name, fn) {
     assert.strictEqual(p.variants.length, 2);
     assert.strictEqual(p.variants[0].uri, 'https://cdn.example/ep1/1080/index.m3u8');
     assert.strictEqual(p.variants[1].uri, 'https://cdn.example/ep1/480/index.m3u8');
+
+    assert.strictEqual(core.pickHlsVariant(p.variants, 'highest').uri, 'https://cdn.example/ep1/1080/index.m3u8');
+    assert.strictEqual(core.pickHlsVariant(p.variants, 'lowest').uri, 'https://cdn.example/ep1/480/index.m3u8');
+    assert.strictEqual(core.pickHlsVariant(p.variants, '1080p').uri, 'https://cdn.example/ep1/1080/index.m3u8');
+    assert.strictEqual(core.pickHlsVariant(p.variants, '720p').uri, 'https://cdn.example/ep1/480/index.m3u8');
+    assert.strictEqual(core.pickHlsVariant(p.variants, '480p').uri, 'https://cdn.example/ep1/480/index.m3u8');
+    assert.strictEqual(core.pickHlsVariant([{ bandwidth: 800, uri: 'lo' }, { bandwidth: 3000, uri: 'hi' }], 'lowest').uri, 'lo');
+    assert.strictEqual(core.pickHlsVariant([{ bandwidth: 800, uri: 'lo' }, { bandwidth: 3000, uri: 'hi' }], 'highest').uri, 'hi');
+    assert.strictEqual(core.pickHlsVariant([], 'highest'), null);
   });
 
   await check('parseHlsPlaylist handles BOM, MAP, KEY, BYTERANGE and relative URLs', () => {

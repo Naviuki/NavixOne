@@ -87,6 +87,40 @@ export function pickDownloadQuality(available, pref = 'highest') {
   return best;
 }
 
+function hlsVariantHeight(v) {
+  const m = /^\d+x(\d+)$/i.exec(String(v?.resolution || '').trim());
+  if (m) return Number(m[1]) || 0;
+  const q = /^(\d+)p$/i.exec(String(v?.quality || '').trim());
+  return q ? (Number(q[1]) || 0) : 0;
+}
+
+// Выбор варианта master-плейлиста HLS под настройку качества («highest»/«lowest»/«720p»/…):
+// по высоте кадра, при равенстве/отсутствии высоты — по полосе пропускания.
+export function pickHlsVariant(variants, pref = 'highest') {
+  const list = Array.isArray(variants) ? variants.filter(Boolean) : [];
+  if (!list.length) return null;
+  const bw = (v) => Number(v.bandwidth) || 0;
+  const withHeight = list.filter((v) => hlsVariantHeight(v) > 0);
+  const p = String(pref || 'highest').trim().toLowerCase();
+  if (p === 'lowest') {
+    if (!withHeight.length) return [...list].sort((a, b) => bw(a) - bw(b))[0];
+    return [...withHeight].sort((a, b) => hlsVariantHeight(a) - hlsVariantHeight(b) || bw(a) - bw(b))[0];
+  }
+  const exact = /^(\d+)p$/.exec(p);
+  if (exact && withHeight.length) {
+    const target = Number(exact[1]);
+    const notAbove = withHeight
+      .filter((v) => hlsVariantHeight(v) <= target)
+      .sort((a, b) => hlsVariantHeight(b) - hlsVariantHeight(a) || bw(b) - bw(a));
+    if (notAbove.length) return notAbove[0];
+    return [...withHeight].sort((a, b) => hlsVariantHeight(a) - hlsVariantHeight(b) || bw(b) - bw(a))[0];
+  }
+  if (withHeight.length) {
+    return [...withHeight].sort((a, b) => hlsVariantHeight(b) - hlsVariantHeight(a) || bw(b) - bw(a))[0];
+  }
+  return [...list].sort((a, b) => bw(b) - bw(a))[0];
+}
+
 export function proxiedStreamUrl(rawUrl, referer = '', cookie = '') {
   if (typeof rawUrl === 'string' && /^\/stream\?/i.test(rawUrl)) return rawUrl;
   let s = `/stream?url=${encodeURIComponent(rawUrl)}`;

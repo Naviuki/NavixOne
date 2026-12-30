@@ -50,18 +50,24 @@ check('плеер: экран не гаснет, пока идёт серия', 
 check('плеер занимает весь экран', await js(`(() => { const r = document.querySelector('.player-overlay').getBoundingClientRect(); return r.width >= innerWidth - 1 && r.height >= innerHeight - 1; })()`));
 screenshot('watch-player');
 
-// Тап по видео: кнопки показываются и прячутся, серия не встаёт на паузу
+// Тап по видео: кнопки показываются и прячутся, серия не встаёт на паузу.
+// Пустая часть сцены (не центр): в центре мобильного пресета — кнопки «±10 с» и пауза/плей.
+const stageFree = { fx: 0.22, fy: 0.28 };
+const isIdle = () => js(`document.querySelector('.player-overlay').classList.contains('idle')`);
+const ensureHud = async () => {
+  if (await isIdle()) await tap('.player-stage', { ...stageFree, after: 450 });
+};
 await until(`document.querySelector('.player-overlay').classList.contains('idle')`, 8000);
-await tap('.player-stage', { after: 450 });
+await tap('.player-stage', { ...stageFree, after: 450 });
 check('тап по видео — кнопки видны, серия идёт', await js(`!document.querySelector('.player-overlay').classList.contains('idle') && !document.querySelector('.player-overlay video').paused`));
 // кнопки сами прячутся через 2,5 с — второй тап сразу, пока они ещё видны
-if (await js(`document.querySelector('.player-overlay').classList.contains('idle')`)) await tap('.player-stage', { after: 250 });
-await tap('.player-stage', { after: 450 });
+await ensureHud();
+await tap('.player-stage', { ...stageFree, after: 450 });
 check('второй тап — кнопки спрятались, серия идёт', await js(`document.querySelector('.player-overlay').classList.contains('idle') && !document.querySelector('.player-overlay video').paused`));
-await tap('.player-stage', { after: 600 });
+await ensureHud();
 screenshot('watch-controls');
 // Пауза — кнопкой на панели
-await tap('.player-stage', { after: 700 });
+await ensureHud();
 const playBtn = await js(`(() => { const b = [...document.querySelectorAll('.player-controls button')].find((x) => /пауз|воспр|play/i.test((x.title || '') + (x.getAttribute('aria-label') || ''))); if (b) b.dataset.testPlay = '1'; return !!b; })()`);
 check('на панели есть кнопка паузы', playBtn);
 if (playBtn) {
@@ -77,7 +83,7 @@ if (playBtn) {
 check('на панели нет громкости и «во весь экран»', await js(`(() => { const vol = document.querySelector('.player-controls .vol'); const volVis = vol && !vol.hidden && vol.getClientRects().length > 0; const fs = [...document.querySelectorAll('.player-controls button')].some((b) => !b.hidden && b.getClientRects().length > 0 && /Во весь экран/.test(b.title)); return !volVis && !fs; })()`));
 
 // Мини-плеер: «Свернуть» — вертикаль, полосы на месте, серия идёт, каталог листается; тап — снова на весь экран
-await tap('.player-stage', { after: 700 });
+await ensureHud();
 await tap('.player-top [title^="Свернуть"]', { after: 1500 });
 w = await windowState();
 check('мини-плеер: вертикаль и полосы, серия идёт', await js(`document.querySelector('.player-overlay').classList.contains('mini')`) && !w.landscape && w.statusBarVisible && w.playing && w.keepScreenOn, w);
@@ -90,7 +96,7 @@ check('под мини-плеером работает каталог (вкла�
 await tap('#bottomnav .nav-item[data-tab="home"]', { after: 1000 }); // назад на вкладку с экраном серий
 await tap('.player-overlay.mini .mini-bar [title="Развернуть"]', { after: 1500 });
 check('«Развернуть» на мини-плеере — на весь экран', await js(`!document.querySelector('.player-overlay').classList.contains('mini')`) && (await windowState()).landscape);
-await tap('.player-stage', { after: 700 });
+await ensureHud();
 await tap('.player-top [title^="Свернуть"]', { after: 1500 });
 await tap('.player-overlay.mini .player-stage', { after: 1500 });
 w = await windowState();
@@ -113,7 +119,7 @@ check('метки OP/ED (если есть) — в границах 0..100% по
 // Переключение озвучки прямо в плеере (если доступно >= 2 озвучек): проверка отсутствия сбоев и валидных меток
 const hasDubBtn = await js(`!!document.querySelector('.player-top .dub-btn, .player-top [data-menu="dub"]')`);
 if (voices > 1 && hasDubBtn) {
-  await tap('.player-stage', { after: 600 });
+  await ensureHud();
   await tap('.player-top .dub-btn, .player-top [data-menu="dub"]', { after: 600 });
   const altDubCount = await js(`${REAL('.player-menu .pm-opt, .pop-item')}`);
   if (altDubCount > 1) {

@@ -54,7 +54,7 @@ export function createSharpen(video, { onFail } = {}) {
     lastBoxKey = '';
   };
   const rectRo = typeof ResizeObserver === 'function' ? new ResizeObserver(updateRect) : null;
-  if (rectRo) rectRo.observe(video);
+  if (rectRo) rectRo.observe(getContainer());
 
   function setupTex() {
     tex = gl.createTexture();
@@ -127,10 +127,11 @@ export function createSharpen(video, { onFail } = {}) {
     return k >= 0.9;
   }
   function syncCanvasPlacement() {
-    const fit = video.style.objectFit || 'contain';
+    const el = getContainer();
+    const fit = cachedFit || video.dataset?.fit || video.style.objectFit || 'contain';
     const box = computeVideoBox({
-      stageW: cachedRectW || getContainer()?.clientWidth || 0,
-      stageH: cachedRectH || getContainer()?.clientHeight || 0,
+      stageW: el?.clientWidth || cachedRectW || 0,
+      stageH: el?.clientHeight || cachedRectH || 0,
       videoW: video.videoWidth,
       videoH: video.videoHeight,
       dar: cachedDar,
@@ -211,10 +212,12 @@ export function createSharpen(video, { onFail } = {}) {
     },
     redraw(opts) {
       if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; }
       if (amt && !failed) { updateRect(); draw(); }
     },
     relayout(opts) {
       if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; }
       updateRect();
       if (amt && !failed && !canvas.hidden) syncCanvasPlacement();
     },

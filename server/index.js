@@ -458,7 +458,42 @@ async function handleProbe(req, res, url) {
   }
 }
 
-function fetchPreferIPv6(urlStr, opts = {}, redirectsLeft = 3) {
+const FETCH_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const FETCH_TOTAL_TIMEOUT_MS = 10000;
+
+function readLimitedBody(resp, maxBytes = FETCH_MAX_BODY_BYTES) {
+  return (async () => {
+    const cl = Number(resp.headers.get('content-length') || 0);
+    if (cl > maxBytes) {
+      try { await resp.body?.cancel(); } catch { /* ignore */ }
+      throw Object.assign(new Error('Response too large'), { statusCode: 413 });
+    }
+    if (!resp.body) {
+      const text = await resp.text();
+      if (Buffer.byteLength(text, 'utf8') > maxBytes) {
+        throw Object.assign(new Error('Response too large'), { statusCode: 413 });
+      }
+      return text;
+    }
+    const reader = resp.body.getReader();
+    const chunks = [];
+    let total = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value || !value.length) continue;
+      total += value.length;
+      if (total > maxBytes) {
+        try { await reader.cancel(); } catch { /* ignore */ }
+        throw Object.assign(new Error('Response too large'), { statusCode: 413 });
+      }
+      chunks.push(Buffer.from(value.buffer, value.byteOffset, value.byteLength));
+    }
+    return Buffer.concat(chunks).toString('utf8');
+  })();
+}
+
+function fetchPreferIPv6(urlStr, opts = {}, redirectsLeft = 3, deadline = Date.now() + FETCH_TOTAL_TIMEOUT_MS) {
   const headers = {
     'User-Agent': opts.ua || 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
     Accept: 'application/json, text/html, */*',
@@ -469,28 +504,63 @@ function fetchPreferIPv6(urlStr, opts = {}, redirectsLeft = 3) {
   return new Promise((resolve, reject) => {
     let u;
     try { u = new URL(urlStr); } catch (e) { return reject(e); }
-    const req = https.request({
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') {
+      return reject(Object.assign(new Error('Only http(s) URLs allowed'), { statusCode: 400 }));
+    }
+    const timeoutMs = deadline - Date.now();
+    if (timeoutMs <= 0) return reject(new Error('Timeout'));
+    const mod = u.protocol === 'https:' ? https : http;
+    let settled = false;
+    let timer = null;
+    const finish = (err, val) => {
+      if (settled) return;
+      settled = true;
+      if (timer) clearTimeout(timer);
+      if (err) reject(err); else resolve(val);
+    };
+    const req = mod.request({
       hostname: u.hostname,
-      port: u.port || 443,
+      port: u.port || (u.protocol === 'https:' ? 443 : 80),
       path: u.pathname + u.search,
       family: 6,
-      method: 'GET',
-      timeout: 8000,
+      method: opts.method || 'GET',
       headers: { ...headers, Connection: 'close' },
     }, (resp) => {
       const st = resp.statusCode || 0;
       const loc = resp.headers.location;
-      if (loc && (st === 301 || st === 302 || st === 303 || st === 307 || st === 308) && redirectsLeft > 0) {
+      if (loc && st >= 300 && st < 400 && redirectsLeft > 0) {
         resp.resume();
         let nextUrl;
-        try { nextUrl = new URL(loc, u).toString(); } catch (e) { return reject(e); }
-        return resolve(fetchPreferIPv6(nextUrl, opts, redirectsLeft - 1));
+        try { nextUrl = new URL(loc, u).toString(); } catch (e) { return finish(e); }
+        validateOutboundUrl(nextUrl, false).then(() => {
+          if (settled) return;
+          settled = true;
+          if (timer) clearTimeout(timer);
+          resolve(fetchPreferIPv6(nextUrl, opts, redirectsLeft - 1, deadline));
+        }, (e) => finish(e));
+        return;
+      }
+      const cl = Number(resp.headers['content-length'] || 0);
+      if (cl > FETCH_MAX_BODY_BYTES) {
+        try { resp.destroy(); } catch { /* ignore */ }
+        return finish(Object.assign(new Error('Response too large'), { statusCode: 413 }));
       }
       const chunks = [];
-      resp.on('data', (c) => chunks.push(c));
+      let size = 0;
+      resp.on('data', (c) => {
+        size += c.length;
+        if (size > FETCH_MAX_BODY_BYTES) {
+          try { resp.destroy(); } catch { /* ignore */ }
+          finish(Object.assign(new Error('Response too large'), { statusCode: 413 }));
+          return;
+        }
+        chunks.push(c);
+      });
+      resp.on('aborted', () => finish(new Error('Response aborted')));
+      resp.on('error', (e) => finish(e));
       resp.on('end', () => {
         const bodyText = Buffer.concat(chunks).toString('utf8');
-        resolve({
+        finish(null, {
           ok: st >= 200 && st < 300,
           status: st,
           text: async () => bodyText,
@@ -498,13 +568,17 @@ function fetchPreferIPv6(urlStr, opts = {}, redirectsLeft = 3) {
         });
       });
     });
-    req.on('error', reject);
-    req.on('timeout', () => req.destroy(new Error('Timeout')));
+    req.on('error', (e) => finish(e));
+    timer = setTimeout(() => {
+      try { req.destroy(new Error('Timeout')); } catch { /* ignore */ }
+      finish(new Error('Timeout'));
+    }, timeoutMs);
     req.end();
   });
 }
 
 async function libriaRequest(urlStr, opts = {}) {
+  await validateOutboundUrl(urlStr, false);
   try {
     const r6 = await fetchPreferIPv6(urlStr, opts);
     if (r6.ok) return r6;
@@ -516,7 +590,14 @@ async function libriaRequest(urlStr, opts = {}) {
     'Accept-Language': 'ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7',
     ...(opts.headers || {}),
   };
-  return fetch(urlStr, { headers, signal: AbortSignal.timeout(10000) });
+  const res = await fetchSafe(urlStr, { headers, signal: AbortSignal.timeout(FETCH_TOTAL_TIMEOUT_MS) }, 3, false);
+  const bodyText = await readLimitedBody(res);
+  return {
+    ok: res.ok,
+    status: res.status,
+    text: async () => bodyText,
+    json: async () => JSON.parse(bodyText),
+  };
 }
 setLibriaRequest(libriaRequest);
 

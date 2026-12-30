@@ -127,8 +127,28 @@ export default {
     let pid; let body = null;
     if (req.method === 'POST') {
       if (Number(req.headers.get('Content-Length') || 0) > LIMITS.body) return json({ error: 'too large' }, 413);
-      const text = await req.text();
-      if (new TextEncoder().encode(text).byteLength > LIMITS.body) return json({ error: 'too large' }, 413);
+      // Читаем потоково и обрываем сразу за лимитом: req.text() сначала принимает всё тело целиком
+      let text = '';
+      if (req.body) {
+        const reader = req.body.getReader();
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!value || !value.byteLength) continue;
+          total += value.byteLength;
+          if (total > LIMITS.body) {
+            try { await reader.cancel(); } catch { /* ignore */ }
+            return json({ error: 'too large' }, 413);
+          }
+          chunks.push(value);
+        }
+        const bytes = new Uint8Array(total);
+        let off = 0;
+        for (const c of chunks) { bytes.set(c, off); off += c.byteLength; }
+        text = new TextDecoder().decode(bytes);
+      }
       try { body = JSON.parse(text); } catch { return json({ error: 'bad json' }, 400); }
       pid = Number(body?.pid);
     } else pid = Number(url.searchParams.get('pid'));

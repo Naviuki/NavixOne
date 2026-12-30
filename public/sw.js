@@ -26,6 +26,7 @@ const refreshedPosters = new Set();
 const writeCounts = Object.create(null);
 const inflightRequests = new Map();
 const hlsSizes = new Map(); // url -> estimated byte size
+let hlsCacheInitialized = false; // точные размеры всех записей кэша посчитаны (после старта SW — нет)
 
 let hlsHits = 0;
 let hlsMisses = 0;
@@ -213,12 +214,14 @@ self.addEventListener('message', (event) => {
     event.waitUntil(caches.delete(POSTER_CACHE));
   } else if (type === 'CLEAR_HLS_CACHE') {
     hlsSizes.clear();
+    hlsCacheInitialized = false;
     hlsHits = 0;
     hlsMisses = 0;
     event.waitUntil(Promise.all([caches.delete(HLS_CACHE), caches.delete(HLS_PLAYLIST_CACHE)]));
   } else if (type === 'CLEAR_ALL_CACHES') {
     refreshedPosters.clear();
     hlsSizes.clear();
+    hlsCacheInitialized = false;
     hlsHits = 0;
     hlsMisses = 0;
     const includeOffline = !!data.includeOffline;
@@ -256,7 +259,7 @@ async function trimHlsCache(force = false) {
     const n = (writeCounts[HLS_CACHE] = (writeCounts[HLS_CACHE] || 0) + 1);
     let total = 0;
     for (const v of hlsSizes.values()) total += v;
-    if (n % 4 !== 0 && total <= MAX_HLS_BYTES) return;
+    if (hlsCacheInitialized && n % 4 !== 0 && total <= MAX_HLS_BYTES) return;
   }
   try {
     const cache = await caches.open(HLS_CACHE);
@@ -267,14 +270,25 @@ async function trimHlsCache(force = false) {
       if (sz === undefined) {
         try {
           const hit = await cache.match(k);
-          sz = Number(hit?.headers?.get('content-length') || 0) || (1024 * 1024);
+          if (hit) {
+            const cl = Number(hit.headers?.get('content-length') || 0);
+            sz = cl > 0 ? cl : (hit.blob ? (await hit.blob()).size : 0);
+          } else {
+            sz = 0;
+          }
         } catch {
-          sz = 1024 * 1024;
+          sz = 0;
         }
         hlsSizes.set(k.url, sz);
       }
       total += sz;
     }
+    // Размеры записей, которых уже нет в кэше, не должны влиять на сумму
+    if (hlsSizes.size > keys.length) {
+      const live = new Set(keys.map((k) => k.url));
+      for (const url of [...hlsSizes.keys()]) if (!live.has(url)) hlsSizes.delete(url);
+    }
+    hlsCacheInitialized = true;
     let i = 0;
     while (i < keys.length && (keys.length - i > MAX_HLS_ENTRIES || total > MAX_HLS_BYTES)) {
       const k = keys[i++];

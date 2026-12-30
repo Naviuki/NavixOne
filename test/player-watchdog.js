@@ -19,7 +19,7 @@ function test(name, fn) {
 
 (async () => {
   const modUrl = pathToFileURL(path.join(__dirname, '..', 'public', 'js', 'player-watchdog.js')).href;
-  const { createFrameFreezeDetector, readVideoFrameCount } = await import(modUrl);
+  const { createFrameFreezeDetector, readVideoFrameCount, createFrameCounter } = await import(modUrl);
 
   test('normal playback: currentTime и totalVideoFrames растут — действий нет', () => {
     const det = createFrameFreezeDetector({ stallMs: 2200, minTimeDelta: 0.45 });
@@ -117,6 +117,25 @@ function test(name, fn) {
     assert.strictEqual(readVideoFrameCount({ getVideoPlaybackQuality: () => ({ totalVideoFrames: -1 }) }, 7), 7);
     assert.strictEqual(readVideoFrameCount({ getVideoPlaybackQuality: () => { throw new Error('boom'); } }, 9), 9);
     assert.strictEqual(readVideoFrameCount(null, 5), 5);
+  });
+
+  test('createFrameCounter: складывает приросты totalVideoFrames и rVFC, переживает замерший totalVideoFrames', () => {
+    const quality = { totalVideoFrames: 500 };
+    const counter = createFrameCounter(() => quality);
+    // Базовая линия: оба счётчика ещё без прироста
+    assert.strictEqual(counter.sample(10), 10);
+    // totalVideoFrames замер (WebView), но rVFC растёт — счётчик обязан расти
+    assert.strictEqual(counter.sample(14), 14);
+    assert.strictEqual(counter.sample(18), 18);
+    // totalVideoFrames снова растёт — прирост тоже учитывается
+    quality.totalVideoFrames = 506;
+    assert.strictEqual(counter.sample(18), 24);
+    // Сброс (новый источник/seek): базовая линия заново, без ухода назад
+    quality.totalVideoFrames = 0;
+    counter.reset(18);
+    assert.strictEqual(counter.sample(18), 24);
+    assert.strictEqual(counter.sample(20), 26);
+    assert.strictEqual(counter.sample(20), 26);
   });
 
   console.log(`ALL ${passed} PLAYER-WATCHDOG UNIT TESTS PASSED`);

@@ -388,6 +388,10 @@ class MainActivity : Activity() {
         val hasKb = newConfig.keyboard != Configuration.KEYBOARD_NOKEYS &&
             newConfig.hardKeyboardHidden != Configuration.HARDKEYBOARDHIDDEN_YES
         js("window.__anixHwKbChanged && __anixHwKbChanged($hasKb)")
+        if (!playerOpen && fullscreen == null) {
+            syncSystemBars(false)
+            root.requestApplyInsets()
+        }
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
@@ -406,15 +410,50 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(event)
     }
 
+    private var restoreBarsRunnable: Runnable? = null
+    private var restoreBarsLateRunnable: Runnable? = null
+
+    private fun cancelPendingBarsRestore() {
+        restoreBarsRunnable?.let { mainHandler.removeCallbacks(it) }
+        restoreBarsLateRunnable?.let { mainHandler.removeCallbacks(it) }
+        restoreBarsRunnable = null
+        restoreBarsLateRunnable = null
+    }
+
+    @Suppress("DEPRECATION")
+    private fun syncSystemBars(full: Boolean) {
+        if (Build.VERSION.SDK_INT >= 30) {
+            window.insetsController?.apply {
+                if (full) {
+                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                    hide(WindowInsets.Type.systemBars())
+                } else {
+                    systemBarsBehavior = WindowInsetsController.BEHAVIOR_DEFAULT
+                    show(WindowInsets.Type.systemBars())
+                }
+            }
+        } else {
+            window.decorView.systemUiVisibility = if (full) {
+                android.view.View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY or
+                    android.view.View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            } else {
+                android.view.View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                    android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+            }
+        }
+        if (!full) applyBars()
+    }
+
     // Плеер на весь экран: горизонталь (на ТВ — без принудительного поворота), без системных полос, экран не гаснет
     private fun applyPlayerMode() {
         val full = playerOpen || fullscreen != null
-        window.insetsController?.apply {
-            if (full) {
-                hide(WindowInsets.Type.systemBars())
-                systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            } else show(WindowInsets.Type.systemBars())
-        }
+        cancelPendingBarsRestore()
+        syncSystemBars(full)
         requestedOrientation = when {
             !full || isTvDevice() -> ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             orientationLocked -> ActivityInfo.SCREEN_ORIENTATION_LOCKED
@@ -424,6 +463,24 @@ class MainActivity : Activity() {
         if (playing) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         root.requestApplyInsets()
+        if (!full) {
+            val r1 = Runnable {
+                if (!playerOpen && fullscreen == null && !isDestroyed) {
+                    syncSystemBars(false)
+                    root.requestApplyInsets()
+                }
+            }
+            val r2 = Runnable {
+                if (!playerOpen && fullscreen == null && !isDestroyed) {
+                    syncSystemBars(false)
+                    root.requestApplyInsets()
+                }
+            }
+            restoreBarsRunnable = r1
+            restoreBarsLateRunnable = r2
+            mainHandler.postDelayed(r1, 160L)
+            mainHandler.postDelayed(r2, 450L)
+        }
         updatePip()
         updateSession()
     }
@@ -518,6 +575,10 @@ class MainActivity : Activity() {
             web.resumeTimers()
             web.invalidate()
         } catch (_: Exception) {}
+        if (!playerOpen && fullscreen == null) {
+            syncSystemBars(false)
+            root.requestApplyInsets()
+        }
 
         val pausedFor = if (lastPauseAt > 0L) System.currentTimeMillis() - lastPauseAt else 0L
         if (lastPauseAt > 0L) {
@@ -574,7 +635,12 @@ class MainActivity : Activity() {
     // шторкой уведомлений, системными окнами — лишняя отправка безвредна (уходит только новое)
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (!hasFocus) js("window.__anixLeave && __anixLeave()")
+        if (!hasFocus) {
+            js("window.__anixLeave && __anixLeave()")
+        } else if (!playerOpen && fullscreen == null) {
+            syncSystemBars(false)
+            root.requestApplyInsets()
+        }
     }
 
     // Ушли из приложения (не в «картинку в картинке») или закрыли окно PiP — серия на паузу, а не играет в фоне;

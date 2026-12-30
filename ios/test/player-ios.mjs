@@ -128,11 +128,14 @@ try {
   });
   check('iOS anamorphic: DAR 16:9 разворачивается без сжатия', Math.abs(ana.dar - 16 / 9) < 0.02 && Math.abs(ana.renderedRatio - 16 / 9) < 0.02, ana);
 
-  // 3. Проверка скорости на iOS (ограничение <= 2.0x) и корректного +85 c
+  // 3. Проверка скорости на iOS (без ограничений) и корректного +85 c
   const speedAndSeek = await page.evaluate(() => {
     const v = document.createElement('video');
-    const iosCap = document.documentElement.classList.contains('ios') ? 2 : 4;
-    const requested = [1, 2, 2.5].map((r) => Math.min(r, iosCap));
+    const requested = [1, 2, 2.5, 3].map((r) => {
+      v.defaultPlaybackRate = r;
+      v.playbackRate = r;
+      return Number(v.playbackRate.toFixed(2));
+    });
     const clampMarks = (skip, dur) => {
       if (!skip) return null;
       const fix = (r) => {
@@ -153,7 +156,7 @@ try {
       videoPlaysInline: v.playsInline,
     };
   });
-  check('iOS скорость: 1x -> 1, 2x -> 2, 2.5x -> ограничено до 2.0x', speedAndSeek.hasIosClass && JSON.stringify(speedAndSeek.requested) === '[1,2,2]', speedAndSeek);
+  check('iOS скорость: без ограничений (1x, 2x, 2.5x, 3x)', speedAndSeek.hasIosClass && JSON.stringify(speedAndSeek.requested) === '[1,2,2.5,3]', speedAndSeek);
   check('iOS skip-marks: валидные сохраняются, битые отвергаются', !!speedAndSeek.validSkip && !speedAndSeek.badSkip && speedAndSeek.seek85 === 89, speedAndSeek);
 
   // 4. Проверка серверного /api/skip-marks с peer_skips (не должен 500)

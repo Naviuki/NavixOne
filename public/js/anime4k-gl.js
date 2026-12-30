@@ -373,10 +373,11 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
   }
   function syncCanvasPlacement() {
     if (offscreen) return;
-    const fit = video.style.objectFit || 'contain';
+    const el = getContainer();
+    const fit = cachedFit || video.dataset?.fit || video.style.objectFit || 'contain';
     const box = computeVideoBox({
-      stageW: cachedRectW || getContainer()?.clientWidth || 0,
-      stageH: cachedRectH || getContainer()?.clientHeight || 0,
+      stageW: el?.clientWidth || cachedRectW || 0,
+      stageH: el?.clientHeight || cachedRectH || 0,
       videoW: video.videoWidth,
       videoH: video.videoHeight,
       dar: cachedDar,
@@ -460,10 +461,12 @@ export function createAnime4K(video, { onFail, onFrame, sharp = CAS_AMT, sharpen
     },
     redraw(opts) {
       if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; }
       if (on && !failed && passes) { updateRect(); draw(); }
     },
     relayout(opts) {
       if (opts && typeof opts.dar === 'number') cachedDar = opts.dar;
+      if (opts && typeof opts.fit === 'string') { cachedFit = opts.fit; lastBoxKey = ''; }
       updateRect();
       if (on && !failed && !canvas.hidden) syncCanvasPlacement();
     },

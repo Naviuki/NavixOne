@@ -16,7 +16,15 @@ const AVD_DIR = process.env.ANDROID_AVD_HOME || path.join(os.homedir(), '.androi
 const AVD = process.env.NAVIX_AVD || process.env.ANIX_AVD
   || (fs.existsSync(path.join(AVD_DIR, 'Navix_Test.ini')) ? 'Navix_Test'
     : (fs.existsSync(path.join(AVD_DIR, 'Anix_Test.ini')) ? 'Anix_Test' : 'Navix_Test'));
-const APK = path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug', 'app-debug.apk');
+const APK_DIR = path.join(ROOT, 'android', 'app', 'build', 'outputs', 'apk', 'debug');
+// имя файла задаёт archivesName в build.gradle.kts (NavixOne-<версия>-debug.apk); app-debug.apk — запасное
+const APK = (() => {
+  const ver = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  const named = path.join(APK_DIR, `NavixOne-${ver}-debug.apk`);
+  if (fs.existsSync(named)) return named;
+  const f = fs.existsSync(APK_DIR) ? fs.readdirSync(APK_DIR).find((n) => /-debug\.apk$/.test(n)) : null;
+  return path.join(APK_DIR, f || 'app-debug.apk');
+})();
 export const SHOTS = path.join(ROOT, 'android', 'test', 'shots');
 // последний аргумент { timeout } — сколько ждать (по умолчанию 2 мин: зависший adb — ошибка теста, а не вечное ожидание)
 const run = (...args) => {
@@ -226,7 +234,7 @@ export const REAL = (sel) => `[...document.querySelectorAll(${JSON.stringify(sel
 
 // ---------- палец ----------
 // Центр элемента в пикселях экрана: CSS-пиксели × devicePixelRatio + где WebView на экране (anixAndroid.webOrigin)
-export async function point(sel, { text = null, index = 0 } = {}) {
+export async function point(sel, { text = null, index = 0, fx = 0.5, fy = 0.5 } = {}) {
   return js(`(() => {
     const all = [...document.querySelectorAll(${JSON.stringify(sel)})].filter((e) => e.getClientRects().length && !e.closest('.skeleton, .sk-root'))
       .filter((e) => ${text == null ? 'true' : `e.textContent.includes(${JSON.stringify(text)})`});
@@ -236,8 +244,10 @@ export async function point(sel, { text = null, index = 0 } = {}) {
     if (r0.top < 72 || r0.bottom > innerHeight - 80) el.scrollIntoView({ block: 'center', inline: 'nearest' });
     const r = el.getBoundingClientRect();
     const [ox, oy] = anixAndroid.webOrigin().split(',').map(Number);
-    const x = Math.max(r.left, 0) + Math.min(r.width, innerWidth - Math.max(r.left, 0)) / 2;
-    const y = Math.max(r.top, 0) + Math.min(r.height, innerHeight - Math.max(r.top, 0)) / 2;
+    const left = Math.max(r.left, 0);
+    const top = Math.max(r.top, 0);
+    const x = left + Math.min(r.width, innerWidth - left) * ${Number(fx)};
+    const y = top + Math.min(r.height, innerHeight - top) * ${Number(fy)};
     return { x: Math.round(ox + x * devicePixelRatio), y: Math.round(oy + y * devicePixelRatio) };
   })()`);
 }
